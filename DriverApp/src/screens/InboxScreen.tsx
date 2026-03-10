@@ -1,0 +1,223 @@
+import React, { useState } from 'react';
+import {
+    View,
+    Text,
+    StyleSheet,
+    TouchableOpacity,
+    Modal,
+} from 'react-native';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { DriverAccount, Order } from '../types';
+import ChatScreen from './ChatScreen';
+
+interface Props {
+    user: DriverAccount;
+    activeOrder?: Order | null;
+    onBack?: () => void;
+}
+
+export default function InboxScreen({ user, activeOrder, onBack }: Props) {
+    const [chatOpen, setChatOpen] = useState(false);
+
+    return (
+        <View style={styles.container}>
+            {/* Header */}
+            <View style={styles.header}>
+                {onBack && (
+                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
+                        <Icon name="arrow-left" size={22} color="#FFFFFF" />
+                    </TouchableOpacity>
+                )}
+                <Text style={styles.title}>Mensajes</Text>
+                <View style={styles.headerRight} />
+            </View>
+
+            {/* Active ride chat entry */}
+            {activeOrder ? (
+                <TouchableOpacity style={styles.activeCard} onPress={() => setChatOpen(true)} activeOpacity={0.8}>
+                    <View style={styles.activeCardLeft}>
+                        <View style={styles.activeAvatar}>
+                            <Icon name="account" size={22} color="#F5C518" />
+                        </View>
+                        <View>
+                            <Text style={styles.activeCardTitle}>Pasajero — Viaje activo</Text>
+                            <Text style={styles.activeCardSub} numberOfLines={1}>
+                                Toca para abrir el chat cifrado
+                            </Text>
+                        </View>
+                    </View>
+                    <View style={styles.activeCardRight}>
+                        <View style={styles.liveDot} />
+                        <Icon name="chevron-right" size={20} color="#5A5A5A" />
+                    </View>
+                </TouchableOpacity>
+            ) : (
+                /* Empty state */
+                <View style={styles.emptyState}>
+                    <View style={styles.emptyIcon}>
+                        <Icon name="chat-outline" size={40} color="#F5C518" />
+                    </View>
+                    <Text style={styles.emptyTitle}>Sin conversaciones</Text>
+                    <Text style={styles.emptySubtitle}>
+                        El chat aparecerá aquí automáticamente cuando tengas un viaje activo.{'\n\n'}
+                        Los mensajes están cifrados extremo a extremo con AES-256.
+                    </Text>
+                    <View style={styles.encryptedBadge}>
+                        <Icon name="lock" size={12} color="#F5C518" />
+                        <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
+                    </View>
+                </View>
+            )}
+
+            {/* Chat modal */}
+            <Modal
+                visible={chatOpen}
+                animationType="slide"
+                presentationStyle="fullScreen"
+                onRequestClose={() => setChatOpen(false)}
+            >
+                {activeOrder && (
+                    <ChatScreen
+                        orderId={activeOrder.id}
+                        driver={user}
+                        onClose={() => setChatOpen(false)}
+                    />
+                )}
+            </Modal>
+        </View>
+    );
+}
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+        backgroundColor: '#0A0A0A',
+    },
+    header: {
+        backgroundColor: '#111111',
+        borderBottomWidth: 1,
+        borderBottomColor: '#2A2A2A',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingTop: 52,
+        paddingBottom: 16,
+        paddingHorizontal: 16,
+    },
+    backButton: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        backgroundColor: '#1A1A1A',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerRight: {
+        width: 36,
+    },
+    title: {
+        color: '#FFFFFF',
+        fontSize: 18,
+        fontWeight: '800',
+    },
+    activeCard: {
+        margin: 16,
+        backgroundColor: '#111111',
+        borderRadius: 18,
+        padding: 16,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        borderWidth: 1,
+        borderColor: 'rgba(245,197,24,0.2)',
+        shadowColor: '#F5C518',
+        shadowOpacity: 0.08,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 4,
+    },
+    activeCardLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        flex: 1,
+    },
+    activeAvatar: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: 'rgba(245,197,24,0.1)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,197,24,0.3)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    activeCardTitle: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '700',
+        marginBottom: 4,
+    },
+    activeCardSub: {
+        color: '#6B6B6B',
+        fontSize: 13,
+    },
+    activeCardRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    liveDot: {
+        width: 8,
+        height: 8,
+        borderRadius: 4,
+        backgroundColor: '#22c55e',
+    },
+    emptyState: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 32,
+    },
+    emptyIcon: {
+        width: 80,
+        height: 80,
+        borderRadius: 40,
+        backgroundColor: 'rgba(245,197,24,0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(245,197,24,0.25)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 20,
+    },
+    emptyTitle: {
+        color: '#FFFFFF',
+        fontSize: 20,
+        fontWeight: '800',
+        marginBottom: 10,
+    },
+    emptySubtitle: {
+        color: '#6B6B6B',
+        fontSize: 14,
+        textAlign: 'center',
+        lineHeight: 22,
+        marginBottom: 20,
+    },
+    encryptedBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: 'rgba(245,197,24,0.1)',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: 'rgba(245,197,24,0.2)',
+    },
+    encryptedBadgeText: {
+        color: '#F5C518',
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 0.5,
+    },
+});

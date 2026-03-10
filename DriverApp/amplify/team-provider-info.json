@@ -1,0 +1,35 @@
+{
+  "dev": {
+    "awscloudformation": {
+      "AuthRoleName": "amplify-godeluxe-dev-0bce8-authRole",
+      "UnauthRoleArn": "arn:aws:iam::699167785952:role/amplify-godeluxe-dev-0bce8-unauthRole",
+      "AuthRoleArn": "arn:aws:iam::699167785952:role/amplify-godeluxe-dev-0bce8-authRole",
+      "Region": "us-east-1",
+      "DeploymentBucketName": "amplify-godeluxe-dev-0bce8-deployment",
+      "UnauthRoleName": "amplify-godeluxe-dev-0bce8-unauthRole",
+      "StackName": "amplify-godeluxe-dev-0bce8",
+      "StackId": "arn:aws:cloudformation:us-east-1:699167785952:stack/amplify-godeluxe-dev-0bce8/083c9600-0820-11f1-86c6-1255ab699aa9",
+      "AmplifyAppId": "da9f9sk0pug5f"
+    },
+    "categories": {
+      "api": {
+        "godeluxe": {}
+      },
+      "auth": {
+        "authgodeluxe": {
+          "identityPoolName": "authgodeluxe_identitypool_e666d06f",
+          "allowUnauthenticatedIdentities": false
+        }
+      },
+      "storage": {
+        "driverdocs": {
+          "bucketName": "godeluxe-driverdocs-699167785952-dev",
+          "authRoleName": "amplify-godeluxe-dev-0bce8-authRole",
+          "unauthRoleName": "amplify-godeluxe-dev-0bce8-unauthRole",
+          "authPolicyName": "s3_amplify_64f17bb3",
+          "unauthPolicyName": "s3_amplify_64f17bb3"
+        }
+      }
+    }
+  }
+}

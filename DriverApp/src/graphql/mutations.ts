@@ -1,0 +1,142 @@
+export const createCar = /* GraphQL */ `
+  mutation CreateCar($input: CreateCarInput!) {
+    createCar(input: $input) {
+      id
+      type
+      latitude
+      longitude
+      heading
+      isActive
+      userId
+      orderID
+    }
+  }
+`;
+
+export const updateCar = /* GraphQL */ `
+  mutation UpdateCar($input: UpdateCarInput!) {
+    updateCar(input: $input) {
+      id
+      type
+      latitude
+      longitude
+      heading
+      isActive
+      userId
+      orderID
+    }
+  }
+`;
+
+export const updateOrder = /* GraphQL */ `
+  mutation UpdateOrder($input: UpdateOrderInput!) {
+    updateOrder(input: $input) {
+      id
+      status
+      type
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
+      userId
+      carId
+      createdAt
+    }
+  }
+`;
+
+export const createOrder = /* GraphQL */ `
+  mutation CreateOrder($input: CreateOrderInput!) {
+    createOrder(input: $input) {
+      id
+      status
+      type
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
+      userId
+      carId
+      createdAt
+    }
+  }
+`;
+
+export const createUser = /* GraphQL */ `
+  mutation CreateUser($input: CreateUserInput!) {
+    createUser(input: $input) {
+      id
+      username
+      email
+    }
+  }
+`;
+
+export const createProvider = /* GraphQL */ `
+  mutation CreateProvider($input: CreateProviderInput!) {
+    createProvider(input: $input) {
+      id
+      email
+      username
+      status
+      statusIndex
+      userId
+      phone
+      city
+      curp
+      vehicleModel
+      vehiclePlate
+      vehicleTier
+      profilePhotoUri
+      licensePhotoUri
+      circulationCardPhotoUri
+      reviewedAt
+      rejectionReason
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+export const updateProvider = /* GraphQL */ `
+  mutation UpdateProvider($input: UpdateProviderInput!) {
+    updateProvider(input: $input) {
+      id
+      email
+      username
+      status
+      statusIndex
+      userId
+      phone
+      city
+      curp
+      vehicleModel
+      vehiclePlate
+      vehicleTier
+      profilePhotoUri
+      licensePhotoUri
+      circulationCardPhotoUri
+      reviewedAt
+      rejectionReason
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+export const createAdminNotification = /* GraphQL */ `
+  mutation CreateAdminNotification($input: CreateAdminNotificationInput!) {
+    createAdminNotification(input: $input) {
+      id
+      type
+      title
+      message
+      status
+      providerId
+      userId
+      createdAt
+      updatedAt
+    }
+  }
+`;
+export const createMessage = `mutation CreateMessage($input: CreateMessageInput!) { createMessage(input: $input) { id orderId senderId senderRole content iv createdAt } }`;

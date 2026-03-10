@@ -1,0 +1,187 @@
+export const listCarsByUser = /* GraphQL */ `
+  query ListCarsByUser($userId: ID!) {
+    listCars(filter: { userId: { eq: $userId } }) {
+      items {
+        id
+        type
+        latitude
+        longitude
+        heading
+        isActive
+        userId
+        orderID
+      }
+    }
+  }
+`;
+
+export const listNewOrders = /* GraphQL */ `
+  query ListNewOrders {
+    listOrders(filter: { status: { eq: "NEW" } }) {
+      items {
+        id
+        type
+        status
+        createdAt
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
+        userId
+        carId
+      }
+    }
+  }
+`;
+
+export const listUnfulfilledOrders = /* GraphQL */ `
+  query ListUnfulfilledOrders {
+    listOrders(
+      filter: {
+        and: [
+          { status: { ne: "COMPLETED" } }
+          { status: { ne: "CANCELLED" } }
+        ]
+      }
+    ) {
+      items {
+        id
+        type
+        status
+        createdAt
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
+        userId
+        carId
+      }
+    }
+  }
+`;
+
+export const getOrderById = /* GraphQL */ `
+  query GetOrder($id: ID!) {
+    getOrder(id: $id) {
+      id
+      status
+      type
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
+      userId
+      carId
+      createdAt
+    }
+  }
+`;
+
+export const getCarById = /* GraphQL */ `
+  query GetCar($id: ID!) {
+    getCar(id: $id) {
+      id
+      type
+      latitude
+      longitude
+      heading
+      isActive
+      orderID
+    }
+  }
+`;
+
+export const getProviderById = /* GraphQL */ `
+  query GetProvider($id: ID!) {
+    getProvider(id: $id) {
+      id
+      email
+      username
+      status
+      statusIndex
+      userId
+      phone
+      city
+      curp
+      vehicleModel
+      vehiclePlate
+      vehicleTier
+      profilePhotoUri
+      licensePhotoUri
+      circulationCardPhotoUri
+      reviewedAt
+      rejectionReason
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+export const providersByUserId = /* GraphQL */ `
+  query ProvidersByUserId($userId: ID!) {
+    providersByUserId(userId: $userId) {
+      items {
+        id
+        email
+        username
+        status
+        statusIndex
+        userId
+        phone
+        city
+        curp
+        vehicleModel
+        vehiclePlate
+        vehicleTier
+        profilePhotoUri
+        licensePhotoUri
+        circulationCardPhotoUri
+        reviewedAt
+        rejectionReason
+        createdAt
+        updatedAt
+      }
+    }
+  }
+`;
+
+export const ordersByCarId = /* GraphQL */ `
+  query OrdersByCarId($carId: ID!, $limit: Int, $nextToken: String) {
+    ordersByCarId(carId: $carId, sortDirection: DESC, limit: $limit, nextToken: $nextToken) {
+      items {
+        id
+        status
+        type
+        createdAt
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
+        userId
+        carId
+      }
+    }
+  }
+`;
+
+export const messagesByOrderId = /* GraphQL */ `
+  query MessagesByOrderId($orderId: ID!, $limit: Int, $nextToken: String) {
+    messagesByOrderId(
+      orderId: $orderId
+      sortDirection: ASC
+      limit: $limit
+      nextToken: $nextToken
+    ) {
+      items {
+        id
+        orderId
+        senderId
+        senderRole
+        content
+        iv
+        createdAt
+      }
+      nextToken
+    }
+  }
+`;

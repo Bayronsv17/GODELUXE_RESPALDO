@@ -1,0 +1,1239 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GOOGLE_MAPS_API_KEY } from '@env';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ActivityIndicator,
+  PermissionsAndroid,
+  Platform,
+  Animated,
+  Easing,
+} from 'react-native';
+import MapView, { Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
+import MapViewDirections from 'react-native-maps-directions';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useTranslation } from 'react-i18next';
+import { client } from '../services/amplifyConfig';
+import { getOrderById, listCarsByUser, listNewOrders, listUnfulfilledOrders } from '../graphql/queries';
+import { createCar, updateCar, updateOrder } from '../graphql/mutations';
+import { calculateFare, BASE_FARE, RATE_PER_KM } from '../utils/fareUtils';
+import NewOrderPopup from '../components/NewOrderPopup';
+import CancelTripModal from '../components/CancelTripModal';
+import TripSummaryScreen from './TripSummaryScreen';
+import RatingScreen from './RatingScreen';
+import { Car, DriverAccount, DriverStatus, Order } from '../types';
+import { haversineDistanceKm, EARTH_RADIUS_KM } from '../utils/locationUtils';
+import { useDriverLocation, DriverLocation } from '../hooks/useDriverLocation';
+import { useOrderManagement } from '../hooks/useOrderManagement';
+import { APP_CONFIG } from '../config/appConfig';
+
+interface Props {
+  user?: DriverAccount;
+  onSwitchAccount: () => Promise<void> | void;
+}
+
+type TravelInfo = {
+  distance?: number;
+  duration?: number;
+};
+
+type NavigationInstruction = {
+  distanceText?: string;
+  instructionText?: string;
+  maneuver?: string;
+  distanceMeters?: number;
+};
+
+const sanitizeInstructionText = (raw?: string) => {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const translateInstruction = (text: string | undefined, t: (key: string) => string) => {
+  if (!text) return '';
+  const lower = text.toLowerCase();
+
+  if (lower.includes('make a left turn') || lower.includes('turn left')) return t('home.nav.turnLeft');
+  if (lower.includes('make a right turn') || lower.includes('turn right')) return t('home.nav.turnRight');
+  if (lower.includes('head')) return t('home.nav.headToDestination');
+  if (lower.includes('continue')) return t('home.nav.continueStraight');
+  if (lower.includes('u-turn') || lower.includes('uturn')) return t('home.nav.uTurn');
+  if (lower.includes('merge')) return t('home.nav.merge');
+  if (lower.includes('roundabout')) return t('home.nav.roundabout');
+  if (lower.includes('destination')) return t('home.nav.arrived');
+
+  return text;
+};
+
+const formatStepDistance = (meters?: number, fallbackText?: string) => {
+  if (typeof meters !== 'number' || Number.isNaN(meters)) {
+    return fallbackText || '--';
+  }
+
+  if (meters < 1000) {
+    return `${Math.max(1, Math.round(meters))} m`;
+  }
+
+  const km = meters / 1000;
+  if (km >= 10) return `${Math.round(km)} km`;
+  return `${km.toFixed(1)} km`;
+};
+
+const formatCurrency = (value: number) => `$${value.toFixed(2)}`;
+
+const getInstructionIconName = (maneuver?: string) => {
+  if (!maneuver) return 'arrow-up';
+
+  const value = maneuver.toLowerCase();
+  if (value.includes('uturn') || value.includes('u-turn')) return 'backup-restore';
+  if (value.includes('left')) return 'arrow-top-left';
+  if (value.includes('right')) return 'arrow-top-right';
+  if (value.includes('roundabout')) return 'rotate-right';
+  if (value.includes('merge')) return 'source-merge';
+  if (value.includes('fork')) return 'source-fork';
+  return 'arrow-up';
+};
+
+export default function HomeScreen({ user, onSwitchAccount }: Props) {
+  const { t, i18n } = useTranslation();
+  const mapRef = useRef<MapView | null>(null);
+  const goPowerAnim = useRef(new Animated.Value(0)).current;
+  const previewFittedOrderIdRef = useRef<string | null>(null);
+  const lastNavigationSyncRef = useRef<number>(0);
+  const isTogglingRef = useRef(false);
+  const [car, setCar] = useState<Car | null>(null);
+
+  const { currentLocation, hasLocationPermission, handleUserLocationChange } = useDriverLocation(car, setCar, mapRef as any);
+
+  const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
+  const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
+  const [loadingCar, setLoadingCar] = useState(true);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
+  const [showRatingScreen, setShowRatingScreen] = useState(false);
+  const earningsMultiplier = user?.earningsMultiplier ?? 1;
+
+  const {
+    driverStatus,
+    setDriverStatus,
+    ordersQueue,
+    isOnline,
+    activeOrder,
+    totalEarnings,
+    isTogglingAvailability,
+    bootstrapOpenOrders,
+    toggleAvailability,
+    handleAccept,
+    handleDecline,
+    markOrderStarted,
+    markOrderCompleted,
+    completedOrder,
+    finishCompletedFlow,
+    handleCancelTrip,
+  } = useOrderManagement({
+    car,
+    setCar,
+    earningsMultiplier,
+    travelInfoDistance: travelInfo.distance,
+    clearTravelInfo: () => setTravelInfo({}),
+  });
+  const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
+  const nextOrder = ordersQueue[0];
+  const previewOrder = nextOrder;
+  const effectiveCurrentLocation = currentLocation ?? (APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION : null);
+  const shouldShowPreview = showPopup;
+  const mapDirectionsLanguage = useMemo(() => {
+    const lang = (i18n.resolvedLanguage || i18n.language || 'en').toLowerCase().replace('_', '-');
+    return lang.split('-')[0] || 'en';
+  }, [i18n.language, i18n.resolvedLanguage]);
+
+  const popupMetrics = useMemo(() => {
+    if (!ordersQueue.length || !effectiveCurrentLocation) return null;
+    const order = ordersQueue[0];
+    const dist = haversineDistanceKm(
+      effectiveCurrentLocation.latitude,
+      effectiveCurrentLocation.longitude,
+      order.originLatitude,
+      order.originLongitude,
+    );
+    const eta = Math.ceil((dist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60);
+    return { order, distanceKm: dist, etaMinutes: eta };
+  }, [ordersQueue, effectiveCurrentLocation]);
+
+  const fareBreakdown = useMemo(() => {
+    if (!popupMetrics?.distanceKm) {
+      return { base: undefined, distance: undefined, total: undefined, tip: undefined };
+    }
+    const base = BASE_FARE;
+    const distance = popupMetrics.distanceKm * RATE_PER_KM;
+    const tip = 0;
+    const total = calculateFare(popupMetrics.distanceKm, earningsMultiplier) + tip;
+    return { base, distance, tip, total };
+  }, [earningsMultiplier, popupMetrics?.distanceKm]);
+
+  const mapRegion = useMemo<Region>(() => {
+    if (effectiveCurrentLocation) {
+      return {
+        latitude: effectiveCurrentLocation.latitude,
+        longitude: effectiveCurrentLocation.longitude,
+        latitudeDelta: 0.03,
+        longitudeDelta: 0.03,
+      };
+    }
+    return APP_CONFIG.LOCATION.DEFAULT_REGION;
+  }, [effectiveCurrentLocation]);
+
+  const ensureCar = useCallback(async (userId: string) => {
+    try {
+      const { data }: any = await client.graphql({
+        query: listCarsByUser,
+        variables: { userId },
+      });
+      const existing = data?.listCars?.items?.[0];
+      if (existing) {
+        setCar(existing);
+        setDriverStatus(existing.isActive ? 'ONLINE' : 'OFFLINE');
+        return existing;
+      }
+
+      const defaultLocation = currentLocation ?? {
+        latitude: APP_CONFIG.LOCATION.DEFAULT_REGION.latitude,
+        longitude: APP_CONFIG.LOCATION.DEFAULT_REGION.longitude,
+        heading: 0,
+      };
+
+      const createRes: any = await client.graphql({
+        query: createCar,
+        variables: {
+          input: {
+            type: 'UberX',
+            isActive: false,
+            userId,
+            latitude: defaultLocation.latitude,
+            longitude: defaultLocation.longitude,
+            heading: defaultLocation.heading ?? 0,
+          },
+        },
+      });
+
+      const created = createRes?.data?.createCar;
+      if (created) {
+        setCar(created);
+        setDriverStatus('OFFLINE');
+        return created;
+      }
+    } catch (error) {
+      console.warn('Error ensuring car', error);
+    }
+    return null;
+  }, [currentLocation]);
+
+  useEffect(() => {
+    if (!user?.userId) return;
+    (async () => {
+      try {
+        const resolvedCar = await ensureCar(user.userId);
+        if (resolvedCar) {
+          await bootstrapOpenOrders(resolvedCar);
+        }
+      } finally {
+        setLoadingCar(false);
+      }
+    })();
+  }, [ensureCar, user?.userId]);
+
+  // Location permission is handled inside useDriverLocation hook
+
+  const destinationLocation = useMemo(() => {
+    if (!activeOrder) return null;
+    if (driverStatus === 'PICKING_UP_CLIENT') {
+      return {
+        latitude: activeOrder.originLatitude,
+        longitude: activeOrder.originLongitude,
+      };
+    }
+    return {
+      latitude: activeOrder.destLatitude,
+      longitude: activeOrder.destLongitude,
+    };
+  }, [activeOrder, driverStatus]);
+
+  const originLocation = effectiveCurrentLocation
+    ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude }
+    : null;
+
+  const previewOriginLocation = useMemo(
+    () =>
+      effectiveCurrentLocation
+        ? {
+          latitude: effectiveCurrentLocation.latitude,
+          longitude: effectiveCurrentLocation.longitude,
+        }
+        : null,
+    [effectiveCurrentLocation],
+  );
+
+  const canRenderDirections = Boolean(
+    originLocation &&
+    destinationLocation &&
+    activeOrder &&
+    GOOGLE_MAPS_API_KEY
+  );
+
+  const previewPickupLocation = useMemo(() => {
+    if (!previewOrder) return null;
+    return {
+      latitude: previewOrder.originLatitude,
+      longitude: previewOrder.originLongitude,
+    };
+  }, [previewOrder]);
+
+  const previewDestinationLocation = useMemo(() => {
+    if (!previewOrder) return null;
+    return {
+      latitude: previewOrder.destLatitude,
+      longitude: previewOrder.destLongitude,
+    };
+  }, [previewOrder]);
+
+  const canPreviewToPickup = Boolean(
+    shouldShowPreview &&
+    previewOriginLocation &&
+    previewPickupLocation &&
+    GOOGLE_MAPS_API_KEY,
+  );
+
+  const canPreviewTrip = Boolean(
+    shouldShowPreview &&
+    previewPickupLocation &&
+    previewDestinationLocation &&
+    GOOGLE_MAPS_API_KEY,
+  );
+
+  useEffect(() => {
+    if (!shouldShowPreview || !previewOrder) {
+      previewFittedOrderIdRef.current = null;
+      return;
+    }
+
+    if (!previewOriginLocation || !previewPickupLocation || !previewDestinationLocation) return;
+    if (previewFittedOrderIdRef.current === previewOrder.id) return;
+
+    mapRef.current?.fitToCoordinates(
+      [
+        previewOriginLocation,
+        previewPickupLocation,
+        previewDestinationLocation,
+      ],
+      {
+        edgePadding: { top: 140, right: 60, bottom: 320, left: 60 },
+        animated: true,
+      },
+    );
+
+    previewFittedOrderIdRef.current = previewOrder.id;
+  }, [
+    shouldShowPreview,
+    previewOrder,
+    previewOriginLocation,
+    previewPickupLocation,
+    previewDestinationLocation,
+  ]);
+
+  const onDirectionReady = (result: any) => {
+    const now = Date.now();
+    if (now - lastNavigationSyncRef.current < 5000) {
+      return;
+    }
+    lastNavigationSyncRef.current = now;
+
+    setTravelInfo((prev) => {
+      const sameDistance = typeof prev.distance === 'number' && Math.abs(prev.distance - result.distance) < 0.05;
+      const sameDuration = typeof prev.duration === 'number' && Math.abs(prev.duration - result.duration) < 0.5;
+      if (sameDistance && sameDuration) return prev;
+      return { distance: result.distance, duration: result.duration };
+    });
+
+    const firstStep = result?.legs?.[0]?.steps?.[0];
+    const nextDistance = firstStep?.distance?.text;
+    const nextDistanceMeters = firstStep?.distance?.value;
+    const nextInstructionRaw = sanitizeInstructionText(firstStep?.html_instructions);
+    const nextInstruction = translateInstruction(nextInstructionRaw, t);
+    const nextManeuver = firstStep?.maneuver;
+    if (nextDistance || nextInstruction) {
+      setNavigationInstruction({
+        distanceText: nextDistance,
+        instructionText: nextInstruction,
+        maneuver: nextManeuver,
+        distanceMeters: nextDistanceMeters,
+      });
+    }
+
+    if (!activeOrder) return;
+
+    if (driverStatus === 'PICKING_UP_CLIENT' && result.distance <= APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM) {
+      markOrderStarted();
+    }
+
+    if (driverStatus === 'STARTED' && result.distance <= APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM) {
+      setDriverStatus('STARTED');
+    }
+  };
+
+  const showRidePhaseUi = Boolean(
+    activeOrder && (driverStatus === 'PICKING_UP_CLIENT' || driverStatus === 'STARTED'),
+  );
+  const showCompleteRidePanel = Boolean(activeOrder && driverStatus === 'STARTED');
+  const isNearDestination = typeof travelInfo.distance === 'number' && travelInfo.distance <= APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM;
+  const canCompleteRide =
+    Boolean(activeOrder && driverStatus === 'STARTED') &&
+    (APP_CONFIG.ORDERS.ALLOW_MANUAL_COMPLETE_WHEN_STARTED || isNearDestination);
+  const ridePhaseLabel =
+    driverStatus === 'STARTED' ? t('home.droppingOffRider') : t('home.pickingUpClient');
+  const instructionDistance = formatStepDistance(
+    navigationInstruction.distanceMeters,
+    navigationInstruction.distanceText,
+  );
+  const instructionTitle =
+    navigationInstruction.instructionText ||
+    (driverStatus === 'STARTED' ? t('home.headToDestination') : t('home.headToPickup'));
+  const instructionIcon = getInstructionIconName(navigationInstruction.maneuver);
+  const activeRiderLabel = activeOrder?.userId || t('home.clientFallback');
+  const completeRideLabel = t('home.completeRide', { rideType: activeOrder?.type?.toUpperCase() || 'RIDE' });
+  const isGoDisabled = isTogglingAvailability || loadingCar;
+
+  const openMainMenu = () => {
+    setMenuVisible(true);
+  };
+
+  const closeMainMenu = () => {
+    setMenuVisible(false);
+  };
+
+  const handleSwitchAccountFromMenu = async () => {
+    closeMainMenu();
+    try {
+      await onSwitchAccount();
+    } catch (error) {
+      console.warn('Error switching account', error);
+    }
+  };
+  const goFabBackground = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#0f172a', '#22c55e'],
+  });
+  const goFabBorderColor = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#e2e8f0', '#dcfce7'],
+  });
+  const goFabTextColor = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#f8fafc', '#052e16'],
+  });
+  const goFabScale = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.06],
+  });
+  const goGlowOpacity = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 0.35],
+  });
+  const goGlowScale = goPowerAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.22],
+  });
+
+  const handleOpenCancelModal = () => {
+    closeMainMenu();
+    if (!activeOrder) return;
+    setIsCancelModalVisible(true);
+  };
+
+  const handleConfirmCancel = async (reason: string) => {
+    setIsCancelModalVisible(false);
+    await handleCancelTrip(reason);
+  };
+
+  if (showRatingScreen && completedOrder) {
+    return (
+      <RatingScreen
+        riderName={completedOrder.userId}
+        onSubmit={() => {
+          setShowRatingScreen(false);
+          finishCompletedFlow();
+        }}
+        onSkip={() => {
+          setShowRatingScreen(false);
+          finishCompletedFlow();
+        }}
+      />
+    );
+  }
+
+  if (completedOrder && !showRatingScreen) {
+    return (
+      <TripSummaryScreen
+        order={completedOrder}
+        fareTotal={completedOrder.fareTotal ?? 0}
+        distanceKm={travelInfo.distance ?? 0}
+        durationMin={travelInfo.duration ?? 0}
+        onContinue={() => setShowRatingScreen(true)}
+      />
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <MapView
+        ref={mapRef}
+        style={styles.map}
+        provider={PROVIDER_GOOGLE}
+        showsUserLocation={hasLocationPermission}
+        followsUserLocation={hasLocationPermission}
+        showsMyLocationButton
+        onUserLocationChange={handleUserLocationChange}
+        initialRegion={mapRegion}
+      >
+        {effectiveCurrentLocation && (
+          <Marker
+            coordinate={{
+              latitude: effectiveCurrentLocation.latitude,
+              longitude: effectiveCurrentLocation.longitude,
+            }}
+            anchor={{ x: 0.5, y: 0.5 }}
+            flat
+            rotation={effectiveCurrentLocation.heading ?? 0}
+          >
+            <View style={styles.driverCarMarker}>
+              <Icon name="car" size={18} color="#ffffff" />
+            </View>
+          </Marker>
+        )}
+
+        {canRenderDirections && (
+          <MapViewDirections
+            origin={originLocation!}
+            destination={destinationLocation!}
+            apikey={GOOGLE_MAPS_API_KEY}
+            language={mapDirectionsLanguage}
+            strokeWidth={6}
+            strokeColor="#111827"
+            onReady={onDirectionReady}
+            onError={(errorMessage) => console.warn('Active route directions error', errorMessage)}
+          />
+        )}
+
+        {canPreviewToPickup && (
+          <MapViewDirections
+            origin={previewOriginLocation!}
+            destination={previewPickupLocation!}
+            apikey={GOOGLE_MAPS_API_KEY}
+            language={mapDirectionsLanguage}
+            strokeWidth={4}
+            strokeColor="#2563eb"
+            lineDashPattern={[12, 8]}
+            onError={(errorMessage) => console.warn('Preview to pickup directions error', errorMessage)}
+          />
+        )}
+
+        {canPreviewTrip && null}
+
+        {activeOrder && (
+          <Marker
+            coordinate={{
+              latitude: activeOrder.originLatitude,
+              longitude: activeOrder.originLongitude,
+            }}
+            pinColor="#ffb300"
+            title={t('home.pickup')}
+          />
+        )}
+        {activeOrder && driverStatus !== 'PICKING_UP_CLIENT' && (
+          <Marker
+            coordinate={{
+              latitude: activeOrder.destLatitude,
+              longitude: activeOrder.destLongitude,
+            }}
+            pinColor="#4fc3f7"
+            title={t('home.destination')}
+          />
+        )}
+
+        {shouldShowPreview && previewPickupLocation && (
+          <Marker
+            coordinate={previewPickupLocation}
+            pinColor="#ffb300"
+            title={t('home.pickup')}
+          />
+        )}
+
+        {shouldShowPreview && previewDestinationLocation && (
+          <Marker
+            coordinate={previewDestinationLocation}
+            pinColor="#111827"
+            title={t('home.destination')}
+          />
+        )}
+      </MapView>
+
+      <View style={styles.overlay} pointerEvents="box-none">
+        {showPopup && (
+          <TouchableOpacity style={styles.declineChip} onPress={handleDecline}>
+            <Icon name="close" size={12} color="#fff" />
+            <Text style={styles.declineChipText}>{t('home.decline')}</Text>
+          </TouchableOpacity>
+        )}
+
+        <View style={styles.topRow}>
+          <TouchableOpacity style={styles.circleButton} onPress={openMainMenu} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Icon name="menu" size={18} color="#0f172a" />
+          </TouchableOpacity>
+
+          <View style={styles.cashPill}>
+            <Text style={styles.cashText}>{formatCurrency(totalEarnings)}</Text>
+          </View>
+
+          <TouchableOpacity style={styles.circleButton}>
+            <Icon name="magnify" size={18} color="#0f172a" />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.sessionBanner}>
+          <View style={[styles.sessionBadge, isOnline ? styles.sessionBadgeOnline : styles.sessionBadgeOffline]}>
+            <Text style={styles.sessionBadgeText}>{isOnline ? 'ONLINE' : 'OFFLINE'}</Text>
+          </View>
+          <Text style={styles.sessionName} numberOfLines={1}>
+            {user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : t('home.clientFallback')}
+          </Text>
+          <Text style={styles.sessionEarnings}>{formatCurrency(totalEarnings)}</Text>
+        </View>
+
+        {showRidePhaseUi && (
+          <View style={styles.pickupNavCard}>
+            <View style={styles.pickupNavTop}>
+              <Icon name={instructionIcon} size={18} color="#fff" />
+              <View style={styles.pickupNavTextWrap}>
+                <Text style={styles.pickupNavDistance}>{instructionDistance}</Text>
+                <Text style={styles.pickupNavTitle}>{instructionTitle}</Text>
+              </View>
+            </View>
+            <View style={styles.pickupNavSubRow}>
+              <Icon name="map-marker" size={13} color="#d1d5db" />
+              <Text style={styles.pickupNavSubtext}>{ridePhaseLabel}</Text>
+            </View>
+          </View>
+        )}
+
+        <View style={styles.goFabWrap}>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.goFabGlow,
+              {
+                opacity: goGlowOpacity,
+                transform: [{ scale: goGlowScale }],
+              },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.goFab,
+              {
+                backgroundColor: goFabBackground,
+                borderColor: goFabBorderColor,
+                transform: [{ scale: goFabScale }],
+              },
+            ]}
+          >
+            <TouchableOpacity
+              style={styles.goFabPressable}
+              disabled={isGoDisabled}
+              onPress={() => {
+                if (isGoDisabled) return;
+                if (activeOrder) {
+                  if (driverStatus === 'PICKING_UP_CLIENT') {
+                    markOrderStarted();
+                    return;
+                  }
+                  if (driverStatus === 'STARTED') {
+                    return;
+                  }
+                }
+                toggleAvailability();
+              }}
+            >
+              <Animated.Text style={[styles.goFabText, { color: goFabTextColor }]}>GO</Animated.Text>
+            </TouchableOpacity>
+          </Animated.View>
+        </View>
+
+        <View style={[styles.bottomStatus, showCompleteRidePanel && styles.bottomStatusRaised]}>
+          {showRidePhaseUi ? (
+            <View style={styles.pickupProgressCard}>
+              <TouchableOpacity style={styles.bottomIconButton}>
+                <Icon name="tune-vertical" size={18} color="#111827" />
+              </TouchableOpacity>
+
+              <View style={styles.pickupProgressCenter}>
+                <Text style={styles.pickupProgressMain}>
+                  {t('popup.minutesShort', { value: travelInfo.duration?.toFixed(0) ?? '--' })} • {t('popup.distanceShort', {
+                    value: travelInfo.distance?.toFixed(1) ?? '--',
+                  })}
+                </Text>
+                <Text style={styles.pickupProgressSub}>{ridePhaseLabel}</Text>
+              </View>
+
+              <TouchableOpacity style={styles.bottomIconButton}>
+                <Icon name="format-list-bulleted" size={18} color="#111827" />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.statusPillRow}>
+              <TouchableOpacity style={styles.bottomIconButton} onPress={openMainMenu}>
+                <Icon name="menu" size={18} color="#111827" />
+              </TouchableOpacity>
+
+              <Text style={styles.statusLabel}>
+                {isOnline ? t('home.online') : t('home.offline')}
+              </Text>
+
+              <TouchableOpacity style={styles.bottomIconButton}>
+                <Icon name="format-list-bulleted" size={18} color="#111827" />
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+
+        {showCompleteRidePanel && (
+          <View style={styles.completeRidePanel}>
+            <View style={styles.completeRideTopRow}>
+              <TouchableOpacity style={styles.completeRideIconButton}>
+                <Icon name="phone" size={18} color="#111827" />
+              </TouchableOpacity>
+
+              <Text style={styles.completeRideRider}>{activeRiderLabel}</Text>
+
+              <TouchableOpacity style={styles.completeRideIconButton}>
+                <Icon name="account" size={18} color="#111827" />
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.completeRideAction, !canCompleteRide && styles.completeRideActionDisabled]}
+              onPress={markOrderCompleted}
+              disabled={!canCompleteRide}
+            >
+              <Icon name="arrow-right-bold" size={16} color="#fff" />
+              <Text style={styles.completeRideActionText}>{completeRideLabel}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {showPopup && ordersQueue[0] && popupMetrics && (
+        <NewOrderPopup
+          order={ordersQueue[0]}
+          distanceKm={popupMetrics.distanceKm}
+          durationMin={popupMetrics.etaMinutes}
+          fareTotal={fareBreakdown.total}
+          fareBase={fareBreakdown.base}
+          fareDistance={fareBreakdown.distance}
+          tipAmount={fareBreakdown.tip}
+          driverName={user?.userId}
+          googleMapsApiKey={GOOGLE_MAPS_API_KEY}
+          originLocation={effectiveCurrentLocation ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude } : null}
+          pickupLocation={nextOrder ? { latitude: nextOrder.originLatitude, longitude: nextOrder.originLongitude } : null}
+          onAccept={handleAccept}
+          onDecline={handleDecline}
+        />
+      )}
+
+      {menuVisible && (
+        <View style={styles.menuOverlay}>
+          <TouchableOpacity style={styles.menuBackdrop} activeOpacity={1} onPress={closeMainMenu} />
+          <View style={styles.menuSheet}>
+            <View style={styles.menuHandle} />
+            <Text style={styles.menuTitle}>Menú</Text>
+            <Text style={styles.menuSubtitle}>Selecciona una acción</Text>
+
+            <TouchableOpacity style={styles.menuActionPrimary} onPress={handleSwitchAccountFromMenu}>
+              <Icon name="account-switch" size={18} color="#ffffff" />
+              <Text style={styles.menuActionPrimaryText}>Cambiar de cuenta</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.menuActionSecondary} onPress={activeOrder ? handleOpenCancelModal : closeMainMenu}>
+              <Text style={styles.menuActionSecondaryText}>Cancelar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      <CancelTripModal
+        visible={isCancelModalVisible}
+        onConfirm={handleConfirmCancel}
+        onDismiss={() => setIsCancelModalVisible(false)}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  map: {
+    flex: 1,
+  },
+  completeButton: {
+    position: 'absolute',
+    bottom: 90,
+    left: 16,
+    right: 16,
+    backgroundColor: '#ff5722',
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
+  },
+  completeText: {
+    color: '#fff',
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#000',
+  },
+  loadingText: {
+    marginTop: 12,
+    color: '#fff',
+    fontSize: 16,
+  },
+  overlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  declineChip: {
+    position: 'absolute',
+    top: 68,
+    left: 16,
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 8,
+  },
+  declineChipText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  topRow: {
+    marginTop: 14,
+    marginHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  circleButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(248,250,252,0.96)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 8,
+  },
+  sessionBanner: {
+    marginTop: 12,
+    marginHorizontal: 16,
+    borderRadius: 14,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sessionBadge: {
+    minWidth: 62,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sessionBadgeOnline: {
+    backgroundColor: '#14532d',
+  },
+  sessionBadgeOffline: {
+    backgroundColor: '#7f1d1d',
+  },
+  sessionBadgeText: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+  },
+  sessionName: {
+    flex: 1,
+    color: '#f8fafc',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  sessionEarnings: {
+    color: '#22c55e',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  pickupNavCard: {
+    marginTop: 14,
+    marginHorizontal: 16,
+    backgroundColor: '#0f172a',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
+  },
+  pickupNavTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  pickupNavTextWrap: {
+    flex: 1,
+  },
+  pickupNavDistance: {
+    color: '#d1d5db',
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 1,
+  },
+  pickupNavTitle: {
+    color: '#fff',
+    fontSize: 31 / 2,
+    fontWeight: '800',
+  },
+  pickupNavSubRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pickupNavSubtext: {
+    color: '#d1d5db',
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  cashPill: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    minWidth: 104,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.22,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
+  },
+  cashText: {
+    color: '#22c55e',
+    fontWeight: '800',
+    fontSize: 28 / 2,
+  },
+  goFabWrap: {
+    position: 'absolute',
+    bottom: 124,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goFabGlow: {
+    position: 'absolute',
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: '#22c55e',
+  },
+  goFab: {
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 14,
+  },
+  goFabPressable: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  goFabText: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  bottomStatus: {
+    position: 'absolute',
+    bottom: 18,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  bottomStatusRaised: {
+    bottom: 118,
+  },
+  statusPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(248,250,252,0.98)',
+    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 8,
+  },
+  pickupProgressCard: {
+    width: '90%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: 'rgba(248,250,252,0.98)',
+    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 8,
+  },
+  pickupProgressCenter: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  pickupProgressMain: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  pickupProgressSub: {
+    color: '#6b7280',
+    fontSize: 11,
+    marginTop: 2,
+    fontWeight: '700',
+  },
+  completeRidePanel: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#f8fafc',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 14,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 12,
+  },
+  completeRideTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  completeRideIconButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e2e8f0',
+  },
+  completeRideRider: {
+    color: '#111827',
+    fontSize: 22,
+    fontWeight: '700',
+  },
+  completeRideAction: {
+    height: 48,
+    borderRadius: 10,
+    backgroundColor: '#0f172a',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  completeRideActionDisabled: {
+    backgroundColor: '#94a3b8',
+  },
+  completeRideActionText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  bottomIconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusLabel: {
+    color: '#0f172a',
+    fontWeight: '700',
+    fontSize: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+  },
+  menuOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'flex-end',
+    zIndex: 80,
+  },
+  menuBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(2, 6, 23, 0.52)',
+  },
+  menuSheet: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 18,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 16,
+  },
+  menuHandle: {
+    alignSelf: 'center',
+    width: 42,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: '#cbd5e1',
+    marginBottom: 10,
+  },
+  menuTitle: {
+    color: '#0f172a',
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  menuSubtitle: {
+    color: '#64748b',
+    fontSize: 13,
+    fontWeight: '500',
+    marginTop: 3,
+    marginBottom: 14,
+  },
+  menuActionPrimary: {
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: '#0f172a',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+  },
+  menuActionPrimaryText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  menuActionSecondary: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+    backgroundColor: '#f8fafc',
+  },
+  menuActionSecondaryText: {
+    color: '#334155',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  driverCarMarker: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#111827',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: '#ffffff',
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 8,
+  },
+});

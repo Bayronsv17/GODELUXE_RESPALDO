@@ -1,0 +1,87 @@
+{
+  "providers": {
+    "awscloudformation": {
+      "AuthRoleName": "amplify-godeluxe-dev-0bce8-authRole",
+      "UnauthRoleArn": "arn:aws:iam::699167785952:role/amplify-godeluxe-dev-0bce8-unauthRole",
+      "AuthRoleArn": "arn:aws:iam::699167785952:role/amplify-godeluxe-dev-0bce8-authRole",
+      "Region": "us-east-1",
+      "DeploymentBucketName": "amplify-godeluxe-dev-0bce8-deployment",
+      "UnauthRoleName": "amplify-godeluxe-dev-0bce8-unauthRole",
+      "StackName": "amplify-godeluxe-dev-0bce8",
+      "StackId": "arn:aws:cloudformation:us-east-1:699167785952:stack/amplify-godeluxe-dev-0bce8/083c9600-0820-11f1-86c6-1255ab699aa9",
+      "AmplifyAppId": "da9f9sk0pug5f"
+    }
+  },
+  "api": {
+    "godeluxe": {
+      "service": "AppSync",
+      "providerPlugin": "awscloudformation",
+      "dependsOn": [],
+      "output": {
+        "authConfig": {
+          "defaultAuthentication": {
+            "authenticationType": "API_KEY",
+            "apiKeyConfig": {
+              "apiKeyExpirationDays": 60,
+              "apiKeyExpirationDate": "2026-04-13T14:48:32.231Z",
+              "description": ""
+            }
+          },
+          "additionalAuthenticationProviders": []
+        },
+        "GraphQLAPIIdOutput": "ighbnatywjdc3jucff2n4suz7u",
+        "GraphQLAPIEndpointOutput": "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql",
+        "GraphQLAPIKeyOutput": "da2-wmrah4mvibgjjjkhjrepkqmp4e"
+      },
+      "providerMetadata": {
+        "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/api/cloudformation-template.json",
+        "logicalId": "apigodeluxe"
+      },
+      "lastPushTimeStamp": "2026-02-27T07:51:01.866Z",
+      "lastPushDirHash": "mdfDjLnQfV9wBo4I7ZxeflylF00="
+    }
+  },
+  "auth": {
+    "authgodeluxe": {
+      "service": "Cognito",
+      "providerPlugin": "awscloudformation",
+      "dependsOn": [],
+      "customAuth": false,
+      "frontendAuthConfig": {
+        "socialProviders": [],
+        "usernameAttributes": [
+          "EMAIL"
+        ],
+        "signupAttributes": [
+          "EMAIL"
+        ],
+        "passwordProtectionSettings": {
+          "passwordPolicyMinLength": 8,
+          "passwordPolicyCharacters": []
+        },
+        "mfaConfiguration": "OFF",
+        "mfaTypes": [
+          "SMS"
+        ],
+        "verificationMechanisms": [
+          "EMAIL"
+        ]
+      },
+      "providerMetadata": {
+        "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/auth/authgodeluxe-cloudformation-template.json",
+        "logicalId": "authauthgodeluxe"
+      },
+      "lastPushTimeStamp": "2026-02-27T07:51:01.896Z",
+      "output": {
+        "UserPoolId": "us-east-1_AcM4iAdY4",
+        "AppClientIDWeb": "vf43e1qv1sncte6vaeua7uifn",
+        "AppClientID": "53tih9aae87ph8ftmgnmd5chja",
+        "UserPoolArn": "arn:aws:cognito-idp:us-east-1:699167785952:userpool/us-east-1_AcM4iAdY4",
+        "UserPoolName": "authgodeluxe_userpool_68a3bcac",
+        "IdentityPoolId": "us-east-1:8fe028e9-beb7-46c3-b492-757d3eed4d47",
+        "IdentityPoolName": "authgodeluxe_identitypool_e666d06f__dev"
+      },
+      "lastPushDirHash": "HnXKcrfnXkxMh07UUYi3dkRPRT4="
+    }
+  }
+}
