@@ -23,17 +23,19 @@ import {
     registerWithEmail,
     sendPasswordRecoveryCode,
     confirmPasswordRecovery,
+    confirmRegistration,
+    resendVerificationCode,
 } from '../services/authService';
 import { AuthSessionUser } from '../types';
 
-type AuthView = 'login' | 'register' | 'forgot' | 'forgot_confirm';
+type AuthView = 'login' | 'register' | 'register_confirm' | 'forgot' | 'forgot_confirm';
 
-interface Props {
-    onAuthSuccess: (user: AuthSessionUser) => void;
-}
+import { useAuthStore } from '../store/useAuthStore';
 
-export default function AuthSessionScreen({ onAuthSuccess }: Props) {
+export default function AuthSessionScreen() {
+    const { setAuthUser } = useAuthStore();
     const [view, setView] = useState<AuthView>('login');
+
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -42,7 +44,7 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
     const [showPass, setShowPass] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [alertConfig, setAlertConfig] = useState<{ title?: string; message: string; onConfirm?: () => void } | null>(null);
+    const [alertConfig, setAlertConfig] = useState<{ title?: string; message: string; confirmText?: string; onConfirm?: () => void } | null>(null);
 
     const shakeAnim = useRef(new Animated.Value(0)).current;
 
@@ -83,9 +85,23 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
         setError('');
         try {
             const user = await signInWithEmail(trimEmail, password);
-            onAuthSuccess(user);
+            setAuthUser(user);
         } catch (e: any) {
-            showError(e.message ?? 'Error al iniciar sesión. Verifica tus datos.');
+            if (e.name === 'UserNotConfirmedException' || e.message?.includes('not confirmed')) {
+                try {
+                    await resendVerificationCode(trimEmail);
+                    setView('register_confirm');
+                    setAlertConfig({
+                        title: 'Cuenta pendiente',
+                        message: 'Parece que tu cuenta no ha sido verificada. Te enviamos un nuevo código a tu correo.',
+                        confirmText: 'Entendido'
+                    });
+                } catch {
+                    showError('Error al reenviar el código. Revisa tus datos.');
+                }
+            } else {
+                showError(e.message ?? 'Error al iniciar sesión. Verifica tus datos.');
+            }
         } finally {
             setLoading(false);
         }
@@ -101,11 +117,37 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
         setLoading(true);
         setError('');
         try {
-            await registerWithEmail(trimEmail, password);
-            const user = await signInWithEmail(trimEmail, password);
-            onAuthSuccess(user);
+            const signUpResponse = await registerWithEmail(trimEmail, password);
+            if (signUpResponse.nextStep?.signUpStep === 'CONFIRM_SIGN_UP' || !signUpResponse.isSignUpComplete) {
+                setView('register_confirm');
+            } else {
+                const user = await signInWithEmail(trimEmail, password);
+                setAuthUser(user);
+            }
         } catch (e: any) {
             showError(e.message ?? 'Error al crear la cuenta. Intenta de nuevo.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    // ─── CONFIRM REGISTRATION ──────────────────────────────────────────────────
+    const handleConfirmRegistration = async () => {
+        const trimEmail = email.trim();
+        if (!recoveryCode.trim()) return showError('Ingresa el código que enviamos a tu correo.');
+        setLoading(true);
+        setError('');
+        try {
+            await confirmRegistration(trimEmail, recoveryCode);
+            const user = await signInWithEmail(trimEmail, password);
+            setAuthUser(user);
+            setAlertConfig({
+                title: 'Cuenta verificada',
+                message: 'Tu cuenta ha sido confirmada con éxito. Ya puedes empezar.',
+                confirmText: 'Aceptar'
+            });
+        } catch (e: any) {
+            showError(e.message ?? 'Código inválido o expirado. Verifica otra vez.');
         } finally {
             setLoading(false);
         }
@@ -149,26 +191,31 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
     // ─── UI ────────────────────────────────────────────────────────────────────
     const isLogin = view === 'login';
     const isRegister = view === 'register';
+    const isRegisterConfirm = view === 'register_confirm';
     const isForgot = view === 'forgot';
     const isForgotConfirm = view === 'forgot_confirm';
 
     const title = isLogin ? 'Bienvenido'
         : isRegister ? 'Crear cuenta'
+            : isRegisterConfirm ? 'Verifica tu cuenta'
             : isForgot ? 'Recuperar contraseña'
                 : '¡Revisa tu correo!';
 
     const subtitle = isLogin ? 'Inicia sesión para continuar como conductor GODELUX'
         : isRegister ? 'Regístrate para comenzar a conducir con nosotros'
+            : isRegisterConfirm ? `Ingresa el código enviado a ${email.trim()}`
             : isForgot ? 'Te enviaremos un código de verificación'
                 : `Ingresa el código enviado a ${email.trim()}`;
 
     const onPrimary = isLogin ? handleLogin
         : isRegister ? handleRegister
+            : isRegisterConfirm ? handleConfirmRegistration
             : isForgot ? handleSendCode
                 : handleConfirmReset;
 
     const primaryLabel = isLogin ? 'Iniciar sesión'
         : isRegister ? 'Crear cuenta'
+            : isRegisterConfirm ? 'Verificar y continuar'
             : isForgot ? 'Enviar código'
                 : 'Cambiar contraseña';
 
@@ -197,7 +244,7 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
                     <Text style={styles.cardSubtitle}>{subtitle}</Text>
 
                     {/* Email */}
-                    {!isForgotConfirm && (
+                    {!(isForgotConfirm || isRegisterConfirm) && (
                         <View style={styles.fieldWrap}>
                             <Icon name="email-outline" size={18} color="#6B6B6B" style={styles.fieldIcon} />
                             <TextInput
@@ -244,6 +291,22 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
                                 value={confirmPassword}
                                 onChangeText={setConfirmPassword}
                                 secureTextEntry={!showPass}
+                                editable={!loading}
+                            />
+                        </View>
+                    )}
+
+                    {/* Código de verificación (register_confirm) */}
+                    {isRegisterConfirm && (
+                        <View style={styles.fieldWrap}>
+                            <Icon name="numeric" size={18} color="#6B6B6B" style={styles.fieldIcon} />
+                            <TextInput
+                                style={styles.input}
+                                placeholder="Código de verificación"
+                                placeholderTextColor="#6B6B6B"
+                                value={recoveryCode}
+                                onChangeText={setRecoveryCode}
+                                keyboardType="number-pad"
                                 editable={!loading}
                             />
                         </View>
@@ -311,8 +374,8 @@ export default function AuthSessionScreen({ onAuthSuccess }: Props) {
                         )}
                     </TouchableOpacity>
 
-                    {/* Volver (en forgot / forgot_confirm / register) */}
-                    {(isForgot || isForgotConfirm || isRegister) && (
+                    {/* Volver (en forgot / forgot_confirm / register / register_confirm) */}
+                    {(isForgot || isForgotConfirm || isRegister || isRegisterConfirm) && (
                         <TouchableOpacity onPress={() => gotoView('login')} style={styles.backLink}>
                             <Icon name="arrow-left" size={14} color="#6B6B6B" />
                             <Text style={styles.backLinkText}>Volver al inicio de sesión</Text>

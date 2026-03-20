@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 import { GOOGLE_MAPS_API_KEY } from '@env';
 import {
   View,
@@ -11,6 +11,7 @@ import {
   Animated,
   Easing,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import MapView, { Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -101,8 +102,49 @@ const getInstructionIconName = (maneuver?: string) => {
   return 'arrow-up';
 };
 
-export default function HomeScreen({ user, onSwitchAccount }: Props) {
+/**
+ * Driver Marker memoizado para evitar ghosting en Android.
+ * tracksViewChanges={false} es clave para el rendimiento.
+ */
+const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: number, longitude: number, heading?: number }) => (
+  <Marker
+    coordinate={{ latitude, longitude }}
+    anchor={{ x: 0.5, y: 0.5 }}
+    flat
+    rotation={heading ?? 0}
+    tracksViewChanges={false}
+  >
+    <View style={localStyles.driverCarMarker}>
+      <Icon name="car" size={18} color="#ffffff" />
+    </View>
+  </Marker>
+), (prev, next) => (
+  prev.latitude === next.latitude && 
+  prev.longitude === next.longitude && 
+  prev.heading === next.heading
+));
+
+const localStyles = StyleSheet.create({
+  driverCarMarker: {
+    backgroundColor: '#1d4ed8',
+    padding: 6,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#ffffff',
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
+  },
+});
+
+
+import { useDriverStore } from '../store/useDriverStore';
+
+export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () => Promise<void> | void }) {
   const { t, i18n } = useTranslation();
+  const { driverAccount: user } = useDriverStore();
   const mapRef = useRef<MapView | null>(null);
   const goPowerAnim = useRef(new Animated.Value(0)).current;
   const previewFittedOrderIdRef = useRef<string | null>(null);
@@ -144,6 +186,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
     travelInfoDistance: travelInfo.distance,
     clearTravelInfo: () => setTravelInfo({}),
   });
+
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
   const previewOrder = nextOrder;
@@ -490,7 +533,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
   }
 
   return (
-    <View style={styles.container}>
+    <GestureHandlerRootView style={styles.container}>
       <MapView
         ref={mapRef}
         style={styles.map}
@@ -502,19 +545,11 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
         initialRegion={mapRegion}
       >
         {effectiveCurrentLocation && (
-          <Marker
-            coordinate={{
-              latitude: effectiveCurrentLocation.latitude,
-              longitude: effectiveCurrentLocation.longitude,
-            }}
-            anchor={{ x: 0.5, y: 0.5 }}
-            flat
-            rotation={effectiveCurrentLocation.heading ?? 0}
-          >
-            <View style={styles.driverCarMarker}>
-              <Icon name="car" size={18} color="#ffffff" />
-            </View>
-          </Marker>
+          <DriverCarMarker 
+            latitude={effectiveCurrentLocation.latitude}
+            longitude={effectiveCurrentLocation.longitude}
+            heading={effectiveCurrentLocation.heading ?? 0}
+          />
         )}
 
         {canRenderDirections && (
@@ -553,6 +588,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
             }}
             pinColor="#ffb300"
             title={t('home.pickup')}
+            tracksViewChanges={false}
           />
         )}
         {activeOrder && driverStatus !== 'PICKING_UP_CLIENT' && (
@@ -563,6 +599,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
             }}
             pinColor="#4fc3f7"
             title={t('home.destination')}
+            tracksViewChanges={false}
           />
         )}
 
@@ -571,6 +608,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
             coordinate={previewPickupLocation}
             pinColor="#ffb300"
             title={t('home.pickup')}
+            tracksViewChanges={false}
           />
         )}
 
@@ -579,6 +617,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
             coordinate={previewDestinationLocation}
             pinColor="#111827"
             title={t('home.destination')}
+            tracksViewChanges={false}
           />
         )}
       </MapView>
@@ -780,7 +819,7 @@ export default function HomeScreen({ user, onSwitchAccount }: Props) {
         onConfirm={handleConfirmCancel}
         onDismiss={() => setIsCancelModalVisible(false)}
       />
-    </View>
+    </GestureHandlerRootView>
   );
 }
 

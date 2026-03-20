@@ -1,10 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useEffect, useCallback } from 'react';
+import { 
+  updateDriverCar, 
+  updateOrderData, 
+  fetchNewOrders as apiFetchNewOrders, 
+  fetchUnfulfilledOrders as apiFetchUnfulfilledOrders,
+  getOrder
+} from '../services/amplifyDataService';
 import { client } from '../services/amplifyConfig';
-import { getOrderById, listNewOrders, listUnfulfilledOrders } from '../graphql/queries';
-import { updateCar, updateOrder } from '../graphql/mutations';
 import { onCreateOrder, onUpdateCarById, onUpdateOrderById } from '../graphql/subscriptions';
 import { calculateFare } from '../utils/fareUtils';
-import { Car, DriverStatus, Order } from '../types';
+import { Car, Order } from '../types';
+import { useOrderStore } from '../store/useOrderStore';
 
 interface UseOrderManagementProps {
     car: Car | null;
@@ -15,67 +21,60 @@ interface UseOrderManagementProps {
 }
 
 export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfoDistance, clearTravelInfo }: UseOrderManagementProps) {
-    const [driverStatus, setDriverStatus] = useState<DriverStatus>('OFFLINE');
-    const [ordersQueue, setOrdersQueue] = useState<Order[]>([]);
-    const [activeOrder, setActiveOrder] = useState<Order | null>(null);
-    const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
-    const [totalEarnings, setTotalEarnings] = useState(0);
-    const [isTogglingAvailability, setIsTogglingAvailability] = useState(false);
+    const {
+        driverStatus,
+        setDriverStatus,
+        ordersQueue,
+        setOrdersQueue,
+        addOrderToQueue,
+        activeOrder,
+        setActiveOrder,
+        completedOrder,
+        setCompletedOrder,
+        totalEarnings,
+        setTotalEarnings,
+        isTogglingAvailability,
+        setIsTogglingAvailability,
+    } = useOrderStore();
 
     const isOnline = driverStatus !== 'OFFLINE';
 
     const fetchNewOrders = useCallback(async () => {
         try {
-            const { data }: any = await client.graphql({ query: listNewOrders });
-            const items: Order[] = data?.listOrders?.items ?? [];
-            setOrdersQueue((prev) => {
-                const byId = new Map<string, Order>();
-                prev.forEach((order) => byId.set(order.id, order));
-                items.forEach((order) => byId.set(order.id, order));
-                return Array.from(byId.values());
-            });
+            const items = await apiFetchNewOrders();
+            setOrdersQueue(items);
         } catch (error) {
             console.warn('Error fetching new orders', error);
         }
-    }, []);
+    }, [setOrdersQueue]);
 
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
         try {
-            const { data }: any = await client.graphql({ query: listUnfulfilledOrders });
-            const openOrders: Order[] = (data?.listOrders?.items ?? []).filter(Boolean);
+            const openOrders = await apiFetchUnfulfilledOrders(resolvedCar.id);
 
             const assignedActiveOrder = openOrders.find(
                 (order) =>
                     order.carId === resolvedCar.id &&
-                    (order.status === 'PICKING_UP_CLIENT' || order.status === 'STARTED'),
+                    (order.status === 'ACCEPTED'),
             );
 
             if (assignedActiveOrder) {
                 setActiveOrder(assignedActiveOrder);
-                setDriverStatus(assignedActiveOrder.status === 'STARTED' ? 'STARTED' : 'PICKING_UP_CLIENT');
+                setDriverStatus('ACCEPTED');
             } else if (resolvedCar.orderID) {
-                const orderRes: any = await client.graphql({
-                    query: getOrderById,
-                    variables: { id: resolvedCar.orderID },
-                });
-                const order = orderRes?.data?.getOrder as Order | null;
+                const order = await getOrder(resolvedCar.orderID);
                 if (order && order.status !== 'COMPLETED' && order.status !== 'CANCELLED') {
                     setActiveOrder(order);
-                    setDriverStatus(order.status === 'STARTED' ? 'STARTED' : 'PICKING_UP_CLIENT');
+                    setDriverStatus('ACCEPTED');
                 }
             }
 
-            const pendingQueue = openOrders.filter((order) => order.status === 'NEW' && !order.carId);
-            setOrdersQueue((prev) => {
-                const byId = new Map<string, Order>();
-                prev.forEach((order) => byId.set(order.id, order));
-                pendingQueue.forEach((order) => byId.set(order.id, order));
-                return Array.from(byId.values());
-            });
+            const pendingQueue = openOrders.filter((order) => order.status === 'PENDING' && !order.carId);
+            setOrdersQueue(pendingQueue);
         } catch (error) {
             console.warn('Error bootstrapping open orders', error);
         }
-    }, []);
+    }, [setActiveOrder, setDriverStatus, setOrdersQueue]);
 
     const toggleAvailability = async () => {
         if (!car || isTogglingAvailability) return;
@@ -83,23 +82,18 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         const nextActive = !isOnline;
         const previousCar = car;
         const previousStatus = driverStatus;
-        const previousOrdersQueue = ordersQueue;
 
         setIsTogglingAvailability(true);
         setDriverStatus(nextActive ? 'ONLINE' : 'OFFLINE');
-        setCar((prev) => (prev ? { ...prev, isActive: nextActive } : prev));
+        setCar((prev) => (prev ? { ...prev, isAvailable: nextActive } : prev));
 
         if (!nextActive) {
             setOrdersQueue([]);
         }
 
         try {
-            const { data }: any = await client.graphql({
-                query: updateCar,
-                variables: { input: { id: car.id, isActive: nextActive } },
-            });
-
-            if (data?.updateCar) setCar(data.updateCar);
+            const updatedCar = await updateDriverCar({ id: car.id, isAvailable: nextActive });
+            if (updatedCar) setCar(updatedCar);
 
             if (nextActive) {
                 fetchNewOrders();
@@ -110,7 +104,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             console.warn('Error toggling availability', error);
             setCar(previousCar);
             setDriverStatus(previousStatus);
-            setOrdersQueue(previousOrdersQueue);
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -120,41 +113,28 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
         try {
-            const { data }: any = await client.graphql({
-                query: updateOrder,
-                variables: {
-                    input: { id: selectedOrder.id, status: 'PICKING_UP_CLIENT', carId: car.id },
-                },
-            });
+            const accepted = await updateOrderData({ id: selectedOrder.id, status: 'ACCEPTED', carId: car.id });
+            await updateDriverCar({ id: car.id, orderID: selectedOrder.id });
 
-            await client.graphql({
-                query: updateCar,
-                variables: { input: { id: car.id, orderID: selectedOrder.id } },
-            });
-
-            const accepted = data?.updateOrder as Order;
-            setActiveOrder(accepted ?? { ...selectedOrder, status: 'PICKING_UP_CLIENT', carId: car.id });
+            setActiveOrder(accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id });
             clearTravelInfo();
-            setOrdersQueue((prev) => prev.filter((order) => order.id !== selectedOrder.id));
-            setDriverStatus('PICKING_UP_CLIENT');
+            setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+            setDriverStatus('ACCEPTED');
         } catch (error) {
             console.warn('Error accepting order', error);
         }
     };
 
     const handleDecline = () => {
-        setOrdersQueue((prev) => prev.slice(1));
+        setOrdersQueue(ordersQueue.slice(1));
     };
 
     const markOrderStarted = async () => {
         if (!activeOrder) return;
         try {
-            const { data }: any = await client.graphql({
-                query: updateOrder,
-                variables: { input: { id: activeOrder.id, status: 'STARTED' } },
-            });
-            setActiveOrder(data?.updateOrder ?? activeOrder);
-            setDriverStatus('STARTED');
+            // El backend actual no tiene 'STARTED', seguimos en 'ACCEPTED'
+            // pero podríamos manejar un sub-estado local si fuera necesario.
+            setDriverStatus('STARTED'); 
         } catch (error) {
             console.warn('Error marking started', error);
         }
@@ -170,25 +150,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                         ? calculateFare(travelInfoDistance, earningsMultiplier)
                         : 0;
 
-            const { data }: any = await client.graphql({
-                query: updateOrder,
-                variables: { input: { id: activeOrder.id, status: 'COMPLETED' } },
-            });
-            await client.graphql({
-                query: updateCar,
-                variables: { input: { id: car.id, orderID: null } },
-            });
+            const finishedOrder = await updateOrderData({ id: activeOrder.id, status: 'COMPLETED' });
+            await updateDriverCar({ id: car.id, orderID: null });
+            
             setTotalEarnings((prev) => prev + completedFare);
 
-            // Set completed order to trigger TripSummary UI instead of immediately clearing it
-            const finishedOrder = data?.updateOrder ?? activeOrder;
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
-
             setActiveOrder(null);
-            setDriverStatus('OFFLINE'); // Pausing new orders until flow completes
+            setDriverStatus('OFFLINE'); 
             clearTravelInfo();
-            // Don't auto-fetch new orders here anymore, wait until review flow finishes
-            if (data?.updateOrder) setOrdersQueue((prev) => prev);
         } catch (error) {
             console.warn('Error completing order', error);
         }
@@ -203,16 +173,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     const handleCancelTrip = async (reason: string) => {
         if (!activeOrder || !car) return;
         try {
-            await client.graphql({
-                query: updateOrder,
-                variables: {
-                    input: { id: activeOrder.id, status: 'CANCELLED' }
-                },
-            });
-            await client.graphql({
-                query: updateCar,
-                variables: { input: { id: car.id, orderID: null } },
-            });
+            await updateOrderData({ id: activeOrder.id, status: 'CANCELLED' });
+            await updateDriverCar({ id: car.id, orderID: null });
+            
             setActiveOrder(null);
             setDriverStatus('ONLINE');
             clearTravelInfo();
@@ -228,20 +191,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         const sub = (client.graphql({ query: onCreateOrder }) as any).subscribe({
             next: ({ data }: any) => {
                 const order: Order | undefined = data?.onCreateOrder;
-                if (order && order.status === 'NEW') {
-                    setOrdersQueue((prev) => {
-                        if (prev.some((existing) => existing.id === order.id)) {
-                            return prev;
-                        }
-                        return [...prev, order];
-                    });
+                if (order && order.status === 'PENDING') {
+                    addOrderToQueue(order);
                 }
             },
             error: (err: any) => console.warn('Order subscription error', err),
         });
 
         return () => sub.unsubscribe();
-    }, [isOnline, car]);
+    }, [isOnline, car, addOrderToQueue]);
 
     useEffect(() => {
         if (!activeOrder?.id) return;
@@ -260,7 +218,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         });
 
         return () => sub.unsubscribe();
-    }, [activeOrder?.id]);
+    }, [activeOrder?.id, setActiveOrder]);
 
     useEffect(() => {
         if (!car?.id) return;
@@ -274,14 +232,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 if (!updated) return;
                 setCar(updated);
                 if (!activeOrder) {
-                    setDriverStatus(updated.isActive ? 'ONLINE' : 'OFFLINE');
+                    setDriverStatus(updated.isAvailable ? 'ONLINE' : 'OFFLINE');
                 }
             },
             error: (err: any) => console.warn('Car update sub error', err),
         });
 
         return () => sub.unsubscribe();
-    }, [car?.id, activeOrder, setCar]);
+    }, [car?.id, activeOrder, setCar, setDriverStatus]);
 
     useEffect(() => {
         if (!isOnline) return;
@@ -307,3 +265,4 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         handleCancelTrip,
     };
 }
+

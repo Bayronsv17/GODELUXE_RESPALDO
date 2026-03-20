@@ -101,8 +101,17 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-export default function DriverRegistrationScreen({ onComplete }: Props) {
+import { useAuthStore } from '../store/useAuthStore';
+import { useDriverStore } from '../store/useDriverStore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
+
+export default function DriverRegistrationScreen() {
+  const { authUser } = useAuthStore();
+  const { setDriverAccount } = useDriverStore();
   const { t } = useTranslation();
+
   const [step, setStep] = useState<Step>(1);
 
   const [phoneInput, setPhoneInput] = useState('');
@@ -284,11 +293,17 @@ export default function DriverRegistrationScreen({ onComplete }: Props) {
     };
 
     try {
-      await onComplete(account);
+      if (!authUser) throw new Error('No auth session');
+      await AsyncStorage.setItem(
+        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+        JSON.stringify(account),
+      );
+      setDriverAccount(account);
     } catch (error) {
       showCustomAlert('Error', (error as Error)?.message || 'No fue posible completar el registro.');
     }
   };
+
 
   const pickDocumentImage = async (field: 'profile' | 'license' | 'circulation') => {
     const result = await launchImageLibrary({

@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect, RefObject } from 'react';
 import { Platform, PermissionsAndroid } from 'react-native';
 import MapView from 'react-native-maps';
-import { client } from '../services/amplifyConfig';
-import { updateCar } from '../graphql/mutations';
+import { updateDriverCar } from '../services/amplifyDataService';
 import { Car } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
 
@@ -77,14 +76,9 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
         lastSyncRef.current = now;
 
         try {
-            const { data }: any = await client.graphql({
-                query: updateCar,
-                variables: {
-                    input: { id: car.id, latitude, longitude, heading },
-                },
-            });
-            if (data?.updateCar) {
-                setCar(data.updateCar);
+            const updatedCar = await updateDriverCar({ id: car.id, latitude, longitude, heading });
+            if (updatedCar) {
+                setCar(updatedCar);
                 lastSyncedLocationRef.current = nextLocation;
             }
         } catch (error) {
@@ -98,3 +92,4 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
         handleUserLocationChange,
     };
 }
+

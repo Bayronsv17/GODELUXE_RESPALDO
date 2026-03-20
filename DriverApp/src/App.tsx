@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
 import ReactNativeBiometrics from 'react-native-biometrics';
 
@@ -26,13 +27,15 @@ import { BottomTabBar, Tab } from './components/BottomTabBar';
 import { DrawerMenu } from './components/DrawerMenu';
 import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 
+import { useAuthStore } from './store/useAuthStore';
+import { useDriverStore } from './store/useDriverStore';
+
 configureAmplify();
 const rnBiometrics = new ReactNativeBiometrics();
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
 const STARTUP_HYDRATION_TIMEOUT_MS = 2500;
-// TODO(feature): Set ENABLE_BIOMETRICS_LOCK=true cuando Cognito esté listo en producción
 const ENABLE_BIOMETRICS_LOCK = false;
 
 const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | null> => {
@@ -47,11 +50,9 @@ const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | nul
 export default function DriverApp() {
   const { t } = useTranslation();
 
-  // ─── Estados de sesión ─────────────────────────────────────────────────────
-  // Tres estados posibles al inicio: undefined = cargando, null = sin sesión, user = con sesión
-  const [authUser, setAuthUser] = useState<AuthSessionUser | null | undefined>(undefined);
-  const [driverAccount, setDriverAccount] = useState<DriverAccount | null>(null);
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  // ─── Stores ──────────────────────────────────────────────────────────
+  const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
+  const { driverAccount, setDriverAccount } = useDriverStore();
 
   const [alertConfig, setAlertConfig] = useState<{
     title: string;
@@ -118,25 +119,25 @@ export default function DriverApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ─── Auth / Account handlers ───────────────────────────────────────────────
-  const handleAuthSuccess = async (user: AuthSessionUser) => {
-    setAuthUser(user);
-    // Intentar cargar perfil de conductor existente para este userId
-    try {
-      const raw = await AsyncStorage.getItem(`${DRIVER_ACCOUNT_STORAGE_KEY}:${user.userId}`);
-      if (raw) setDriverAccount(JSON.parse(raw) as DriverAccount);
-    } catch { /* no profile yet, goes to registration */ }
-    setIsUnlocked(true);
-  };
+  // Fetch driver account dynamically if user signs in without reloading the app
+  useEffect(() => {
+    if (authUser && !driverAccount) {
+      AsyncStorage.getItem(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`)
+        .then((raw) => {
+          if (raw) {
+            try {
+              const parsed = JSON.parse(raw) as DriverAccount;
+              setDriverAccount(parsed);
+            } catch (e) {
+              console.warn('Failed to parse driver account', e);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [authUser?.userId]);
 
-  const handleRegistrationComplete = async (account: DriverAccount) => {
-    if (!authUser) return;
-    await AsyncStorage.setItem(
-      `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
-      JSON.stringify(account),
-    );
-    setDriverAccount(account);
-  };
+
 
   const handleSignOut = () => {
     setAlertConfig({
@@ -210,33 +211,34 @@ export default function DriverApp() {
   // ─── Screen renderers ──────────────────────────────────────────────────────
   const renderAuthScreen = () => {
     const AuthSessionScreen = require('./screens/AuthSessionScreen').default;
-    return <AuthSessionScreen onAuthSuccess={handleAuthSuccess} />;
+    return <AuthSessionScreen />;
   };
 
   const renderRegistrationScreen = () => {
     const DriverRegistrationScreen = require('./screens/DriverRegistrationScreen').default;
-    return <DriverRegistrationScreen onComplete={handleRegistrationComplete} />;
+    return <DriverRegistrationScreen />;
   };
 
   const renderHomeScreen = () => {
     const HomeScreen = require('./screens/HomeScreen').default;
-    return <HomeScreen user={driverAccount} onSwitchAccount={handleSignOut} />;
+    return <HomeScreen onSwitchAccount={handleSignOut} />;
   };
 
   const renderInboxScreen = () => {
     const InboxScreen = require('./screens/InboxScreen').default;
-    return <InboxScreen user={driverAccount} />;
+    return <InboxScreen />;
   };
 
   const renderProfileScreen = () => {
     const ProfileScreen = require('./screens/ProfileScreen').default;
-    return <ProfileScreen user={driverAccount} onBack={() => setActiveTab('home')} />;
+    return <ProfileScreen onBack={() => setActiveTab('home')} />;
   };
 
   const renderHistoryScreen = () => {
     const EarningsHistoryScreen = require('./screens/EarningsHistoryScreen').default;
-    return <EarningsHistoryScreen user={driverAccount} onClose={closeHistory} />;
+    return <EarningsHistoryScreen onClose={closeHistory} />;
   };
+
 
   // ─── Shell del conductor (con perfil completo) ─────────────────────────────
   const renderDriverShell = () => {
@@ -289,86 +291,88 @@ export default function DriverApp() {
 
   return (
     <SafeAreaProvider style={{ flex: 1 }}>
-      <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
 
-      {/* Sin sesión → pantalla de login */}
-      {!authUser && renderAuthScreen()}
+        {/* Sin sesión → pantalla de login */}
+        {!authUser && renderAuthScreen()}
 
-      {/* Con sesión, sin perfil → registro de conductor */}
-      {authUser && !driverAccount && renderRegistrationScreen()}
+        {/* Con sesión, sin perfil → registro de conductor */}
+        {authUser && !driverAccount && renderRegistrationScreen()}
 
-      {/* Con sesión + perfil, bloqueado por biometría */}
-      {authUser && driverAccount && !isUnlocked && (
-        <View style={styles.lockedWrap}>
-          <Text style={styles.lockedText}>{t('app.appLocked', 'Aplicación bloqueada')}</Text>
-          <TouchableOpacity style={styles.unlockButton} onPress={() => attemptBiometrics(true)}>
-            <Text style={styles.unlockButtonText}>{t('app.unlock', 'Desbloquear')}</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        {/* Con sesión + perfil, bloqueado por biometría */}
+        {authUser && driverAccount && !isUnlocked && (
+          <View style={styles.lockedWrap}>
+            <Text style={styles.lockedText}>{t('app.appLocked', 'Aplicación bloqueada')}</Text>
+            <TouchableOpacity style={styles.unlockButton} onPress={() => attemptBiometrics(true)}>
+              <Text style={styles.unlockButtonText}>{t('app.unlock', 'Desbloquear')}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
-      {/* Con sesión + perfil + desbloqueado → shell principal */}
-      {authUser && driverAccount && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
+        {/* Con sesión + perfil + desbloqueado → shell principal */}
+        {authUser && driverAccount && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
 
-      {/* Con sesión + perfil en revisión */}
-      {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
-        <PendingVerificationScreen
-          onRefresh={() => {
-            setAlertConfig({
-              title: 'Estado de validación',
-              message: 'Tus documentos continúan bajo revisión por nuestro equipo administrativo. Te notificaremos cuando tu cuenta sea aprobada y puedas comenzar a conducir.',
-              confirmText: 'Entendido'
-            });
-          }}
-          onSignOut={handleSignOut}
-        />
-      )}
+        {/* Con sesión + perfil en revisión */}
+        {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
+          <PendingVerificationScreen
+            onRefresh={() => {
+              setAlertConfig({
+                title: 'Estado de validación',
+                message: 'Tus documentos continúan bajo revisión por nuestro equipo administrativo. Te notificaremos cuando tu cuenta sea aprobada y puedas comenzar a conducir.',
+                confirmText: 'Entendido'
+              });
+            }}
+            onSignOut={handleSignOut}
+          />
+        )}
 
-      {/* Custom Alert Modal */}
-      <Modal visible={!!alertConfig} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            {!!alertConfig?.title && (
-              <Text style={styles.modalTitle}>{alertConfig.title}</Text>
-            )}
-            <Text style={styles.modalMessage}>{alertConfig?.message}</Text>
-            <View style={styles.modalBtnRow}>
-              {alertConfig?.cancelText && (
+        {/* Custom Alert Modal */}
+        <Modal visible={!!alertConfig} transparent animationType="fade">
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              {!!alertConfig?.title && (
+                <Text style={styles.modalTitle}>{alertConfig.title}</Text>
+              )}
+              <Text style={styles.modalMessage}>{alertConfig?.message}</Text>
+              <View style={styles.modalBtnRow}>
+                {alertConfig?.cancelText && (
+                  <TouchableOpacity
+                    style={[styles.modalBtn, styles.modalBtnCancel]}
+                    onPress={() => {
+                      if (alertConfig.onCancel) alertConfig.onCancel();
+                      setAlertConfig(null);
+                    }}
+                  >
+                    <Text style={styles.modalBtnCancelText}>{alertConfig.cancelText}</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity
-                  style={[styles.modalBtn, styles.modalBtnCancel]}
+                  style={[
+                    styles.modalBtn,
+                    alertConfig?.cancelText && styles.modalBtnHalf,
+                    alertConfig?.isDestructive ? styles.modalBtnDestructive : styles.modalBtnPrimary
+                  ]}
                   onPress={() => {
-                    if (alertConfig.onCancel) alertConfig.onCancel();
+                    if (alertConfig?.onConfirm) alertConfig.onConfirm();
                     setAlertConfig(null);
                   }}
                 >
-                  <Text style={styles.modalBtnCancelText}>{alertConfig.cancelText}</Text>
+                  <Text
+                    style={
+                      alertConfig?.isDestructive
+                        ? styles.modalBtnDestructiveText
+                        : styles.modalBtnPrimaryText
+                    }
+                  >
+                    {alertConfig?.confirmText || 'Aceptar'}
+                  </Text>
                 </TouchableOpacity>
-              )}
-              <TouchableOpacity
-                style={[
-                  styles.modalBtn,
-                  alertConfig?.cancelText && styles.modalBtnHalf,
-                  alertConfig?.isDestructive ? styles.modalBtnDestructive : styles.modalBtnPrimary
-                ]}
-                onPress={() => {
-                  if (alertConfig?.onConfirm) alertConfig.onConfirm();
-                  setAlertConfig(null);
-                }}
-              >
-                <Text
-                  style={
-                    alertConfig?.isDestructive
-                      ? styles.modalBtnDestructiveText
-                      : styles.modalBtnPrimaryText
-                  }
-                >
-                  {alertConfig?.confirmText || 'Aceptar'}
-                </Text>
-              </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      </GestureHandlerRootView>
     </SafeAreaProvider>
   );
 }

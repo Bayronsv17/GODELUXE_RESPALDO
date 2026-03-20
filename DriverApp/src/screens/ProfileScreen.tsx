@@ -11,8 +11,9 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { DriverAccount } from '../types';
 
+import { useDriverStore } from '../store/useDriverStore';
+
 interface Props {
-    user: DriverAccount;
     onBack: () => void;
 }
 
@@ -22,9 +23,12 @@ const TIER_LABELS: Record<string, string> = {
     DELUXE_SUV: 'Deluxe SUV',
 };
 
-export default function ProfileScreen({ user, onBack }: Props) {
+export default function ProfileScreen({ onBack }: Props) {
+    const { driverAccount: user } = useDriverStore();
+    if (!user) return null; // Safety check
 
     const fullName = `${user.firstName} ${user.lastName}`;
+
 
     const infoRows = [
         { icon: 'phone', label: 'Teléfono', value: user.phone },

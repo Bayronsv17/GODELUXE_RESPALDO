@@ -1,4 +1,4 @@
 import { ResourcesConfig } from 'aws-amplify';
-import outputs from '../src/amplifyconfiguration.json';
+import outputs from '../amplify_outputs.json';
 
 export const awsConfig = outputs as ResourcesConfig;

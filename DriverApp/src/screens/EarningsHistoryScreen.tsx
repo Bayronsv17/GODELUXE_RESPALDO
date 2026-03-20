@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, memo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, FlatList } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -7,23 +7,46 @@ import { listCarsByUser, ordersByCarId } from '../graphql/queries';
 import { DriverAccount, Order } from '../types';
 import { estimateFareFromCoords } from '../utils/fareUtils';
 
+import { useDriverStore } from '../store/useDriverStore';
+
+const EarningsItem = memo(({ item, t }: { item: Order, t: any }) => {
+    const date = item.createdAt ? new Date(item.createdAt) : new Date();
+    const dateString = date.toLocaleDateString();
+    const timeString = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    return (
+        <View style={styles.historyCard}>
+            <View style={styles.cardHeader}>
+                <Text style={styles.cardDate}>{dateString} - {timeString}</Text>
+                <Text style={styles.cardFare}>${item.fareTotal?.toFixed(2)}</Text>
+            </View>
+            <View style={styles.cardBody}>
+                <Icon name="check-circle" size={16} color="#10b981" />
+                <Text style={styles.cardStatus}>{t('history.completed', 'Viaje Completado')}</Text>
+            </View>
+            <Text style={styles.cardId}>ID: {item.id.slice(-6).toUpperCase()}</Text>
+        </View>
+    );
+});
+
 interface Props {
-    user: DriverAccount;
     onClose: () => void;
 }
 
-export default function EarningsHistoryScreen({ user, onClose }: Props) {
+export default function EarningsHistoryScreen({ onClose }: Props) {
+    const { driverAccount: user } = useDriverStore();
     const { t } = useTranslation();
     const [loading, setLoading] = useState(true);
     const [orders, setOrders] = useState<Order[]>([]);
     const [totalEarnings, setTotalEarnings] = useState(0);
 
     useEffect(() => {
-        fetchHistory();
+        if (user?.userId) fetchHistory();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user.userId]);
+    }, [user?.userId]);
 
     const fetchHistory = async () => {
+        if (!user) return;
         try {
             setLoading(true);
             // 1. Fetch user's car
@@ -65,7 +88,7 @@ export default function EarningsHistoryScreen({ user, onClose }: Props) {
                     o.originLongitude,
                     o.destLatitude,
                     o.destLongitude,
-                    user.earningsMultiplier || 1,
+                    user?.earningsMultiplier || 1,
                 );
                 total += estimatedFare;
                 return {
@@ -73,6 +96,7 @@ export default function EarningsHistoryScreen({ user, onClose }: Props) {
                     fareTotal: estimatedFare
                 };
             });
+
 
             setOrders(parsedOrders);
             setTotalEarnings(total);
@@ -83,25 +107,6 @@ export default function EarningsHistoryScreen({ user, onClose }: Props) {
         }
     };
 
-    const renderItem = ({ item }: { item: Order }) => {
-        const date = item.createdAt ? new Date(item.createdAt) : new Date();
-        const dateString = date.toLocaleDateString();
-        const timeString = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-        return (
-            <View style={styles.historyCard}>
-                <View style={styles.cardHeader}>
-                    <Text style={styles.cardDate}>{dateString} - {timeString}</Text>
-                    <Text style={styles.cardFare}>${item.fareTotal?.toFixed(2)}</Text>
-                </View>
-                <View style={styles.cardBody}>
-                    <Icon name="check-circle" size={16} color="#10b981" />
-                    <Text style={styles.cardStatus}>{t('history.completed', 'Viaje Completado')}</Text>
-                </View>
-                <Text style={styles.cardId}>ID: {item.id.slice(-6).toUpperCase()}</Text>
-            </View>
-        );
-    };
 
     return (
         <View style={styles.container}>
@@ -131,7 +136,7 @@ export default function EarningsHistoryScreen({ user, onClose }: Props) {
                     <FlatList
                         data={orders}
                         keyExtractor={(item) => item.id}
-                        renderItem={renderItem}
+                        renderItem={({ item }) => <EarningsItem item={item} t={t} />}
                         contentContainerStyle={styles.listContainer}
                         ListEmptyComponent={
                             <Text style={styles.emptyText}>{t('history.empty', 'Aún no has completado viajes.')}</Text>

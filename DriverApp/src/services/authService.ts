@@ -6,6 +6,8 @@ import {
   signIn,
   signOut,
   signUp,
+  confirmSignUp,
+  resendSignUpCode,
 } from 'aws-amplify/auth';
 
 import { awsConfig } from '../../config/awsConfig';
@@ -21,9 +23,10 @@ const extractEmail = (attributes?: Record<string, string>) => {
 
 const isAuthConfigured = () => {
   const config = awsConfig as any;
+  const gen2UserPool = config?.auth?.user_pool_id;
   const cognitoConfig = config?.Auth?.Cognito;
   const legacyUserPool = config?.aws_user_pools_id;
-  return Boolean(cognitoConfig?.userPoolId || legacyUserPool);
+  return Boolean(gen2UserPool || cognitoConfig?.userPoolId || legacyUserPool);
 };
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -123,4 +126,21 @@ export const confirmPasswordRecovery = async (email: string, code: string, newPa
     confirmationCode: code.trim(),
     newPassword,
   });
+};
+
+export const confirmRegistration = async (email: string, code: string) => {
+  if (!isAuthConfigured()) throw new Error(authNotConfiguredError);
+  const normalizedEmail = normalizeEmail(email);
+
+  return confirmSignUp({
+    username: normalizedEmail,
+    confirmationCode: code.trim(),
+  });
+};
+
+export const resendVerificationCode = async (email: string) => {
+  if (!isAuthConfigured()) throw new Error(authNotConfiguredError);
+  const normalizedEmail = normalizeEmail(email);
+
+  return resendSignUpCode({ username: normalizedEmail });
 };

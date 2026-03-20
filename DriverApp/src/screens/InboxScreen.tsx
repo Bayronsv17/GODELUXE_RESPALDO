@@ -10,14 +10,17 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { DriverAccount, Order } from '../types';
 import ChatScreen from './ChatScreen';
 
+import { useDriverStore } from '../store/useDriverStore';
+
 interface Props {
-    user: DriverAccount;
     activeOrder?: Order | null;
     onBack?: () => void;
 }
 
-export default function InboxScreen({ user, activeOrder, onBack }: Props) {
+export default function InboxScreen({ activeOrder, onBack }: Props) {
+    const { driverAccount: user } = useDriverStore();
     const [chatOpen, setChatOpen] = useState(false);
+
 
     return (
         <View style={styles.container}>
@@ -76,13 +79,14 @@ export default function InboxScreen({ user, activeOrder, onBack }: Props) {
                 presentationStyle="fullScreen"
                 onRequestClose={() => setChatOpen(false)}
             >
-                {activeOrder && (
+                {activeOrder && user && (
                     <ChatScreen
                         orderId={activeOrder.id}
                         driver={user}
                         onClose={() => setChatOpen(false)}
                     />
                 )}
+
             </Modal>
         </View>
     );
