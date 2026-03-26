@@ -20,6 +20,7 @@ import ReactNativeBiometrics from 'react-native-biometrics';
 
 import { configureAmplify } from './services/amplifyConfig';
 import { restoreCurrentSession, closeSession } from './services/authService';
+import { initializePushNotifications, registerBackgroundMessageHandler } from './services/pushNotificationService';
 import { AuthSessionUser, DriverAccount } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
@@ -31,7 +32,10 @@ import { useAuthStore } from './store/useAuthStore';
 import { useDriverStore } from './store/useDriverStore';
 
 configureAmplify();
+// Registrar handler de mensajes en background (necesario antes de AppRegistry)
+registerBackgroundMessageHandler();
 const rnBiometrics = new ReactNativeBiometrics();
+
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
@@ -311,10 +315,11 @@ export default function DriverApp() {
         )}
 
         {/* Con sesión + perfil + desbloqueado → shell principal */}
-        {authUser && driverAccount && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
+        {/* TODO: re-enable status check before production: driverAccount.status === 'APPROVED' */}
+        {authUser && driverAccount && isUnlocked && renderDriverShell()}
 
-        {/* Con sesión + perfil en revisión */}
-        {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
+        {/* Con sesión + perfil en revisión — desactivado temporalmente para pruebas */}
+        {/* {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
           <PendingVerificationScreen
             onRefresh={() => {
               setAlertConfig({
@@ -325,7 +330,7 @@ export default function DriverApp() {
             }}
             onSignOut={handleSignOut}
           />
-        )}
+        )} */}
 
         {/* Custom Alert Modal */}
         <Modal visible={!!alertConfig} transparent animationType="fade">

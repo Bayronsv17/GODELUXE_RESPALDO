@@ -1,0 +1,16 @@
+{
+  "version": "1",
+  "serviceConfiguration": {
+    "serviceName": "S3",
+    "bucketName": "godeluxedriverdocs",
+    "selectedGuestPermissions": [],
+    "selectedAuthenticatedPermissions": [
+      "CREATE_AND_UPDATE",
+      "READ",
+      "DELETE"
+    ],
+    "storageAccess": "auth",
+    "groupAccess": {},
+    "storageAccessType": "existingCognitoIdentityPool"
+  }
+}

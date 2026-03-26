@@ -17,17 +17,17 @@ export const listCarsByUser = /* GraphQL */ `
 
 export const listNewOrders = /* GraphQL */ `
   query ListNewOrders {
-    listOrders(filter: { status: { eq: "NEW" } }) {
+    listOrders(filter: { status: { eq: "PENDING" } }) {
       items {
         id
         type
         status
         createdAt
-        originLatitude
-        originLongitude
-        destLatitude
-        destLongitude
-        userId
+        originLat
+        originLng
+        destLat
+        destLng
+        passengerUsername
         carId
       }
     }
@@ -49,11 +49,11 @@ export const listUnfulfilledOrders = /* GraphQL */ `
         type
         status
         createdAt
-        originLatitude
-        originLongitude
-        destLatitude
-        destLongitude
-        userId
+        originLat
+        originLng
+        destLat
+        destLng
+        passengerUsername
         carId
       }
     }
@@ -66,11 +66,11 @@ export const getOrderById = /* GraphQL */ `
       id
       status
       type
-      originLatitude
-      originLongitude
-      destLatitude
-      destLongitude
-      userId
+      originLat
+      originLng
+      destLat
+      destLng
+      passengerUsername
       carId
       createdAt
     }
@@ -153,11 +153,11 @@ export const ordersByCarId = /* GraphQL */ `
         status
         type
         createdAt
-        originLatitude
-        originLongitude
-        destLatitude
-        destLongitude
-        userId
+        originLat
+        originLng
+        destLat
+        destLng
+        passengerUsername
         carId
       }
     }

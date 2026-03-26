@@ -7,10 +7,21 @@ import {
   getOrder
 } from '../services/amplifyDataService';
 import { client } from '../services/amplifyConfig';
-import { onCreateOrder, onUpdateCarById, onUpdateOrderById } from '../graphql/subscriptions';
 import { calculateFare } from '../utils/fareUtils';
+import { haversineDistanceKm } from '../utils/locationUtils';
 import { Car, Order } from '../types';
 import { useOrderStore } from '../store/useOrderStore';
+
+/** Radio máximo en km — el conductor solo ve órdenes dentro de este radio.
+ *  20 km cubre cualquier ciudad de México sin captar viajes de otra ciudad.
+ *  Configurable: aumentar para zonas rurales, reducir en ciudades densas.
+ */
+const GEOFENCE_RADIUS_KM = 20;
+
+interface DriverPosition {
+    latitude: number;
+    longitude: number;
+}
 
 interface UseOrderManagementProps {
     car: Car | null;
@@ -18,9 +29,11 @@ interface UseOrderManagementProps {
     earningsMultiplier: number;
     travelInfoDistance?: number;
     clearTravelInfo: () => void;
+    /** Ubicación actual del conductor — usada para el filtro geográfico */
+    driverLocation?: DriverPosition | null;
 }
 
-export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfoDistance, clearTravelInfo }: UseOrderManagementProps) {
+export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfoDistance, clearTravelInfo, driverLocation }: UseOrderManagementProps) {
     const {
         driverStatus,
         setDriverStatus,
@@ -39,14 +52,36 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
     const isOnline = driverStatus !== 'OFFLINE';
 
+    /**
+     * Filtra una orden por radio geográfico respecto a la ubicación del conductor.
+     * Usa originLat/originLng de la orden para calcular la distancia.
+     * Si no hay ubicación del conductor disponible → deja pasar todas las órdenes
+     * (fallback seguro para evitar que el conductor no vea nada).
+     */
+    const isWithinRadius = useCallback((order: Order): boolean => {
+        if (!driverLocation) return true; // Sin GPS todavía → no filtrar
+        const originLat = order.originLat;
+        const originLng = order.originLng;
+        if (originLat == null || originLng == null) return true;
+        const distKm = haversineDistanceKm(
+            driverLocation.latitude,
+            driverLocation.longitude,
+            originLat,
+            originLng,
+        );
+        return distKm <= GEOFENCE_RADIUS_KM;
+    }, [driverLocation]);
+
     const fetchNewOrders = useCallback(async () => {
         try {
             const items = await apiFetchNewOrders();
-            setOrdersQueue(items);
+            // Filtrar por radio geográfico del conductor
+            const nearby = items.filter(isWithinRadius);
+            setOrdersQueue(nearby);
         } catch (error) {
             console.warn('Error fetching new orders', error);
         }
-    }, [setOrdersQueue]);
+    }, [setOrdersQueue, isWithinRadius]);
 
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
         try {
@@ -188,10 +223,10 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     useEffect(() => {
         if (!isOnline || !car) return;
 
-        const sub = (client.graphql({ query: onCreateOrder }) as any).subscribe({
-            next: ({ data }: any) => {
-                const order: Order | undefined = data?.onCreateOrder;
-                if (order && order.status === 'PENDING') {
+        const sub = client.models.Order.onCreate().subscribe({
+            next: (data: any) => {
+                const order: Order | undefined = data;
+                if (order && order.status === 'PENDING' && isWithinRadius(order)) {
                     addOrderToQueue(order);
                 }
             },
@@ -199,17 +234,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         });
 
         return () => sub.unsubscribe();
-    }, [isOnline, car, addOrderToQueue]);
+    }, [isOnline, car, addOrderToQueue, isWithinRadius]);
 
     useEffect(() => {
         if (!activeOrder?.id) return;
 
-        const sub = (client.graphql({
-            query: onUpdateOrderById,
-            variables: { filter: { id: { eq: activeOrder.id } } },
-        }) as any).subscribe({
-            next: ({ data }: any) => {
-                const updated: Order | undefined = data?.onUpdateOrder;
+        const sub = client.models.Order.onUpdate({ filter: { id: { eq: activeOrder.id } } }).subscribe({
+            next: (data: any) => {
+                const updated: Order | undefined = data;
                 if (updated) {
                     setActiveOrder(updated);
                 }
@@ -223,12 +255,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     useEffect(() => {
         if (!car?.id) return;
 
-        const sub = (client.graphql({
-            query: onUpdateCarById,
-            variables: { filter: { id: { eq: car.id } } },
-        }) as any).subscribe({
-            next: ({ data }: any) => {
-                const updated: Car | undefined = data?.onUpdateCar;
+        const sub = client.models.Car.onUpdate({ filter: { id: { eq: car.id } } }).subscribe({
+            next: (data: any) => {
+                const updated: Car | undefined = data;
                 if (!updated) return;
                 setCar(updated);
                 if (!activeOrder) {

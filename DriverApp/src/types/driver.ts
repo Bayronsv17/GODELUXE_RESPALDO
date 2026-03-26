@@ -2,6 +2,7 @@ export type DriverStatus =
   | 'OFFLINE'
   | 'ONLINE'
   | 'ACCEPTED'
+  | 'PICKING_UP_CLIENT'
   | 'STARTED';
 
 export type VehicleTier = 'DELUXE' | 'DELUXE_BLACK' | 'DELUXE_SUV';

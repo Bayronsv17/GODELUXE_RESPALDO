@@ -76,9 +76,9 @@ export function NewOrderPopup({
 
   const riderLabel = useMemo(() => {
     if (driverName) return driverName;
-    if (order.userId) return order.userId;
+    if (order.passengerUsername) return order.passengerUsername;
     return 'Nuevo Pasajero';
-  }, [driverName, order.userId]);
+  }, [driverName, order.passengerUsername]);
 
   const borderColor = glowAnim.interpolate({
     inputRange: [0, 1],

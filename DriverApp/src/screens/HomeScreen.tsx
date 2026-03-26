@@ -12,7 +12,7 @@ import {
   Easing,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import MapView, { Marker, PROVIDER_GOOGLE, Region } from 'react-native-maps';
+import MapView, { Marker, Polygon, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,7 @@ import { createCar, updateCar, updateOrder } from '../graphql/mutations';
 import { calculateFare, BASE_FARE, RATE_PER_KM } from '../utils/fareUtils';
 import NewOrderPopup from '../components/NewOrderPopup';
 import CancelTripModal from '../components/CancelTripModal';
+import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
 import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
 import { Car, DriverAccount, DriverStatus, Order } from '../types';
@@ -29,6 +30,7 @@ import { haversineDistanceKm, EARTH_RADIUS_KM } from '../utils/locationUtils';
 import { useDriverLocation, DriverLocation } from '../hooks/useDriverLocation';
 import { useOrderManagement } from '../hooks/useOrderManagement';
 import { APP_CONFIG } from '../config/appConfig';
+import { getDemandZones, DemandZone, DEMAND_COLORS } from '../utils/demandZonesService';
 
 interface Props {
   user?: DriverAccount;
@@ -162,6 +164,11 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
   const [showRatingScreen, setShowRatingScreen] = useState(false);
   const earningsMultiplier = user?.earningsMultiplier ?? 1;
 
+  // ─── Demand zones (heatmap) ────────────────────────────────────────────────
+  const [demandZones, setDemandZones] = useState<DemandZone[]>([]);
+  // Muestra preferencias del pasajero al aceptar el viaje
+  const [showPreferences, setShowPreferences] = useState(false);
+
   const {
     driverStatus,
     setDriverStatus,
@@ -185,6 +192,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
     earningsMultiplier,
     travelInfoDistance: travelInfo.distance,
     clearTravelInfo: () => setTravelInfo({}),
+    driverLocation: currentLocation ?? null,
   });
 
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
@@ -203,8 +211,8 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
     const dist = haversineDistanceKm(
       effectiveCurrentLocation.latitude,
       effectiveCurrentLocation.longitude,
-      order.originLatitude,
-      order.originLongitude,
+      order.originLat,
+      order.originLng,
     );
     const eta = Math.ceil((dist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60);
     return { order, distanceKm: dist, etaMinutes: eta };
@@ -235,14 +243,13 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
 
   const ensureCar = useCallback(async (userId: string) => {
     try {
-      const { data }: any = await client.graphql({
-        query: listCarsByUser,
-        variables: { userId },
+      const { data: cars, errors } = await (client as any).models.Car.list({
+        filter: { driverUsername: { eq: userId } }
       });
-      const existing = data?.listCars?.items?.[0];
+      const existing = cars?.[0];
       if (existing) {
         setCar(existing);
-        setDriverStatus(existing.isActive ? 'ONLINE' : 'OFFLINE');
+        setDriverStatus(existing.isAvailable ? 'ONLINE' : 'OFFLINE');
         return existing;
       }
 
@@ -252,21 +259,15 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
         heading: 0,
       };
 
-      const createRes: any = await client.graphql({
-        query: createCar,
-        variables: {
-          input: {
-            type: 'UberX',
-            isActive: false,
-            userId,
-            latitude: defaultLocation.latitude,
-            longitude: defaultLocation.longitude,
-            heading: defaultLocation.heading ?? 0,
-          },
-        },
+      const { data: created } = await (client as any).models.Car.create({
+        type: 'UberX',
+        isAvailable: false,
+        driverUsername: userId,
+        latitude: defaultLocation.latitude,
+        longitude: defaultLocation.longitude,
+        heading: defaultLocation.heading ?? 0,
       });
 
-      const created = createRes?.data?.createCar;
       if (created) {
         setCar(created);
         setDriverStatus('OFFLINE');
@@ -292,19 +293,32 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
     })();
   }, [ensureCar, user?.userId]);
 
+  // Cargar zonas de demanda al ponerse online (caché TTL 5min → casi sin costo)
+  useEffect(() => {
+    if (!isOnline) return;
+    getDemandZones(user?.city).then(setDemandZones).catch(() => {});
+  }, [isOnline, user?.city]);
+
+  // Mostrar preferencias al aceptar una nueva orden
+  useEffect(() => {
+    if (activeOrder && driverStatus === 'ACCEPTED') {
+      setShowPreferences(true);
+    }
+  }, [activeOrder?.id, driverStatus]);
+
   // Location permission is handled inside useDriverLocation hook
 
   const destinationLocation = useMemo(() => {
     if (!activeOrder) return null;
     if (driverStatus === 'PICKING_UP_CLIENT') {
       return {
-        latitude: activeOrder.originLatitude,
-        longitude: activeOrder.originLongitude,
+        latitude: activeOrder.originLat,
+        longitude: activeOrder.originLng,
       };
     }
     return {
-      latitude: activeOrder.destLatitude,
-      longitude: activeOrder.destLongitude,
+      latitude: activeOrder.destLat,
+      longitude: activeOrder.destLng,
     };
   }, [activeOrder, driverStatus]);
 
@@ -333,16 +347,16 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
   const previewPickupLocation = useMemo(() => {
     if (!previewOrder) return null;
     return {
-      latitude: previewOrder.originLatitude,
-      longitude: previewOrder.originLongitude,
+      latitude: previewOrder.originLat,
+      longitude: previewOrder.originLng,
     };
   }, [previewOrder]);
 
   const previewDestinationLocation = useMemo(() => {
     if (!previewOrder) return null;
     return {
-      latitude: previewOrder.destLatitude,
-      longitude: previewOrder.destLongitude,
+      latitude: previewOrder.destLat,
+      longitude: previewOrder.destLng,
     };
   }, [previewOrder]);
 
@@ -448,7 +462,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
     navigationInstruction.instructionText ||
     (driverStatus === 'STARTED' ? t('home.headToDestination') : t('home.headToPickup'));
   const instructionIcon = getInstructionIconName(navigationInstruction.maneuver);
-  const activeRiderLabel = activeOrder?.userId || t('home.clientFallback');
+  const activeRiderLabel = activeOrder?.passengerUsername || t('home.clientFallback');
   const completeRideLabel = t('home.completeRide', { rideType: activeOrder?.type?.toUpperCase() || 'RIDE' });
   const isGoDisabled = isTogglingAvailability || loadingCar;
 
@@ -507,7 +521,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
   if (showRatingScreen && completedOrder) {
     return (
       <RatingScreen
-        riderName={completedOrder.userId}
+        riderName={completedOrder.passengerUsername}
         onSubmit={() => {
           setShowRatingScreen(false);
           finishCompletedFlow();
@@ -552,6 +566,18 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
           />
         )}
 
+        {/* ── Zonas de alta demanda (heatmap) ─────────────────────────────── */}
+        {!activeOrder && demandZones.map(zone => (
+          <Polygon
+            key={zone.id}
+            coordinates={zone.coordinates}
+            fillColor={DEMAND_COLORS[zone.level].fill}
+            strokeColor={DEMAND_COLORS[zone.level].stroke}
+            strokeWidth={1.5}
+            tappable={false}
+          />
+        ))}
+
         {canRenderDirections && (
           <MapViewDirections
             origin={originLocation!}
@@ -583,8 +609,8 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
         {activeOrder && (
           <Marker
             coordinate={{
-              latitude: activeOrder.originLatitude,
-              longitude: activeOrder.originLongitude,
+              latitude: activeOrder.originLat,
+              longitude: activeOrder.originLng,
             }}
             pinColor="#ffb300"
             title={t('home.pickup')}
@@ -594,8 +620,8 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
         {activeOrder && driverStatus !== 'PICKING_UP_CLIENT' && (
           <Marker
             coordinate={{
-              latitude: activeOrder.destLatitude,
-              longitude: activeOrder.destLongitude,
+              latitude: activeOrder.destLat,
+              longitude: activeOrder.destLng,
             }}
             pinColor="#4fc3f7"
             title={t('home.destination')}
@@ -621,6 +647,15 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
           />
         )}
       </MapView>
+
+      {/* ── Preferencias del pasajero (floating card) ──────────────────── */}
+      {showPreferences && activeOrder && (
+        <PassengerPreferencesCard
+          preferences={activeOrder.preferences ?? ['quiet_ride']}
+          passengerName={activeOrder.passengerUsername}
+          onDismiss={() => setShowPreferences(false)}
+        />
+      )}
 
       <View style={styles.overlay} pointerEvents="box-none">
         {showPopup && (
@@ -788,7 +823,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
           driverName={user?.userId}
           googleMapsApiKey={GOOGLE_MAPS_API_KEY}
           originLocation={effectiveCurrentLocation ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude } : null}
-          pickupLocation={nextOrder ? { latitude: nextOrder.originLatitude, longitude: nextOrder.originLongitude } : null}
+          pickupLocation={nextOrder ? { latitude: nextOrder.originLat, longitude: nextOrder.originLng } : null}
           onAccept={handleAccept}
           onDecline={handleDecline}
         />

@@ -1,78 +1,59 @@
 import { client } from './amplifyConfig';
-import { 
-  listCarsByUser, 
-  getOrderById, 
-  listNewOrders, 
-  listUnfulfilledOrders,
-  ordersByCarId 
-} from '../graphql/queries';
-import { 
-  createCar, 
-  updateCar, 
-  updateOrder 
-} from '../graphql/mutations';
 import { Car, Order } from '../types';
 
 export const listUserCars = async (userId: string): Promise<Car[]> => {
-  const { data }: any = await client.graphql({
-    query: listCarsByUser,
-    variables: { userId },
+  const { data, errors }: any = await client.models.Car.list({
+    filter: { driverUsername: { eq: userId } }
   });
-  return data?.listCars?.items || [];
+  if (errors) console.warn(errors);
+  return data || [];
 };
 
 export const createDriverCar = async (input: any): Promise<Car> => {
-  const { data }: any = await client.graphql({
-    query: createCar,
-    variables: { input },
-  });
-  return data?.createCar;
+  const { data, errors }: any = await client.models.Car.create(input);
+  if (errors) console.warn(errors);
+  return data;
 };
 
 export const updateDriverCar = async (input: any): Promise<Car> => {
-  const { data }: any = await client.graphql({
-    query: updateCar,
-    variables: { input },
-  });
-  return data?.updateCar;
+  const { data, errors }: any = await client.models.Car.update(input);
+  if (errors) console.warn(errors);
+  return data;
 };
 
 export const getOrder = async (id: string): Promise<Order | null> => {
-  const { data }: any = await client.graphql({
-    query: getOrderById,
-    variables: { id },
-  });
-  return data?.getOrder;
+  const { data, errors }: any = await client.models.Order.get({ id });
+  if (errors) console.warn(errors);
+  return data;
 };
 
 export const updateOrderData = async (input: any): Promise<Order> => {
-  const { data }: any = await client.graphql({
-    query: updateOrder,
-    variables: { input },
-  });
-  return data?.updateOrder;
+  const { data, errors }: any = await client.models.Order.update(input);
+  if (errors) console.warn(errors);
+  return data;
 };
 
 export const fetchNewOrders = async (): Promise<Order[]> => {
-  const { data }: any = await client.graphql({
-    query: listNewOrders,
+  const { data, errors }: any = await client.models.Order.list({
+    filter: { status: { eq: 'PENDING' } }
   });
-  // El filtro debería estar en la consulta, pero nos aseguramos de que coincida con PENDING
-  return (data?.listNewOrders?.items || []).filter((o: any) => o.status === 'PENDING');
+  if (errors) console.warn(errors);
+  return data || [];
 };
 
 export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> => {
-  const { data }: any = await client.graphql({
-    query: listUnfulfilledOrders,
-    variables: { carId },
+  const { data, errors }: any = await client.models.Order.list({
+    filter: { carId: { eq: carId }, status: { ne: 'COMPLETED' } }
   });
-  return data?.listUnfulfilledOrders?.items || [];
+  if (errors) console.warn(errors);
+  return data || [];
 };
 
 export const fetchCarOrders = async (carId: string, limit = 20): Promise<Order[]> => {
-  const { data }: any = await client.graphql({
-    query: ordersByCarId,
-    variables: { carId, limit },
+  const { data, errors }: any = await client.models.Order.list({
+    filter: { carId: { eq: carId } },
+    limit
   });
-  return data?.ordersByCarId?.items || [];
+  if (errors) console.warn(errors);
+  return data || [];
 };

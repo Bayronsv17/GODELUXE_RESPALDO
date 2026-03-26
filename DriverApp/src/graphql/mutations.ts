@@ -34,11 +34,11 @@ export const updateOrder = /* GraphQL */ `
       id
       status
       type
-      originLatitude
-      originLongitude
-      destLatitude
-      destLongitude
-      userId
+      originLat
+      originLng
+      destLat
+      destLng
+      passengerUsername
       carId
       createdAt
     }
@@ -51,11 +51,11 @@ export const createOrder = /* GraphQL */ `
       id
       status
       type
-      originLatitude
-      originLongitude
-      destLatitude
-      destLongitude
-      userId
+      originLat
+      originLng
+      destLat
+      destLng
+      passengerUsername
       carId
       createdAt
     }

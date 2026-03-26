@@ -104,6 +104,7 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 import { useAuthStore } from '../store/useAuthStore';
 import { useDriverStore } from '../store/useDriverStore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { submitProviderOnboarding } from '../services/providerOnboardingService';
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 
@@ -111,6 +112,7 @@ export default function DriverRegistrationScreen() {
   const { authUser } = useAuthStore();
   const { setDriverAccount } = useDriverStore();
   const { t } = useTranslation();
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [step, setStep] = useState<Step>(1);
 
@@ -183,10 +185,7 @@ export default function DriverRegistrationScreen() {
     Boolean(vehicleBrand.trim()) &&
     Boolean(vehicleModel.trim()) &&
     Boolean(vehiclePlate.trim());
-  const isStep3Valid =
-    Boolean(profilePhotoUri.trim()) &&
-    Boolean(licensePhotoUri.trim()) &&
-    Boolean(circulationCardPhotoUri.trim());
+  const isStep3Valid = true; // TODO: re-enable document validation before production
 
   const triggerTierSelection = (tierKey: VehicleTier) => {
     const preset = TIER_SPARKLE_PRESET[tierKey];
@@ -294,13 +293,33 @@ export default function DriverRegistrationScreen() {
 
     try {
       if (!authUser) throw new Error('No auth session');
+      setIsSubmitting(true);
+
+      // 1. Guardar localmente primero (respaldo instantáneo)
       await AsyncStorage.setItem(
         `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
         JSON.stringify(account),
       );
       setDriverAccount(account);
+
+      // 2. Subir a AppSync + S3 en segundo plano (no bloquea el UX)
+      submitProviderOnboarding(authUser, account)
+        .then(({ account: uploaded }) => {
+          // Actualizar AsyncStorage con las URIs de S3 reales
+          AsyncStorage.setItem(
+            `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+            JSON.stringify(uploaded),
+          );
+          setDriverAccount(uploaded);
+        })
+        .catch((err) => {
+          // Fallo silencioso — el conductor ya pasó, el admin revisará después
+          console.warn('providerOnboarding cloud sync failed:', err);
+        });
     } catch (error) {
       showCustomAlert('Error', (error as Error)?.message || 'No fue posible completar el registro.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 

@@ -83,5 +83,23 @@
       },
       "lastPushDirHash": "HnXKcrfnXkxMh07UUYi3dkRPRT4="
     }
+  },
+  "storage": {
+    "driverdocs": {
+      "service": "S3",
+      "providerPlugin": "awscloudformation",
+      "dependsOn": [
+        {
+          "category": "auth",
+          "resourceName": "authgodeluxe",
+          "attributes": [
+            "UserPoolId",
+            "AppClientIDWeb",
+            "AppClientID",
+            "IdentityPoolId"
+          ]
+        }
+      ]
+    }
   }
 }

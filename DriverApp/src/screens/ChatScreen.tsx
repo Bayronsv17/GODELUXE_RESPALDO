@@ -12,11 +12,13 @@ import {
     SafeAreaView,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useTranslation } from 'react-i18next';
 import { client } from '../services/amplifyConfig';
 import { messagesByOrderId } from '../graphql/queries';
 import { createMessage } from '../graphql/mutations';
 import { onCreateMessage } from '../graphql/subscriptions';
 import { deriveKey, encryptMessage, decryptMessage } from '../services/chatCryptoService';
+import { translateMessage, clearTranslationCache } from '../services/translateService';
 import { DriverAccount } from '../types';
 
 interface ChatMessage {
@@ -30,14 +32,25 @@ interface ChatMessage {
 interface Props {
     orderId: string;
     driver: DriverAccount;
+    /** Locale del pasajero para traducción (ej: 'en', 'fr'). Opcional. */
+    passengerLocale?: string;
     onClose: () => void;
 }
 
-export default function ChatScreen({ orderId, driver, onClose }: Props) {
+export default function ChatScreen({ orderId, driver, passengerLocale, onClose }: Props) {
+    const { i18n } = useTranslation();
+    const driverLocale = i18n.language ?? 'es';
+
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [inputText, setInputText] = useState('');
     const [sending, setSending] = useState(false);
     const [loading, setLoading] = useState(true);
+    // Traducciones en memoria: messageId → texto traducido
+    const [translatedTexts, setTranslatedTexts] = useState<Record<string, string>>({});
+    // El conductor puede activar/desactivar la traducción
+    const [translationEnabled, setTranslationEnabled] = useState(
+        !!passengerLocale && passengerLocale !== driverLocale,
+    );
     const flatListRef = useRef<FlatList>(null);
     const aesKey = useRef(deriveKey(orderId)).current;
 
@@ -84,16 +97,30 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                 if (!raw) return;
                 const msg = decryptAndMap(raw);
                 setMessages(prev => {
-                    // Avoid duplicates (our own sent message may come back)
                     if (prev.find(m => m.id === msg.id)) return prev;
                     return [...prev, msg];
                 });
+                // Traducir automáticamente si viene del pasajero y la traducción está activa
+                if (translationEnabled && msg.senderRole === 'PASSENGER' && passengerLocale) {
+                    translateMessage(msg.plainText, driverLocale, passengerLocale)
+                        .then(({ translated, wasTranslated }) => {
+                            if (wasTranslated) {
+                                setTranslatedTexts(prev => ({ ...prev, [msg.id]: translated }));
+                            }
+                        })
+                        .catch(() => {});
+                }
                 setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
             },
             error: (err: any) => console.warn('ChatScreen sub error', err),
         });
         return () => sub.unsubscribe();
-    }, [orderId, decryptAndMap]);
+    }, [orderId, decryptAndMap, translationEnabled, passengerLocale, driverLocale]);
+
+    // Limpiar caché de traducciones al desmontar (fin del viaje)
+    useEffect(() => {
+        return () => clearTranslationCache();
+    }, []);
 
     // ── Send message ──────────────────────────────────────────────────────
     const handleSend = async () => {
@@ -135,6 +162,7 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
 
     const renderMessage = ({ item }: { item: ChatMessage }) => {
         const mine = isMyMessage(item);
+        const translatedText = !mine && translationEnabled ? translatedTexts[item.id] : undefined;
         return (
             <View style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}>
                 {!mine && (
@@ -146,6 +174,12 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                     <Text style={mine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
                         {item.plainText}
                     </Text>
+                    {/* Texto traducido debajo del original */}
+                    {translatedText && (
+                        <Text style={styles.translatedText}>
+                            🌐 {translatedText}
+                        </Text>
+                    )}
                     <Text style={styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
                 </View>
             </View>
@@ -166,7 +200,14 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                         <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
                     </View>
                 </View>
-                <View style={{ width: 40 }} />
+                {/* Botón de traducción — se oculta si es el mismo idioma */}
+                <TouchableOpacity
+                    style={[styles.translateBtn, translationEnabled && styles.translateBtnActive]}
+                    onPress={() => setTranslationEnabled(v => !v)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                    <Icon name="translate" size={18} color={translationEnabled ? '#000000' : '#F5C518'} />
+                </TouchableOpacity>
             </View>
 
             {/* ── Messages ── */}
@@ -420,4 +461,30 @@ const styles = StyleSheet.create({
         shadowOpacity: 0,
         elevation: 0,
     },
+    // ── Traducción ──────────────────────────────────────────────────────────
+    translateBtn: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: 'rgba(245,197,24,0.3)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    translateBtnActive: {
+        backgroundColor: '#F5C518',
+        borderColor: '#F5C518',
+    },
+    translatedText: {
+        color: '#94a3b8',
+        fontSize: 12,
+        fontStyle: 'italic',
+        marginTop: 4,
+        lineHeight: 17,
+        borderTopWidth: 1,
+        borderTopColor: 'rgba(255,255,255,0.08)',
+        paddingTop: 4,
+    },
 });
+

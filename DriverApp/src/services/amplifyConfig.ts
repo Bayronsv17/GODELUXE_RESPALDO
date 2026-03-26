@@ -1,5 +1,5 @@
 import { Amplify } from 'aws-amplify';
-import { generateClient } from 'aws-amplify/api';
+import { generateClient } from 'aws-amplify/data';
 import { awsConfig } from '../../config/awsConfig';
 
 let isConfigured = false;
@@ -12,4 +12,4 @@ export const configureAmplify = () => {
 
 configureAmplify();
 
-export const client = generateClient();
+export const client = generateClient() as any;

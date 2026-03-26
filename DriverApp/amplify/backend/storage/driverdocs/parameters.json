@@ -1,0 +1,27 @@
+{
+  "bucketName": "godeluxedriverdocs",
+  "authPolicyName": "s3_amplify_godeluxe_driverdocs_auth",
+  "unauthPolicyName": "s3_amplify_godeluxe_driverdocs_unauth",
+  "authRoleName": {
+    "Ref": "AuthRoleName"
+  },
+  "unauthRoleName": {
+    "Ref": "UnauthRoleName"
+  },
+  "selectedGuestPermissions": [],
+  "selectedAuthenticatedPermissions": [
+    "s3:PutObject",
+    "s3:GetObject",
+    "s3:DeleteObject",
+    "s3:ListBucket"
+  ],
+  "s3PermissionsAuthenticatedPublic": "DISALLOW",
+  "s3PermissionsAuthenticatedProtected": "s3:PutObject,s3:GetObject,s3:DeleteObject",
+  "s3PermissionsAuthenticatedPrivate": "s3:PutObject,s3:GetObject,s3:DeleteObject",
+  "s3PermissionsAuthenticatedUploads": "s3:PutObject",
+  "s3PermissionsGuestPublic": "DISALLOW",
+  "s3PermissionsGuestUploads": "DISALLOW",
+  "AuthenticatedAllowList": "DISALLOW",
+  "GuestAllowList": "DISALLOW",
+  "StorageCategories": "Content"
+}
