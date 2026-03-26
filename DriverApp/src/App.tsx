@@ -225,12 +225,12 @@ export default function DriverApp() {
 
   const renderHomeScreen = () => {
     const HomeScreen = require('./screens/HomeScreen').default;
-    return <HomeScreen onSwitchAccount={handleSignOut} />;
+    return <HomeScreen onSwitchAccount={handleSignOut} onOpenDrawer={openDrawer} />;
   };
 
   const renderInboxScreen = () => {
     const InboxScreen = require('./screens/InboxScreen').default;
-    return <InboxScreen />;
+    return <InboxScreen onBack={() => setActiveTab('home')} />;
   };
 
   const renderProfileScreen = () => {
@@ -262,12 +262,6 @@ export default function DriverApp() {
           {activeTab === 'account' && renderProfileScreen()}
         </View>
 
-        <BottomTabBar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onMenuPress={openDrawer}
-        />
-
         <DrawerMenu
           visible={drawerOpen}
           slideAnim={drawerAnim}
@@ -275,6 +269,7 @@ export default function DriverApp() {
           onClose={closeDrawer}
           onNavigateHome={() => setActiveTab('home')}
           onNavigateInbox={() => setActiveTab('inbox')}
+          onNavigateAccount={() => setActiveTab('account')}
           onNavigateEarnings={openHistory}
           onSignOut={handleSignOut}
         />

@@ -144,7 +144,7 @@ const localStyles = StyleSheet.create({
 
 import { useDriverStore } from '../store/useDriverStore';
 
-export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () => Promise<void> | void }) {
+export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
   const { t, i18n } = useTranslation();
   const { driverAccount: user } = useDriverStore();
   const mapRef = useRef<MapView | null>(null);
@@ -206,15 +206,18 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
   }, [i18n.language, i18n.resolvedLanguage]);
 
   const popupMetrics = useMemo(() => {
-    if (!ordersQueue.length || !effectiveCurrentLocation) return null;
+    if (!ordersQueue.length) return null;
     const order = ordersQueue[0];
-    const dist = haversineDistanceKm(
-      effectiveCurrentLocation.latitude,
-      effectiveCurrentLocation.longitude,
-      order.originLat,
-      order.originLng,
-    );
-    const eta = Math.ceil((dist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60);
+    let dist = 0;
+    if (effectiveCurrentLocation && order.originLat && order.originLng) {
+      dist = haversineDistanceKm(
+        effectiveCurrentLocation.latitude,
+        effectiveCurrentLocation.longitude,
+        order.originLat,
+        order.originLng,
+      );
+    }
+    const eta = Math.ceil((dist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
     return { order, distanceKm: dist, etaMinutes: eta };
   }, [ordersQueue, effectiveCurrentLocation]);
 
@@ -301,7 +304,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
 
   // Mostrar preferencias al aceptar una nueva orden
   useEffect(() => {
-    if (activeOrder && driverStatus === 'ACCEPTED') {
+    if (activeOrder && driverStatus === 'PICKING_UP_CLIENT') {
       setShowPreferences(true);
     }
   }, [activeOrder?.id, driverStatus]);
@@ -310,7 +313,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
 
   const destinationLocation = useMemo(() => {
     if (!activeOrder) return null;
-    if (driverStatus === 'PICKING_UP_CLIENT') {
+    if (driverStatus === 'PICKING_UP_CLIENT' && effectiveCurrentLocation) {
       return {
         latitude: activeOrder.originLat,
         longitude: activeOrder.originLng,
@@ -320,11 +323,11 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
       latitude: activeOrder.destLat,
       longitude: activeOrder.destLng,
     };
-  }, [activeOrder, driverStatus]);
+  }, [activeOrder, driverStatus, effectiveCurrentLocation]);
 
   const originLocation = effectiveCurrentLocation
     ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude }
-    : null;
+    : (activeOrder ? { latitude: activeOrder.originLat, longitude: activeOrder.originLng } : null);
 
   const previewOriginLocation = useMemo(
     () =>
@@ -467,7 +470,11 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
   const isGoDisabled = isTogglingAvailability || loadingCar;
 
   const openMainMenu = () => {
-    setMenuVisible(true);
+    if (onOpenDrawer) {
+      onOpenDrawer();
+    } else {
+      setMenuVisible(true);
+    }
   };
 
   const closeMainMenu = () => {
@@ -553,7 +560,7 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
         style={styles.map}
         provider={PROVIDER_GOOGLE}
         showsUserLocation={hasLocationPermission}
-        followsUserLocation={hasLocationPermission}
+        followsUserLocation={false}
         showsMyLocationButton
         onUserLocationChange={handleUserLocationChange}
         initialRegion={mapRegion}
@@ -604,7 +611,18 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
           />
         )}
 
-        {canPreviewTrip && null}
+        {canPreviewTrip && (
+          <MapViewDirections
+            origin={previewPickupLocation!}
+            destination={previewDestinationLocation!}
+            apikey={GOOGLE_MAPS_API_KEY}
+            language={mapDirectionsLanguage}
+            strokeWidth={4}
+            strokeColor="#9ca3af"
+            lineDashPattern={[6, 6]}
+            onError={(errorMessage) => console.warn('Preview destination directions error', errorMessage)}
+          />
+        )}
 
         {activeOrder && (
           <Marker
@@ -668,14 +686,6 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
         <View style={styles.topRow}>
           <TouchableOpacity style={styles.circleButton} onPress={openMainMenu} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Icon name="menu" size={18} color="#0f172a" />
-          </TouchableOpacity>
-
-          <View style={styles.cashPill}>
-            <Text style={styles.cashText}>{formatCurrency(totalEarnings)}</Text>
-          </View>
-
-          <TouchableOpacity style={styles.circleButton}>
-            <Icon name="magnify" size={18} color="#0f172a" />
           </TouchableOpacity>
         </View>
 
@@ -748,6 +758,15 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
           </Animated.View>
         </View>
 
+        {/* Controles Flotantes Izquierdos */}
+        {!showRidePhaseUi && !showCompleteRidePanel && (
+          <View style={styles.floatingControlsLeft}>
+            <TouchableOpacity style={styles.shieldFloatingButton} activeOpacity={0.8}>
+              <Icon name="shield-half-full" size={24} color="#3b82f6" />
+            </TouchableOpacity>
+          </View>
+        )}
+
         <View style={[styles.bottomStatus, showCompleteRidePanel && styles.bottomStatusRaised]}>
           {showRidePhaseUi ? (
             <View style={styles.pickupProgressCard}>
@@ -770,17 +789,14 @@ export default function HomeScreen({ onSwitchAccount }: { onSwitchAccount: () =>
             </View>
           ) : (
             <View style={styles.statusPillRow}>
-              <TouchableOpacity style={styles.bottomIconButton} onPress={openMainMenu}>
-                <Icon name="menu" size={18} color="#111827" />
+              <TouchableOpacity style={styles.bottomIconButton} activeOpacity={0.7}>
+                <Icon name="tune-variant" size={22} color="#111827" />
               </TouchableOpacity>
-
+              
               <Text style={styles.statusLabel}>
                 {isOnline ? t('home.online') : t('home.offline')}
               </Text>
 
-              <TouchableOpacity style={styles.bottomIconButton}>
-                <Icon name="format-list-bulleted" size={18} color="#111827" />
-              </TouchableOpacity>
             </View>
           )}
         </View>
@@ -1110,6 +1126,25 @@ const styles = StyleSheet.create({
   },
   bottomStatusRaised: {
     bottom: 118,
+  },
+  floatingControlsLeft: {
+    position: 'absolute',
+    bottom: 140,
+    left: 16,
+    zIndex: 10,
+  },
+  shieldFloatingButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
   },
   statusPillRow: {
     flexDirection: 'row',

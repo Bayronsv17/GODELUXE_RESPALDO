@@ -13,11 +13,10 @@ export type Tab = 'home' | 'inbox' | 'account';
 interface Props {
     activeTab: Tab;
     onTabChange: (tab: Tab) => void;
-    onMenuPress: () => void;
     inboxUnreadCount?: number;
 }
 
-export function BottomTabBar({ activeTab, onTabChange, onMenuPress, inboxUnreadCount = 0 }: Props) {
+export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: Props) {
     return (
         <View style={styles.container}>
             {/* Home */}
@@ -36,30 +35,7 @@ export function BottomTabBar({ activeTab, onTabChange, onMenuPress, inboxUnreadC
                 </Text>
             </TouchableOpacity>
 
-            {/* Inbox */}
-            <TouchableOpacity
-                style={styles.tab}
-                onPress={() => onTabChange('inbox')}
-                activeOpacity={0.7}
-            >
-                <View>
-                    <Icon
-                        name={activeTab === 'inbox' ? 'email' : 'email-outline'}
-                        size={24}
-                        color={activeTab === 'inbox' ? '#F5C518' : '#6B6B6B'}
-                    />
-                    {inboxUnreadCount > 0 && (
-                        <View style={styles.badge}>
-                            <Text style={styles.badgeText}>
-                                {inboxUnreadCount > 9 ? '9+' : inboxUnreadCount}
-                            </Text>
-                        </View>
-                    )}
-                </View>
-                <Text style={[styles.tabLabel, activeTab === 'inbox' && styles.tabLabelActive]}>
-                    Inbox
-                </Text>
-            </TouchableOpacity>
+
 
             {/* Account / Profile */}
             <TouchableOpacity
@@ -77,15 +53,6 @@ export function BottomTabBar({ activeTab, onTabChange, onMenuPress, inboxUnreadC
                 </Text>
             </TouchableOpacity>
 
-            {/* Menú hamburguesa */}
-            <TouchableOpacity
-                style={styles.tab}
-                onPress={onMenuPress}
-                activeOpacity={0.7}
-            >
-                <Icon name="menu" size={26} color="#6B6B6B" />
-                <Text style={styles.tabLabel}>Menú</Text>
-            </TouchableOpacity>
         </View>
     );
 }

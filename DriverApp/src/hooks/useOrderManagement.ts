@@ -1,4 +1,5 @@
 import { useEffect, useCallback } from 'react';
+import { Alert } from 'react-native';
 import { 
   updateDriverCar, 
   updateOrderData, 
@@ -77,11 +78,31 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             const items = await apiFetchNewOrders();
             // Filtrar por radio geográfico del conductor
             const nearby = items.filter(isWithinRadius);
+            
+            // SIMULACION: Inyectar un viaje si la cola está vacía para probar el flujo
+            if (nearby.length === 0 && driverLocation) {
+                const simulatedOrder: Order = {
+                    id: `simulated-${Date.now()}`,
+                    status: 'PENDING',
+                    type: 'GoDeluxe',
+                    fareTotal: 150.00,
+                    passengerUsername: 'SimulatedPassenger',
+                    createdAt: new Date().toISOString(),
+                    // Tepic, Nayarit Coordinates provided by user
+                    originLat: 21.467586,
+                    originLng: -104.833489, 
+                    destLat: 21.468220,
+                    destLng: -104.800601,
+                    preferences: ['quiet_ride', 'cold_ac']
+                };
+                nearby.push(simulatedOrder);
+            }
+            
             setOrdersQueue(nearby);
         } catch (error) {
             console.warn('Error fetching new orders', error);
         }
-    }, [setOrdersQueue, isWithinRadius]);
+    }, [setOrdersQueue, isWithinRadius, driverLocation]);
 
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
         try {
@@ -148,13 +169,30 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
         try {
+            if (selectedOrder.id.startsWith('simulated-')) {
+                const acceptedOrder = { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
+                setActiveOrder(acceptedOrder as any);
+                clearTravelInfo();
+                setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+                setDriverStatus('PICKING_UP_CLIENT');
+                return;
+            }
+
+            // Concurrency Check
+            const currentOrder = await getOrder(selectedOrder.id);
+            if (!currentOrder || currentOrder.status !== 'PENDING' || currentOrder.carId) {
+                setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+                Alert.alert('Viaje no disponible', 'Lo sentimos, este viaje ya fue aceptado por otro conductor o fue cancelado.');
+                return;
+            }
+
             const accepted = await updateOrderData({ id: selectedOrder.id, status: 'ACCEPTED', carId: car.id });
             await updateDriverCar({ id: car.id, orderID: selectedOrder.id });
 
             setActiveOrder(accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id });
             clearTravelInfo();
             setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
-            setDriverStatus('ACCEPTED');
+            setDriverStatus('PICKING_UP_CLIENT');
         } catch (error) {
             console.warn('Error accepting order', error);
         }
@@ -185,6 +223,16 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                         ? calculateFare(travelInfoDistance, earningsMultiplier)
                         : 0;
 
+            if (activeOrder.id.startsWith('simulated-')) {
+                const finishedOrder = { ...activeOrder, status: 'COMPLETED' };
+                setTotalEarnings((prev) => prev + completedFare);
+                setCompletedOrder({ ...finishedOrder, fareTotal: completedFare } as any);
+                setActiveOrder(null);
+                setDriverStatus('OFFLINE'); 
+                clearTravelInfo();
+                return;
+            }
+
             const finishedOrder = await updateOrderData({ id: activeOrder.id, status: 'COMPLETED' });
             await updateDriverCar({ id: car.id, orderID: null });
             
@@ -208,6 +256,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     const handleCancelTrip = async (reason: string) => {
         if (!activeOrder || !car) return;
         try {
+            if (activeOrder.id.startsWith('simulated-')) {
+                setActiveOrder(null);
+                setDriverStatus('ONLINE');
+                clearTravelInfo();
+                fetchNewOrders();
+                return;
+            }
+
             await updateOrderData({ id: activeOrder.id, status: 'CANCELLED' });
             await updateDriverCar({ id: car.id, orderID: null });
             

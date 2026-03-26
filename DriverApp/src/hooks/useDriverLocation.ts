@@ -52,7 +52,7 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
                     latitudeDelta: 0.03,
                     longitudeDelta: 0.03,
                 },
-                500,
+                0,
             );
         }
 

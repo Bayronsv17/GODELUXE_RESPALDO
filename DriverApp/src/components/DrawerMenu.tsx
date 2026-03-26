@@ -7,6 +7,7 @@ import {
     ScrollView,
     Animated,
     Dimensions,
+    Image,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { DriverAccount } from '../types';
@@ -30,6 +31,7 @@ interface Props {
     onClose: () => void;
     onNavigateHome: () => void;
     onNavigateInbox: () => void;
+    onNavigateAccount: () => void;
     onNavigateEarnings: () => void;
     onSignOut: () => void;
 }
@@ -54,6 +56,7 @@ export function DrawerMenu({
     onClose,
     onNavigateHome,
     onNavigateInbox,
+    onNavigateAccount,
     onNavigateEarnings,
     onSignOut,
 }: Props) {
@@ -74,13 +77,13 @@ export function DrawerMenu({
             id: 'home',
             icon: 'home-outline',
             label: 'Inicio',
-            onPress: () => { onNavigateHome(); onClose(); },
+            onPress: () => { onClose(); setTimeout(onNavigateHome, 220); },
         },
         {
             id: 'inbox',
             icon: 'email-outline',
             label: 'Inbox',
-            onPress: () => { onNavigateInbox(); onClose(); },
+            onPress: () => { onClose(); setTimeout(onNavigateInbox, 220); },
         },
     ];
 
@@ -89,7 +92,13 @@ export function DrawerMenu({
             id: 'earnings',
             icon: 'cash-multiple',
             label: 'Ganancias',
-            onPress: () => { onNavigateEarnings(); onClose(); },
+            onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
+        },
+        {
+            id: 'account',
+            icon: 'account-circle-outline',
+            label: 'Mi Perfil',
+            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
         },
         {
             id: 'vehicle',
@@ -157,8 +166,12 @@ export function DrawerMenu({
                 <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
                     {/* Header del conductor */}
                     <View style={styles.drawerHeader}>
-                        <View style={styles.avatar}>
-                            <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
+                        <View style={[styles.avatar, { overflow: 'hidden' }]}>
+                            {driverAccount.documents?.profilePhotoUri ? (
+                                <Image source={{ uri: driverAccount.documents.profilePhotoUri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+                            ) : (
+                                <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
+                            )}
                         </View>
                         <Text style={styles.drawerName} numberOfLines={1}>
                             {driverAccount.firstName} {driverAccount.lastName}
