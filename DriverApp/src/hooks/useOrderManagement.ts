@@ -1,5 +1,6 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState } from 'react';
 import { Alert } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { 
   updateDriverCar, 
   updateOrderData, 
@@ -12,6 +13,8 @@ import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { Car, Order } from '../types';
 import { useOrderStore } from '../store/useOrderStore';
+import { isSimulatedOrder, maybeInjectSimulatedOrder } from './orderSimulationUtils';
+import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
 
 /** Radio máximo en km — el conductor solo ve órdenes dentro de este radio.
  *  20 km cubre cualquier ciudad de México sin captar viajes de otra ciudad.
@@ -53,6 +56,21 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
     const isOnline = driverStatus !== 'OFFLINE';
 
+    // ── Estado de red para forzar reconexiones ─────────────────────────────────
+    const [isNetworkConnected, setIsNetworkConnected] = useState<boolean>(true);
+
+    useEffect(() => {
+        const unsubscribe = NetInfo.addEventListener(state => {
+            const connected = !!state.isConnected && !!state.isInternetReachable;
+            setIsNetworkConnected(connected);
+            if (connected && isOnline) {
+                console.log('[useOrderManagement] Red recuperada — reconectando y fetcheando nuevas órdenes...');
+                void fetchNewOrders();
+            }
+        });
+        return () => unsubscribe();
+    }, [isOnline]); // eslint-disable-next-line react-hooks/exhaustive-deps
+
     /**
      * Filtra una orden por radio geográfico respecto a la ubicación del conductor.
      * Usa originLat/originLng de la orden para calcular la distancia.
@@ -78,27 +96,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             const items = await apiFetchNewOrders();
             // Filtrar por radio geográfico del conductor
             const nearby = items.filter(isWithinRadius);
-            
-            // SIMULACION: Inyectar un viaje si la cola está vacía para probar el flujo
-            if (nearby.length === 0 && driverLocation) {
-                const simulatedOrder: Order = {
-                    id: `simulated-${Date.now()}`,
-                    status: 'PENDING',
-                    type: 'GoDeluxe',
-                    fareTotal: 150.00,
-                    passengerUsername: 'SimulatedPassenger',
-                    createdAt: new Date().toISOString(),
-                    // Tepic, Nayarit Coordinates provided by user
-                    originLat: 21.467586,
-                    originLng: -104.833489, 
-                    destLat: 21.468220,
-                    destLng: -104.800601,
-                    preferences: ['quiet_ride', 'cold_ac']
-                };
-                nearby.push(simulatedOrder);
-            }
-            
-            setOrdersQueue(nearby);
+            const finalQueue = maybeInjectSimulatedOrder(nearby, Boolean(driverLocation));
+            setOrdersQueue(finalQueue);
         } catch (error) {
             console.warn('Error fetching new orders', error);
         }
@@ -152,7 +151,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             if (updatedCar) setCar(updatedCar);
 
             if (nextActive) {
-                fetchNewOrders();
+                await fetchNewOrders();
             } else {
                 setActiveOrder(null);
             }
@@ -166,19 +165,25 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     };
 
     const handleAccept = async () => {
+        // ── Guard: conductor ya tiene viaje activo ─────────────────────────────
+        if (activeOrder) {
+            console.warn('[handleAccept] Bloqueado: conductor ya tiene un viaje activo.');
+            return;
+        }
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
         try {
-            if (selectedOrder.id.startsWith('simulated-')) {
+            if (isSimulatedOrder(selectedOrder.id)) {
                 const acceptedOrder = { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
                 setActiveOrder(acceptedOrder as any);
                 clearTravelInfo();
-                setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+                setOrdersQueue([]);  // limpiar toda la cola: conductor ocupado
+                void enterDrivingMode(); // 🔕 activar modo conducción
                 setDriverStatus('PICKING_UP_CLIENT');
                 return;
             }
 
-            // Concurrency Check
+            // Concurrency Check — verifica estado actual antes de escribir
             const currentOrder = await getOrder(selectedOrder.id);
             if (!currentOrder || currentOrder.status !== 'PENDING' || currentOrder.carId) {
                 setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
@@ -191,7 +196,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
             setActiveOrder(accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id });
             clearTravelInfo();
-            setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+            setOrdersQueue([]);  // limpiar toda la cola: conductor ya no disponible
+            void enterDrivingMode(); // 🔕 activar modo conducción
             setDriverStatus('PICKING_UP_CLIENT');
         } catch (error) {
             console.warn('Error accepting order', error);
@@ -223,11 +229,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                         ? calculateFare(travelInfoDistance, earningsMultiplier)
                         : 0;
 
-            if (activeOrder.id.startsWith('simulated-')) {
+            if (isSimulatedOrder(activeOrder.id)) {
                 const finishedOrder = { ...activeOrder, status: 'COMPLETED' };
                 setTotalEarnings((prev) => prev + completedFare);
                 setCompletedOrder({ ...finishedOrder, fareTotal: completedFare } as any);
                 setActiveOrder(null);
+                void exitDrivingMode(); // 🔔 restaurar notificaciones
                 setDriverStatus('OFFLINE'); 
                 clearTravelInfo();
                 return;
@@ -240,6 +247,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
             setActiveOrder(null);
+            void exitDrivingMode(); // 🔔 restaurar notificaciones
             setDriverStatus('OFFLINE'); 
             clearTravelInfo();
         } catch (error) {
@@ -250,17 +258,18 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     const finishCompletedFlow = () => {
         setCompletedOrder(null);
         setDriverStatus('ONLINE');
-        fetchNewOrders();
+        void fetchNewOrders();
     };
 
     const handleCancelTrip = async (reason: string) => {
         if (!activeOrder || !car) return;
         try {
-            if (activeOrder.id.startsWith('simulated-')) {
+            if (isSimulatedOrder(activeOrder.id)) {
                 setActiveOrder(null);
+                void exitDrivingMode(); // 🔔 restaurar notificaciones
                 setDriverStatus('ONLINE');
                 clearTravelInfo();
-                fetchNewOrders();
+                void fetchNewOrders();
                 return;
             }
 
@@ -268,17 +277,22 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             await updateDriverCar({ id: car.id, orderID: null });
             
             setActiveOrder(null);
+            void exitDrivingMode(); // 🔔 restaurar notificaciones
             setDriverStatus('ONLINE');
             clearTravelInfo();
-            fetchNewOrders();
+            void fetchNewOrders();
         } catch (error) {
             console.warn('Error cancelling trip', error);
         }
     };
 
     useEffect(() => {
-        if (!isOnline || !car) return;
+        // ── Pausar suscripción cuando el conductor está en ruta ─────────────────
+        // Si ya hay un activeOrder, no tiene sentido escuchar nuevas órdenes.
+        // React se encargará de desuscribir al cambiar activeOrder o perder red.
+        if (!isOnline || !car || !!activeOrder || !isNetworkConnected) return;
 
+        console.log('[useOrderManagement] Suscribiendo a nuevas órdenes...');
         const sub = client.models.Order.onCreate().subscribe({
             next: (data: any) => {
                 const order: Order | undefined = data;
@@ -290,11 +304,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         });
 
         return () => sub.unsubscribe();
-    }, [isOnline, car, addOrderToQueue, isWithinRadius]);
+    }, [isOnline, car, activeOrder, addOrderToQueue, isWithinRadius, isNetworkConnected]);
 
     useEffect(() => {
-        if (!activeOrder?.id) return;
+        if (!activeOrder?.id || !isNetworkConnected) return;
 
+        console.log('[useOrderManagement] Suscribiendo a actualizaciones del viaje activo:', activeOrder.id);
         const sub = client.models.Order.onUpdate({ filter: { id: { eq: activeOrder.id } } }).subscribe({
             next: (data: any) => {
                 const updated: Order | undefined = data;
@@ -306,10 +321,10 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         });
 
         return () => sub.unsubscribe();
-    }, [activeOrder?.id, setActiveOrder]);
+    }, [activeOrder?.id, setActiveOrder, isNetworkConnected]);
 
     useEffect(() => {
-        if (!car?.id) return;
+        if (!car?.id || !isNetworkConnected) return;
 
         const sub = client.models.Car.onUpdate({ filter: { id: { eq: car.id } } }).subscribe({
             next: (data: any) => {
@@ -324,7 +339,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         });
 
         return () => sub.unsubscribe();
-    }, [car?.id, activeOrder, setCar, setDriverStatus]);
+    }, [car?.id, activeOrder, setCar, setDriverStatus, isNetworkConnected]);
 
     useEffect(() => {
         if (!isOnline) return;

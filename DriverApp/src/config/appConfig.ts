@@ -22,5 +22,7 @@ export const APP_CONFIG = {
     },
     ORDERS: {
         ALLOW_MANUAL_COMPLETE_WHEN_STARTED: true,
+        // Keep disabled in production; enables fake trips only for local demos.
+        ALLOW_SIMULATED_ORDERS: false,
     },
 };

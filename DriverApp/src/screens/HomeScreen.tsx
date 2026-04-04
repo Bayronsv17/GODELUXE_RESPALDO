@@ -23,6 +23,7 @@ import { calculateFare, BASE_FARE, RATE_PER_KM } from '../utils/fareUtils';
 import NewOrderPopup from '../components/NewOrderPopup';
 import CancelTripModal from '../components/CancelTripModal';
 import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
+import { HomeMenuSheet } from '../components/HomeMenuSheet';
 import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
 import { Car, DriverAccount, DriverStatus, Order } from '../types';
@@ -767,6 +768,24 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           </View>
         )}
 
+        {/* ── Leyenda Heatmap — visible siempre que no hay viaje activo ── */}
+        {!activeOrder && demandZones.length > 0 && (
+          <View style={styles.heatmapLegend} pointerEvents="none">
+            <View style={styles.heatmapLegendRow}>
+              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(239,68,68,0.75)' }]} />
+              <Text style={styles.heatmapLegendText}>Alta demanda</Text>
+            </View>
+            <View style={styles.heatmapLegendRow}>
+              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(234,179,8,0.75)' }]} />
+              <Text style={styles.heatmapLegendText}>Demanda media</Text>
+            </View>
+            <View style={styles.heatmapLegendRow}>
+              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(34,197,94,0.75)' }]} />
+              <Text style={styles.heatmapLegendText}>Baja demanda</Text>
+            </View>
+          </View>
+        )}
+
         <View style={[styles.bottomStatus, showCompleteRidePanel && styles.bottomStatusRaised]}>
           {showRidePhaseUi ? (
             <View style={styles.pickupProgressCard}>
@@ -845,25 +864,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         />
       )}
 
-      {menuVisible && (
-        <View style={styles.menuOverlay}>
-          <TouchableOpacity style={styles.menuBackdrop} activeOpacity={1} onPress={closeMainMenu} />
-          <View style={styles.menuSheet}>
-            <View style={styles.menuHandle} />
-            <Text style={styles.menuTitle}>Menú</Text>
-            <Text style={styles.menuSubtitle}>Selecciona una acción</Text>
-
-            <TouchableOpacity style={styles.menuActionPrimary} onPress={handleSwitchAccountFromMenu}>
-              <Icon name="account-switch" size={18} color="#ffffff" />
-              <Text style={styles.menuActionPrimaryText}>Cambiar de cuenta</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.menuActionSecondary} onPress={activeOrder ? handleOpenCancelModal : closeMainMenu}>
-              <Text style={styles.menuActionSecondaryText}>Cancelar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
+      <HomeMenuSheet
+        visible={menuVisible}
+        styles={styles}
+        hasActiveOrder={Boolean(activeOrder)}
+        onClose={closeMainMenu}
+        onSwitchAccount={handleSwitchAccountFromMenu}
+        onCancelTripPress={handleOpenCancelModal}
+      />
 
       <CancelTripModal
         visible={isCancelModalVisible}
@@ -1145,6 +1153,38 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
     elevation: 8,
+  },
+  heatmapLegend: {
+    position: 'absolute',
+    bottom: 230,
+    right: 14,
+    backgroundColor: 'rgba(15,23,42,0.88)',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 7,
+    borderWidth: 1,
+    borderColor: '#1e293b',
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 10,
+  },
+  heatmapLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heatmapDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  heatmapLegendText: {
+    color: '#e2e8f0',
+    fontSize: 11,
+    fontWeight: '600',
   },
   statusPillRow: {
     flexDirection: 'row',

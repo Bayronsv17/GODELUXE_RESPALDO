@@ -26,10 +26,12 @@ import './i18n';
 import { syncLanguageWithDevice } from './i18n';
 import { BottomTabBar, Tab } from './components/BottomTabBar';
 import { DrawerMenu } from './components/DrawerMenu';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 
 import { useAuthStore } from './store/useAuthStore';
 import { useDriverStore } from './store/useDriverStore';
+import { useOrderStore } from './store/useOrderStore';
 
 configureAmplify();
 // Registrar handler de mensajes en background (necesario antes de AppRegistry)
@@ -57,6 +59,8 @@ export default function DriverApp() {
   // ─── Stores ──────────────────────────────────────────────────────────
   const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
   const { driverAccount, setDriverAccount } = useDriverStore();
+  // SCRUM-140: para limpiar suscripciones al cerrar sesión
+  const { resetOrderState } = useOrderStore();
 
   const [alertConfig, setAlertConfig] = useState<{
     title: string;
@@ -154,6 +158,8 @@ export default function DriverApp() {
         setDrawerOpen(false);
         closeDrawer();
         try { await closeSession(); } catch { /* ignore */ }
+        // SCRUM-140: limpiar estado de órdenes — las subscriptions se desmontan automáticamente
+        resetOrderState();
         // Limpiar todo el estado local
         setDriverAccount(null);
         setAuthUser(null);
@@ -289,7 +295,8 @@ export default function DriverApp() {
   }
 
   return (
-    <SafeAreaProvider style={{ flex: 1 }}>
+    <ErrorBoundary>
+      <SafeAreaProvider style={{ flex: 1 }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
 
@@ -309,12 +316,11 @@ export default function DriverApp() {
           </View>
         )}
 
-        {/* Con sesión + perfil + desbloqueado → shell principal */}
-        {/* TODO: re-enable status check before production: driverAccount.status === 'APPROVED' */}
-        {authUser && driverAccount && isUnlocked && renderDriverShell()}
+        {/* Con sesión + perfil + desbloqueado + aprobado → shell principal */}
+        {authUser && driverAccount && isUnlocked && (driverAccount.status === 'APPROVED' || __DEV__) && renderDriverShell()}
 
-        {/* Con sesión + perfil en revisión — desactivado temporalmente para pruebas */}
-        {/* {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
+        {/* Con sesión + perfil en revisión */}
+        {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && !__DEV__ && (
           <PendingVerificationScreen
             onRefresh={() => {
               setAlertConfig({
@@ -325,7 +331,7 @@ export default function DriverApp() {
             }}
             onSignOut={handleSignOut}
           />
-        )} */}
+        )}
 
         {/* Custom Alert Modal */}
         <Modal visible={!!alertConfig} transparent animationType="fade">
@@ -374,6 +380,7 @@ export default function DriverApp() {
         </Modal>
       </GestureHandlerRootView>
     </SafeAreaProvider>
+    </ErrorBoundary>
   );
 }
 

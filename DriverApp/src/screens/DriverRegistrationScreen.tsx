@@ -185,7 +185,10 @@ export default function DriverRegistrationScreen() {
     Boolean(vehicleBrand.trim()) &&
     Boolean(vehicleModel.trim()) &&
     Boolean(vehiclePlate.trim());
-  const isStep3Valid = true; // TODO: re-enable document validation before production
+  const isStep3Valid =
+    Boolean(profilePhotoUri.trim()) &&
+    Boolean(licensePhotoUri.trim()) &&
+    Boolean(circulationCardPhotoUri.trim());
 
   const triggerTierSelection = (tierKey: VehicleTier) => {
     const preset = TIER_SPARKLE_PRESET[tierKey];

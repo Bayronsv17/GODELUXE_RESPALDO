@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { DriverAccount } from '../types';
+import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
 
 const DRAWER_WIDTH = 288;
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -61,6 +62,23 @@ export function DrawerMenu({
     onSignOut,
 }: Props) {
     if (!visible) return null;
+
+    // ── Estado DND ─────────────────────────────────────────────────────────────
+    const [dndActive, setDndActive] = useState(isDrivingMode());
+
+    useEffect(() => {
+        // Sincronizar con el flag en memoria cada vez que el drawer se abre
+        setDndActive(isDrivingMode());
+    }, [visible]);
+
+    const toggleDnd = useCallback(async () => {
+        if (dndActive) {
+            await exitDrivingMode();
+        } else {
+            await enterDrivingMode();
+        }
+        setDndActive(prev => !prev);
+    }, [dndActive]);
 
     const translateX = slideAnim.interpolate({
         inputRange: [0, 1],
@@ -198,6 +216,32 @@ export function DrawerMenu({
                     </View>
                     <View style={styles.section}>
                         {driverItems.map(renderItem)}
+                        {/* ── Toggle: Modo No Molestar ── */}
+                        <TouchableOpacity
+                            style={styles.menuItem}
+                            onPress={toggleDnd}
+                            activeOpacity={0.7}
+                        >
+                            <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconDndActive]}>
+                                <Icon
+                                    name={dndActive ? 'bell-off-outline' : 'bell-outline'}
+                                    size={20}
+                                    color={dndActive ? '#F5C518' : '#C4C4C4'}
+                                />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.menuItemText}>Modo No Molestar</Text>
+                                <Text style={styles.menuItemSubtext}>
+                                    {dndActive ? 'Activo — notificaciones suprimidas' : 'Inactivo — notificaciones normales'}
+                                </Text>
+                            </View>
+                            {/* Pill visual */}
+                            <View style={[styles.dndPill, dndActive && styles.dndPillActive]}>
+                                <Text style={[styles.dndPillText, dndActive && styles.dndPillTextActive]}>
+                                    {dndActive ? 'ON' : 'OFF'}
+                                </Text>
+                            </View>
+                        </TouchableOpacity>
                     </View>
 
                     <View style={styles.divider} />
@@ -352,6 +396,36 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
         fontSize: 15,
         fontWeight: '600',
+    },
+    menuItemSubtext: {
+        color: '#6B6B6B',
+        fontSize: 11,
+        fontWeight: '500',
+        marginTop: 1,
+    },
+    menuItemIconDndActive: {
+        backgroundColor: 'rgba(245,197,24,0.12)',
+    },
+    dndPill: {
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 20,
+        backgroundColor: '#1A1A1A',
+        borderWidth: 1,
+        borderColor: '#333333',
+    },
+    dndPillActive: {
+        backgroundColor: 'rgba(245,197,24,0.15)',
+        borderColor: 'rgba(245,197,24,0.5)',
+    },
+    dndPillText: {
+        color: '#6B6B6B',
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.5,
+    },
+    dndPillTextActive: {
+        color: '#F5C518',
     },
     menuItemTextDanger: {
         color: '#ef4444',

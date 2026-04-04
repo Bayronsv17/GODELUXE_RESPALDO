@@ -17,6 +17,8 @@ interface OrderState {
   setCompletedOrder: (order: Order | null) => void;
   setTotalEarnings: (earnings: number | ((prev: number) => number)) => void;
   setIsTogglingAvailability: (isToggling: boolean) => void;
+  /** SCRUM-140: Limpia todo el estado de órdenes al cerrar sesión */
+  resetOrderState: () => void;
 }
 
 export const useOrderStore = create<OrderState>((set) => ({
@@ -42,4 +44,12 @@ export const useOrderStore = create<OrderState>((set) => ({
     totalEarnings: typeof earnings === 'function' ? earnings(state.totalEarnings) : earnings
   })),
   setIsTogglingAvailability: (isToggling) => set({ isTogglingAvailability: isToggling }),
+  /** SCRUM-140: Limpieza completa al cerrar sesión */
+  resetOrderState: () => set({
+    driverStatus: 'OFFLINE',
+    activeOrder: null,
+    ordersQueue: [],
+    completedOrder: null,
+    isTogglingAvailability: false,
+  }),
 }));
