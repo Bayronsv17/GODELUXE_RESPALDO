@@ -8,6 +8,8 @@ import {
     Animated,
     Dimensions,
     Image,
+    Linking,
+    Alert,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { DriverAccount } from '../types';
@@ -122,13 +124,15 @@ export function DrawerMenu({
             id: 'vehicle',
             icon: 'car-outline',
             label: 'Mi vehículo',
-            onPress: onClose,
+            // Redirige al perfil donde está la info del vehículo
+            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
         },
         {
             id: 'docs',
             icon: 'file-document-outline',
             label: 'Mis documentos',
-            onPress: onClose,
+            // Redirige al perfil donde está el estado de documentos
+            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
         },
     ];
 
@@ -137,13 +141,23 @@ export function DrawerMenu({
             id: 'help',
             icon: 'help-circle-outline',
             label: 'Ayuda',
-            onPress: onClose,
+            onPress: () => {
+                onClose();
+                Linking.openURL('https://wa.me/5215500000000?text=Hola%2C%20necesito%20ayuda%20con%20GoDeluxe').catch(() => {
+                    Alert.alert('Soporte', 'Comunícate a soporte@godeluxe.mx');
+                });
+            },
         },
         {
             id: 'report',
             icon: 'alert-circle-outline',
             label: 'Reportar un problema',
-            onPress: onClose,
+            onPress: () => {
+                onClose();
+                Linking.openURL('mailto:soporte@godeluxe.mx?subject=Reporte%20de%20problema%20GoDeluxe%20Driver').catch(() => {
+                    Alert.alert('Soporte', 'Envía un correo a soporte@godeluxe.mx');
+                });
+            },
         },
     ];
 
@@ -274,7 +288,7 @@ export function DrawerMenu({
 
                     {/* Versión */}
                     <View style={styles.versionWrap}>
-                        <Text style={styles.versionText}>goDeluxe Driver · v1.0</Text>
+                        <Text style={styles.versionText}>goDeluxe Driver · v{(() => { try { return require('../../package.json').version; } catch { return '1.0'; } })()}</Text>
                     </View>
                 </ScrollView>
             </Animated.View>

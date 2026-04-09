@@ -678,39 +678,65 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 
       <View style={styles.overlay} pointerEvents="box-none">
         {showPopup && (
-          <TouchableOpacity style={styles.declineChip} onPress={handleDecline}>
-            <Icon name="close" size={12} color="#fff" />
+          <TouchableOpacity
+            style={styles.declineChip}
+            onPress={handleDecline}
+            accessibilityRole="button"
+            accessibilityLabel={t('home.decline')}
+            accessibilityHint="Rechaza la solicitud de viaje actual"
+          >
+            <Icon name="close" size={12} color="#fff" importantForAccessibility="no" />
             <Text style={styles.declineChipText}>{t('home.decline')}</Text>
           </TouchableOpacity>
         )}
 
         <View style={styles.topRow}>
-          <TouchableOpacity style={styles.circleButton} onPress={openMainMenu} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Icon name="menu" size={18} color="#0f172a" />
+          <TouchableOpacity
+            style={styles.circleButton}
+            onPress={openMainMenu}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Abrir menú principal"
+            accessibilityHint="Muestra opciones de cuenta y configuración"
+          >
+            <Icon name="menu" size={18} color="#0f172a" importantForAccessibility="no" />
           </TouchableOpacity>
         </View>
 
-        <View style={styles.sessionBanner}>
-          <View style={[styles.sessionBadge, isOnline ? styles.sessionBadgeOnline : styles.sessionBadgeOffline]}>
+        <View
+          style={styles.sessionBanner}
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel={`Estado: ${isOnline ? 'En línea' : 'Desconectado'}. Conductor: ${
+            user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : t('home.clientFallback')
+          }. Ganancias de sesión: ${formatCurrency(totalEarnings)}`}
+        >
+          <View style={[styles.sessionBadge, isOnline ? styles.sessionBadgeOnline : styles.sessionBadgeOffline]} importantForAccessibility="no">
             <Text style={styles.sessionBadgeText}>{isOnline ? 'ONLINE' : 'OFFLINE'}</Text>
           </View>
-          <Text style={styles.sessionName} numberOfLines={1}>
+          <Text style={styles.sessionName} numberOfLines={1} importantForAccessibility="no">
             {user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : t('home.clientFallback')}
           </Text>
-          <Text style={styles.sessionEarnings}>{formatCurrency(totalEarnings)}</Text>
+          <Text style={styles.sessionEarnings} importantForAccessibility="no">{formatCurrency(totalEarnings)}</Text>
         </View>
 
         {showRidePhaseUi && (
-          <View style={styles.pickupNavCard}>
-            <View style={styles.pickupNavTop}>
-              <Icon name={instructionIcon} size={18} color="#fff" />
+          <View
+            style={styles.pickupNavCard}
+            accessible
+            accessibilityRole="text"
+            accessibilityLabel={`Navegación: ${instructionTitle}. En ${instructionDistance}. ${ridePhaseLabel}`}
+            accessibilityLiveRegion="polite"
+          >
+            <View style={styles.pickupNavTop} importantForAccessibility="no">
+              <Icon name={instructionIcon} size={18} color="#fff" importantForAccessibility="no" />
               <View style={styles.pickupNavTextWrap}>
                 <Text style={styles.pickupNavDistance}>{instructionDistance}</Text>
                 <Text style={styles.pickupNavTitle}>{instructionTitle}</Text>
               </View>
             </View>
-            <View style={styles.pickupNavSubRow}>
-              <Icon name="map-marker" size={13} color="#d1d5db" />
+            <View style={styles.pickupNavSubRow} importantForAccessibility="no">
+              <Icon name="map-marker" size={13} color="#d1d5db" importantForAccessibility="no" />
               <Text style={styles.pickupNavSubtext}>{ridePhaseLabel}</Text>
             </View>
           </View>
@@ -753,6 +779,17 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
                 }
                 toggleAvailability();
               }}
+              accessibilityRole="button"
+              accessibilityLabel={
+                activeOrder
+                  ? driverStatus === 'PICKING_UP_CLIENT'
+                    ? 'Iniciar viaje — el pasajero ya está a bordo'
+                    : 'Viaje en curso'
+                  : isOnline
+                  ? 'Desconectarse — dejar de recibir viajes'
+                  : 'Conectarse — empezar a recibir viajes'
+              }
+              accessibilityState={{ disabled: isGoDisabled, busy: isTogglingAvailability }}
             >
               <Animated.Text style={[styles.goFabText, { color: goFabTextColor }]}>GO</Animated.Text>
             </TouchableOpacity>
@@ -762,8 +799,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         {/* Controles Flotantes Izquierdos */}
         {!showRidePhaseUi && !showCompleteRidePanel && (
           <View style={styles.floatingControlsLeft}>
-            <TouchableOpacity style={styles.shieldFloatingButton} activeOpacity={0.8}>
-              <Icon name="shield-half-full" size={24} color="#3b82f6" />
+            <TouchableOpacity
+              style={styles.shieldFloatingButton}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Seguridad"
+              accessibilityHint="Accede a las opciones de seguridad de Go Deluxe"
+            >
+              <Icon name="shield-half-full" size={24} color="#3b82f6" importantForAccessibility="no" />
             </TouchableOpacity>
           </View>
         )}
@@ -823,14 +866,27 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         {showCompleteRidePanel && (
           <View style={styles.completeRidePanel}>
             <View style={styles.completeRideTopRow}>
-              <TouchableOpacity style={styles.completeRideIconButton}>
-                <Icon name="phone" size={18} color="#111827" />
+              <TouchableOpacity
+                style={styles.completeRideIconButton}
+                accessibilityRole="button"
+                accessibilityLabel={`Llamar a ${activeRiderLabel}`}
+              >
+                <Icon name="phone" size={18} color="#111827" importantForAccessibility="no" />
               </TouchableOpacity>
 
-              <Text style={styles.completeRideRider}>{activeRiderLabel}</Text>
+              <Text
+                style={styles.completeRideRider}
+                accessible
+                accessibilityRole="text"
+                accessibilityLabel={`Pasajero: ${activeRiderLabel}`}
+              >{activeRiderLabel}</Text>
 
-              <TouchableOpacity style={styles.completeRideIconButton}>
-                <Icon name="account" size={18} color="#111827" />
+              <TouchableOpacity
+                style={styles.completeRideIconButton}
+                accessibilityRole="button"
+                accessibilityLabel={`Ver perfil de ${activeRiderLabel}`}
+              >
+                <Icon name="account" size={18} color="#111827" importantForAccessibility="no" />
               </TouchableOpacity>
             </View>
 
@@ -838,8 +894,12 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
               style={[styles.completeRideAction, !canCompleteRide && styles.completeRideActionDisabled]}
               onPress={markOrderCompleted}
               disabled={!canCompleteRide}
+              accessibilityRole="button"
+              accessibilityLabel={completeRideLabel}
+              accessibilityHint={canCompleteRide ? 'Finaliza el viaje actual' : 'Acércate más al destino para poder finalizar'}
+              accessibilityState={{ disabled: !canCompleteRide }}
             >
-              <Icon name="arrow-right-bold" size={16} color="#fff" />
+              <Icon name="arrow-right-bold" size={16} color="#fff" importantForAccessibility="no" />
               <Text style={styles.completeRideActionText}>{completeRideLabel}</Text>
             </TouchableOpacity>
           </View>

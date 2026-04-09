@@ -84,10 +84,10 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
             let total = 0;
             const parsedOrders = completedOrders.map((o: any) => {
                 const estimatedFare = estimateFareFromCoords(
-                    o.originLatitude,
-                    o.originLongitude,
-                    o.destLatitude,
-                    o.destLongitude,
+                    o.originLat,
+                    o.originLng,
+                    o.destLat,
+                    o.destLng,
                     user?.earningsMultiplier || 1,
                 );
                 total += estimatedFare;

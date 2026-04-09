@@ -163,14 +163,30 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
     const renderMessage = ({ item }: { item: ChatMessage }) => {
         const mine = isMyMessage(item);
         const translatedText = !mine && translationEnabled ? translatedTexts[item.id] : undefined;
+        const senderLabel = mine ? 'Tú' : 'Pasajero';
+        const timeLabel = formatTime(item.createdAt);
+        const a11yLabel = `${senderLabel}: ${item.plainText}${translatedText ? `. Traducción: ${translatedText}` : ''}. ${timeLabel}`;
         return (
-            <View style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}>
+            <View
+                style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}
+                accessible
+                accessibilityRole="text"
+                accessibilityLabel={a11yLabel}
+            >
                 {!mine && (
-                    <View style={styles.avatarCircle}>
+                    <View
+                        style={styles.avatarCircle}
+                        accessible={false}
+                        importantForAccessibility="no"
+                    >
                         <Icon name="account" size={14} color="#F5C518" />
                     </View>
                 )}
-                <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
+                <View
+                    style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}
+                    accessible={false}
+                    importantForAccessibility="no-hide-descendants"
+                >
                     <Text style={mine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
                         {item.plainText}
                     </Text>
@@ -187,16 +203,26 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
     };
 
     return (
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} accessibilityRole="none">
             {/* ── Header ── */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <View style={styles.header} accessibilityRole="header">
+                <TouchableOpacity
+                    onPress={onClose}
+                    style={styles.closeBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cerrar chat"
+                    accessibilityHint="Regresa a la pantalla anterior"
+                >
                     <Icon name="arrow-left" size={22} color="#FFFFFF" />
                 </TouchableOpacity>
-                <View style={styles.headerCenter}>
+                <View style={styles.headerCenter} accessible accessibilityRole="header">
                     <Text style={styles.headerTitle}>Chat del Viaje</Text>
-                    <View style={styles.encryptedBadge}>
-                        <Icon name="lock" size={10} color="#F5C518" />
+                    <View
+                        style={styles.encryptedBadge}
+                        accessible
+                        accessibilityLabel="Cifrado extremo a extremo AES-256"
+                    >
+                        <Icon name="lock" size={10} color="#F5C518" importantForAccessibility="no" />
                         <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
                     </View>
                 </View>
@@ -205,6 +231,10 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     style={[styles.translateBtn, translationEnabled && styles.translateBtnActive]}
                     onPress={() => setTranslationEnabled(v => !v)}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Traducción automática"
+                    accessibilityHint="Activa o desactiva la traducción de mensajes del pasajero"
+                    accessibilityState={{ checked: translationEnabled }}
                 >
                     <Icon name="translate" size={18} color={translationEnabled ? '#000000' : '#F5C518'} />
                 </TouchableOpacity>
@@ -212,7 +242,12 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 
             {/* ── Messages ── */}
             {loading ? (
-                <View style={styles.loadingWrap}>
+                <View
+                    style={styles.loadingWrap}
+                    accessible
+                    accessibilityLabel="Cargando mensajes"
+                    accessibilityRole="progressbar"
+                >
                     <ActivityIndicator size="small" color="#F5C518" />
                 </View>
             ) : (
@@ -222,9 +257,14 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     keyExtractor={item => item.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.messageList}
+                    accessibilityLabel="Lista de mensajes del chat"
                     ListEmptyComponent={
-                        <View style={styles.emptyWrap}>
-                            <View style={styles.emptyIcon}>
+                        <View
+                            style={styles.emptyWrap}
+                            accessible
+                            accessibilityLabel="Sin mensajes aún. Los mensajes están cifrados extremo a extremo y solo tú y el pasajero pueden leerlos."
+                        >
+                            <View style={styles.emptyIcon} importantForAccessibility="no">
                                 <Icon name="chat-outline" size={36} color="#F5C518" />
                             </View>
                             <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
@@ -253,17 +293,26 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         maxLength={500}
                         returnKeyType="send"
                         onSubmitEditing={handleSend}
+                        accessibilityLabel="Campo de mensaje"
+                        accessibilityHint="Escribe tu mensaje aquí y presiona enviar"
                     />
                     <TouchableOpacity
                         style={[styles.sendBtn, (!inputText.trim() || sending) && styles.sendBtnDisabled]}
                         onPress={handleSend}
                         activeOpacity={0.7}
                         disabled={!inputText.trim() || sending}
+                        accessibilityRole="button"
+                        accessibilityLabel="Enviar mensaje"
+                        accessibilityState={{ disabled: !inputText.trim() || sending }}
                     >
                         {sending ? (
-                            <ActivityIndicator size="small" color="#000000" />
+                            <ActivityIndicator
+                                size="small"
+                                color="#000000"
+                                accessibilityLabel="Enviando mensaje"
+                            />
                         ) : (
-                            <Icon name="send" size={20} color="#000000" />
+                            <Icon name="send" size={20} color="#000000" importantForAccessibility="no" />
                         )}
                     </TouchableOpacity>
                 </View>

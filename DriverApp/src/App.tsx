@@ -32,6 +32,7 @@ import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 import { useAuthStore } from './store/useAuthStore';
 import { useDriverStore } from './store/useDriverStore';
 import { useOrderStore } from './store/useOrderStore';
+import { restoreDailyEarnings } from './store/useOrderStore';
 
 configureAmplify();
 // Registrar handler de mensajes en background (necesario antes de AppRegistry)
@@ -60,7 +61,7 @@ export default function DriverApp() {
   const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
   const { driverAccount, setDriverAccount } = useDriverStore();
   // SCRUM-140: para limpiar suscripciones al cerrar sesión
-  const { resetOrderState } = useOrderStore();
+  const { resetOrderState, setTotalEarnings, activeOrder } = useOrderStore();
 
   const [alertConfig, setAlertConfig] = useState<{
     title: string;
@@ -111,6 +112,11 @@ export default function DriverApp() {
         } else {
           setIsUnlocked(true);
         }
+
+        // Restaurar ganancias del día actual (si existen)
+        restoreDailyEarnings().then((saved) => {
+          if (saved > 0) setTotalEarnings(saved);
+        }).catch(() => {});
       } catch (e) {
         console.warn('Hydration error', e);
         setAuthUser(null);
@@ -236,7 +242,7 @@ export default function DriverApp() {
 
   const renderInboxScreen = () => {
     const InboxScreen = require('./screens/InboxScreen').default;
-    return <InboxScreen onBack={() => setActiveTab('home')} />;
+    return <InboxScreen activeOrder={activeOrder} onBack={() => setActiveTab('home')} />;
   };
 
   const renderProfileScreen = () => {
@@ -267,6 +273,12 @@ export default function DriverApp() {
           {activeTab === 'inbox' && renderInboxScreen()}
           {activeTab === 'account' && renderProfileScreen()}
         </View>
+
+        {/* Barra de navegación inferior */}
+        <BottomTabBar
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+        />
 
         <DrawerMenu
           visible={drawerOpen}

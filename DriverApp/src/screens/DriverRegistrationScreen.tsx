@@ -371,8 +371,13 @@ export default function DriverRegistrationScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headerRow}>
           {step > 1 ? (
-            <TouchableOpacity style={styles.iconButton} onPress={() => setStep((prev) => (prev - 1) as Step)}>
-              <Icon name="arrow-left" size={24} color="#111827" />
+            <TouchableOpacity
+              style={styles.iconButton}
+              onPress={() => setStep((prev) => (prev - 1) as Step)}
+              accessibilityRole="button"
+              accessibilityLabel="Volver al paso anterior"
+            >
+              <Icon name="arrow-left" size={24} color="#111827" importantForAccessibility="no" />
             </TouchableOpacity>
           ) : (
             <View style={styles.iconButtonPlaceholder} />
@@ -388,17 +393,24 @@ export default function DriverRegistrationScreen() {
           </View>
         </View>
 
-        <View style={styles.progressWrap}>
+        <View
+          style={styles.progressWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={`Paso ${step} de 3`}
+          accessibilityValue={{ min: 1, max: 3, now: step }}
+        >
           {[1, 2, 3].map((progressStep) => {
             const isActive = progressStep <= step;
             return (
               <View
                 key={`progress-${progressStep}`}
                 style={[styles.progressDot, isActive && styles.progressDotActive]}
+                importantForAccessibility="no"
               />
             );
           })}
-          <Text style={styles.progressText}>Paso {step} de 3</Text>
+          <Text style={styles.progressText} importantForAccessibility="no">Paso {step} de 3</Text>
         </View>
 
         {step === 1 && (
@@ -418,15 +430,23 @@ export default function DriverRegistrationScreen() {
               placeholderTextColor="#c4c7cf"
               keyboardType="phone-pad"
               maxLength={14}
+              accessibilityLabel="Número de teléfono"
+              accessibilityHint="Ingresa tu número de 10 dígitos sin el prefijo del país"
             />
 
             <View style={styles.underline} />
 
-            <TouchableOpacity style={styles.termsRow} onPress={() => setTermsAccepted((prev) => !prev)}>
-              <View style={[styles.checkbox, termsAccepted && styles.checkboxActive]}>
-                {termsAccepted && <Icon name="check" size={16} color="#fff" />}
+            <TouchableOpacity
+              style={styles.termsRow}
+              onPress={() => setTermsAccepted((prev) => !prev)}
+              accessibilityRole="checkbox"
+              accessibilityLabel={t('registration.termsAccepted')}
+              accessibilityState={{ checked: termsAccepted }}
+            >
+              <View style={[styles.checkbox, termsAccepted && styles.checkboxActive]} importantForAccessibility="no">
+                {termsAccepted && <Icon name="check" size={16} color="#fff" importantForAccessibility="no" />}
               </View>
-              <Text style={styles.termsText}>
+              <Text style={styles.termsText} importantForAccessibility="no">
                 {t('registration.termsAccepted')}
               </Text>
             </TouchableOpacity>
@@ -435,6 +455,10 @@ export default function DriverRegistrationScreen() {
               style={[styles.primaryButton, !isStep1Valid && styles.primaryButtonDisabled]}
               onPress={goToStep2}
               disabled={!isStep1Valid}
+              accessibilityRole="button"
+              accessibilityLabel={t('registration.next')}
+              accessibilityHint="Continúa al paso 2 de registro"
+              accessibilityState={{ disabled: !isStep1Valid }}
             >
               <Text style={[styles.primaryButtonText, !isStep1Valid && styles.primaryButtonTextDisabled]}>
                 {t('registration.next')}
@@ -514,7 +538,12 @@ export default function DriverRegistrationScreen() {
               />
             </View>
 
-            <TouchableOpacity onPress={openCurpLookup}>
+            <TouchableOpacity
+              onPress={openCurpLookup}
+              accessibilityRole="link"
+              accessibilityLabel={t('registration.curpHelper')}
+              accessibilityHint="Abre el portal oficial del gobierno para consultar tu CURP"
+            >
               <Text style={styles.helperWarning}>{t('registration.curpHelper')}</Text>
             </TouchableOpacity>
 
@@ -531,11 +560,15 @@ export default function DriverRegistrationScreen() {
                   setShowVehicleBrandOptions(false);
                   setShowVehicleModelOptions(false);
                 }}
+                accessibilityRole="combobox"
+                accessibilityLabel="Año del vehículo"
+                accessibilityValue={{ text: vehicleYear || 'Sin seleccionar' }}
+                accessibilityState={{ expanded: showVehicleYearOptions }}
               >
                 <Text style={[styles.listInput, !vehicleYear && styles.placeholderText]}>
                   {vehicleYear || 'Año del vehículo'}
                 </Text>
-                <Icon name={showVehicleYearOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" />
+                <Icon name={showVehicleYearOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" importantForAccessibility="no" />
               </TouchableOpacity>
             </View>
             {showVehicleYearOptions && (
@@ -563,11 +596,15 @@ export default function DriverRegistrationScreen() {
                   setShowVehicleYearOptions(false);
                   setShowVehicleModelOptions(false);
                 }}
+                accessibilityRole="combobox"
+                accessibilityLabel="Marca del vehículo"
+                accessibilityValue={{ text: vehicleBrand || 'Sin seleccionar' }}
+                accessibilityState={{ expanded: showVehicleBrandOptions }}
               >
                 <Text style={[styles.listInput, !vehicleBrand && styles.placeholderText]}>
                   {vehicleBrand || 'Marca del vehículo'}
                 </Text>
-                <Icon name={showVehicleBrandOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" />
+                <Icon name={showVehicleBrandOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" importantForAccessibility="no" />
               </TouchableOpacity>
             </View>
             {showVehicleBrandOptions && (
@@ -600,11 +637,16 @@ export default function DriverRegistrationScreen() {
                   setShowVehicleYearOptions(false);
                   setShowVehicleBrandOptions(false);
                 }}
+                accessibilityRole="combobox"
+                accessibilityLabel="Modelo del vehículo"
+                accessibilityValue={{ text: vehicleModel || 'Sin seleccionar' }}
+                accessibilityState={{ expanded: showVehicleModelOptions }}
+                accessibilityHint={!vehicleBrand ? 'Primero selecciona la marca del vehículo' : undefined}
               >
                 <Text style={[styles.listInput, !vehicleModel && styles.placeholderText]}>
                   {vehicleModel || t('registration.vehicleModel')}
                 </Text>
-                <Icon name={showVehicleModelOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" />
+                <Icon name={showVehicleModelOptions ? 'chevron-up' : 'chevron-down'} size={22} color="#9ca3af" importantForAccessibility="no" />
               </TouchableOpacity>
             </View>
             {showVehicleModelOptions && vehicleModelOptions.length > 0 && (
@@ -703,6 +745,10 @@ export default function DriverRegistrationScreen() {
               style={[styles.primaryButton, !isStep2Valid && styles.primaryButtonDisabled]}
               onPress={goToStep3}
               disabled={!isStep2Valid}
+              accessibilityRole="button"
+              accessibilityLabel={t('registration.continue')}
+              accessibilityHint="Continúa al paso 3 para subir tus documentos"
+              accessibilityState={{ disabled: !isStep2Valid }}
             >
               <Text style={[styles.primaryButtonText, !isStep2Valid && styles.primaryButtonTextDisabled]}>
                 {t('registration.continue')}
@@ -720,8 +766,15 @@ export default function DriverRegistrationScreen() {
               <View style={styles.docRow}>
                 <Text style={styles.docLabel}>{t('registration.profilePhoto')}</Text>
               </View>
-              <TouchableOpacity style={styles.docPickerButton} onPress={() => pickDocumentImage('profile')}>
-                <Icon name="image-plus" size={18} color="#0f172a" />
+              <TouchableOpacity
+                style={styles.docPickerButton}
+                onPress={() => pickDocumentImage('profile')}
+                accessibilityRole="button"
+                accessibilityLabel={profilePhotoUri ? 'Cambiar foto de perfil' : 'Seleccionar foto de perfil'}
+                accessibilityHint="Abre la galería para elegir una foto de perfil"
+                accessibilityState={{ checked: Boolean(profilePhotoUri) }}
+              >
+                <Icon name="image-plus" size={18} color="#0f172a" importantForAccessibility="no" />
                 <Text style={styles.docPickerText}>{t('registration.selectImage')}</Text>
               </TouchableOpacity>
               {profilePhotoUri ? (
@@ -738,8 +791,15 @@ export default function DriverRegistrationScreen() {
               <View style={styles.docRow}>
                 <Text style={styles.docLabel}>{t('registration.validLicense')}</Text>
               </View>
-              <TouchableOpacity style={styles.docPickerButton} onPress={() => pickDocumentImage('license')}>
-                <Icon name="image-plus" size={18} color="#0f172a" />
+              <TouchableOpacity
+                style={styles.docPickerButton}
+                onPress={() => pickDocumentImage('license')}
+                accessibilityRole="button"
+                accessibilityLabel={licensePhotoUri ? 'Cambiar licencia de conducir' : 'Seleccionar licencia de conducir'}
+                accessibilityHint="Abre la galería para elegir la foto de tu licencia"
+                accessibilityState={{ checked: Boolean(licensePhotoUri) }}
+              >
+                <Icon name="image-plus" size={18} color="#0f172a" importantForAccessibility="no" />
                 <Text style={styles.docPickerText}>{t('registration.selectImage')}</Text>
               </TouchableOpacity>
               {licensePhotoUri ? (
@@ -756,8 +816,15 @@ export default function DriverRegistrationScreen() {
               <View style={styles.docRow}>
                 <Text style={styles.docLabel}>{t('registration.validCirculationCard')}</Text>
               </View>
-              <TouchableOpacity style={styles.docPickerButton} onPress={() => pickDocumentImage('circulation')}>
-                <Icon name="image-plus" size={18} color="#0f172a" />
+              <TouchableOpacity
+                style={styles.docPickerButton}
+                onPress={() => pickDocumentImage('circulation')}
+                accessibilityRole="button"
+                accessibilityLabel={circulationCardPhotoUri ? 'Cambiar tarjeta de circulación' : 'Seleccionar tarjeta de circulación'}
+                accessibilityHint="Abre la galería para elegir la foto de tu tarjeta de circulación"
+                accessibilityState={{ checked: Boolean(circulationCardPhotoUri) }}
+              >
+                <Icon name="image-plus" size={18} color="#0f172a" importantForAccessibility="no" />
                 <Text style={styles.docPickerText}>{t('registration.selectImage')}</Text>
               </TouchableOpacity>
               {circulationCardPhotoUri ? (
@@ -779,7 +846,11 @@ export default function DriverRegistrationScreen() {
             <TouchableOpacity
               style={[styles.primaryButton, !isStep3Valid && styles.primaryButtonDisabled]}
               onPress={submitRegistration}
-              disabled={!isStep3Valid}
+              disabled={!isStep3Valid || isSubmitting}
+              accessibilityRole="button"
+              accessibilityLabel={isSubmitting ? 'Enviando registro...' : t('registration.finish')}
+              accessibilityHint="Envía tu información y documentos para su revisión"
+              accessibilityState={{ disabled: !isStep3Valid || isSubmitting, busy: isSubmitting }}
             >
               <Text style={[styles.primaryButtonText, !isStep3Valid && styles.primaryButtonTextDisabled]}>
                 {t('registration.finish')}
