@@ -36,6 +36,7 @@ interface Props {
     onNavigateInbox: () => void;
     onNavigateAccount: () => void;
     onNavigateEarnings: () => void;
+    onNavigateAnalytics: () => void;
     onSignOut: () => void;
 }
 
@@ -61,6 +62,7 @@ export function DrawerMenu({
     onNavigateInbox,
     onNavigateAccount,
     onNavigateEarnings,
+    onNavigateAnalytics,
     onSignOut,
 }: Props) {
     if (!visible) return null;
@@ -113,6 +115,12 @@ export function DrawerMenu({
             icon: 'cash-multiple',
             label: 'Ganancias',
             onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
+        },
+        {
+            id: 'analytics',
+            icon: 'chart-bar',
+            label: 'Analítica',
+            onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
         },
         {
             id: 'account',

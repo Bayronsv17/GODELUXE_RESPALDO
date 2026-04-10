@@ -10,6 +10,8 @@ import {
   Platform,
   Animated,
   Easing,
+  Alert,
+  Linking,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import MapView, { Marker, Polygon, PROVIDER_GOOGLE, Region } from 'react-native-maps';
@@ -811,6 +813,37 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           </View>
         )}
 
+        {/* ── Botón SOS — visible cuando el conductor está en línea (US-68) ── */}
+        {isOnline && (
+          <TouchableOpacity
+            style={styles.sosButton}
+            activeOpacity={0.85}
+            onPress={() => {
+              Alert.alert(
+                '🆘 Emergencia',
+                '¿Necesitas ayuda? Selecciona una opción:',
+                [
+                  {
+                    text: 'Llamar al 911',
+                    style: 'destructive',
+                    onPress: () => Linking.openURL('tel:911'),
+                  },
+                  {
+                    text: 'Llamar a soporte GoDeluxe',
+                    onPress: () => Linking.openURL('tel:+525500000000'),
+                  },
+                  { text: 'Cancelar', style: 'cancel' },
+                ],
+              );
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Botón de emergencia SOS"
+            accessibilityHint="Abre opciones de emergencia: llamar al 911 o a soporte GoDeluxe"
+          >
+            <Text style={styles.sosText}>SOS</Text>
+          </TouchableOpacity>
+        )}
+
         {/* ── Leyenda Heatmap — visible siempre que no hay viaje activo ── */}
         {!activeOrder && demandZones.length > 0 && (
           <View style={styles.heatmapLegend} pointerEvents="none">
@@ -1444,5 +1477,31 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 8,
+  },
+  // ── SOS Button (US-68) ──────────────────────────────────────────────────────
+  sosButton: {
+    position: 'absolute',
+    bottom: 140,
+    right: 16,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: '#ef4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#ef4444',
+    shadowOpacity: 0.55,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 12,
+    zIndex: 50,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  sosText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
+    letterSpacing: 1,
   },
 });

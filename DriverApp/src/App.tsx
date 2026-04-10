@@ -27,7 +27,9 @@ import { syncLanguageWithDevice } from './i18n';
 import { BottomTabBar, Tab } from './components/BottomTabBar';
 import { DrawerMenu } from './components/DrawerMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { OfflineBanner } from './components/OfflineBanner';
 import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
+import OnboardingScreen, { ONBOARDING_DONE_KEY } from './screens/OnboardingScreen';
 
 import { useAuthStore } from './store/useAuthStore';
 import { useDriverStore } from './store/useDriverStore';
@@ -77,6 +79,9 @@ export default function DriverApp() {
   const [activeTab, setActiveTab] = useState<Tab>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showAnalytics, setShowAnalytics] = useState(false);
+  // US-65: Onboarding para conductor recién aprobado
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   const historyAnim = useRef(new Animated.Value(0)).current;
   const drawerAnim = useRef(new Animated.Value(0)).current;
@@ -117,6 +122,10 @@ export default function DriverApp() {
         restoreDailyEarnings().then((saved) => {
           if (saved > 0) setTotalEarnings(saved);
         }).catch(() => {});
+
+        // US-65: Verificar si el conductor ya vio el onboarding
+        const onboardingDone = await AsyncStorage.getItem(ONBOARDING_DONE_KEY).catch(() => null);
+        if (!onboardingDone) setShowOnboarding(true);
       } catch (e) {
         console.warn('Hydration error', e);
         setAuthUser(null);
@@ -255,15 +264,31 @@ export default function DriverApp() {
     return <EarningsHistoryScreen onClose={closeHistory} />;
   };
 
+  const renderAnalyticsScreen = () => {
+    const AnalyticsDashboardScreen = require('./screens/AnalyticsDashboardScreen').default;
+    return <AnalyticsDashboardScreen onClose={() => setShowAnalytics(false)} />;
+  };
+
 
   // ─── Shell del conductor (con perfil completo) ─────────────────────────────
   const renderDriverShell = () => {
+    // Onboarding para conductor recién aprobado (US-65)
+    if (showOnboarding) {
+      return (
+        <OnboardingScreen onDone={() => setShowOnboarding(false)} />
+      );
+    }
+
     if (showHistory) {
       return (
         <Animated.View style={{ flex: 1, opacity: historyAnim, transform: [{ translateY: historyTranslateY }] }}>
           {renderHistoryScreen()}
         </Animated.View>
       );
+    }
+
+    if (showAnalytics) {
+      return renderAnalyticsScreen();
     }
 
     return (
@@ -289,6 +314,7 @@ export default function DriverApp() {
           onNavigateInbox={() => setActiveTab('inbox')}
           onNavigateAccount={() => setActiveTab('account')}
           onNavigateEarnings={openHistory}
+          onNavigateAnalytics={() => setShowAnalytics(true)}
           onSignOut={handleSignOut}
         />
       </View>
@@ -311,6 +337,8 @@ export default function DriverApp() {
       <SafeAreaProvider style={{ flex: 1 }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
+        {/* US-71: Banner de modo offline — siempre montado, se muestra solo cuando hay corte */}
+        <OfflineBanner />
 
         {/* Sin sesión → pantalla de login */}
         {!authUser && renderAuthScreen()}
