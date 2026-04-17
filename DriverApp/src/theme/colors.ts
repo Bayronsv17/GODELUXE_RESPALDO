@@ -5,34 +5,34 @@
 
 export const C = {
     // ─── Fondos ────────────────────────────────────────────
-    bgPrimary: '#0A0A0A',           // Negro profundo (fondo global)
-    bgSecondary: '#111111',           // Negro suave (cards secundarias)
-    bgCard: '#1A1A1A',           // Card oscura general
-    bgCardLight: '#222222',           // Card con ligero lift
-    bgOverlay: 'rgba(0,0,0,0.82)',  // Modal backdrop
+    bgPrimary: '#FFFFFF',           // Blanco (fondo global)
+    bgSecondary: '#F9F9F9',         // Gris muy claro (cards secundarias)
+    bgCard: '#FFFFFF',              // Card clara general
+    bgCardLight: '#F3F4F6',         // Card con ligero lift
+    bgOverlay: 'rgba(0,0,0,0.4)',   // Modal backdrop
 
-    // ─── Amarillo / Oro ────────────────────────────────────
-    gold: '#F5C518',           // Acento principal (IMDb gold)
-    goldLight: '#FFD94A',           // Hover / shine
-    goldDark: '#C9A000',           // Pressed / borde dorado
-    goldMuted: 'rgba(245,197,24,0.14)', // Fondo tenue dorado (tier cards)
-    goldGlow: 'rgba(245,197,24,0.30)', // Sombra/glow dorado
+    // ─── Acentos (Client app usa negro/gris oscuro como acento) ────────────────────────────────────
+    gold: '#1C1C1E',                // Acento principal (gris muy oscuro/negro)
+    goldLight: '#3A3A3C',           // Hover / shine
+    goldDark: '#000000',            // Pressed
+    goldMuted: 'rgba(28,28,30,0.1)',// Fondo tenue
+    goldGlow: 'rgba(28,28,30,0.2)', // Sombra/glow
 
     // ─── Texto ─────────────────────────────────────────────
-    textPrimary: '#FFFFFF',           // Título principal
-    textSecond: '#C4C4C4',           // Subtítulo / descripción
-    textMuted: '#6B6B6B',           // Placeholder / deshabilitado
-    textOnGold: '#0A0A0A',           // Texto oscuro sobre botones dorados
+    textPrimary: '#1C1C1E',         // Título principal
+    textSecond: '#636366',          // Subtítulo / descripción
+    textMuted: '#8E8E93',           // Placeholder / deshabilitado
+    textOnGold: '#FFFFFF',          // Texto claro sobre botones oscuros
 
     // ─── Bordes ────────────────────────────────────────────
-    border: '#2A2A2A',           // Borde oscuro
-    borderMd: '#333333',           // Borde medio
-    borderGold: '#F5C518',           // Borde dorado (selección)
+    border: '#E5E5EA',              // Borde claro
+    borderMd: '#D1D1D6',            // Borde medio
+    borderGold: '#1C1C1E',          // Borde de selección
 
     // ─── Estado ────────────────────────────────────────────
-    success: '#22c55e',           // Completado / OK
-    error: '#ef4444',           // Error / cancelado
-    warning: '#f59e0b',           // Advertencia
+    success: '#34C759',             // Completado / OK (iOS green)
+    error: '#FF3B30',               // Error / cancelado (iOS red)
+    warning: '#FF9500',             // Advertencia (iOS orange)
 } as const;
 
 export type ColorKey = keyof typeof C;

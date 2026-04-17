@@ -1,4 +1,19 @@
 export const APP_CONFIG = {
+    /**
+     * REST API — nueva infraestructura GoDeluxe (API Gateway + Lambda + RDS/Redis)
+     * GEO_API: maneja posición de conductores en Redis (ElastiCache)
+     * MAIN_API: maneja viajes y perfiles en PostgreSQL (RDS)
+     */
+    REST_API: {
+        /** Endpoint para reportar/actualizar posición del conductor → Redis */
+        GEO_BASE_URL: 'https://fpnzev698k.execute-api.us-east-2.amazonaws.com',
+        /** Endpoint principal para viajes, conductores cercanos, estimaciones → RDS */
+        MAIN_BASE_URL: 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com',
+        /** Tiempo máximo de espera por petición (ms) */
+        TIMEOUT_MS: 10000,
+        /** Intervalo de reporte de posición al Redis (ms) */
+        LOCATION_REPORT_INTERVAL_MS: 30000,
+    },
     LOCATION: {
         DEFAULT_REGION: {
             latitude: 37.7749,

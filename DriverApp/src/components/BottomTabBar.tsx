@@ -7,6 +7,7 @@ import {
     Platform,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export type Tab = 'home' | 'inbox' | 'account';
 
@@ -17,8 +18,10 @@ interface Props {
 }
 
 export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: Props) {
+    const insets = useSafeAreaInsets();
+    const bottomPad = Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : Math.max(insets.bottom, 6);
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { paddingBottom: bottomPad }]}>
             {/* Home */}
             <TouchableOpacity
                 style={styles.tab}
@@ -63,7 +66,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#111111',
         borderTopWidth: 1,
         borderTopColor: '#2A2A2A',
-        paddingBottom: Platform.OS === 'ios' ? 16 : 6,
+        paddingBottom: 6, // overridden inline via useSafeAreaInsets
         paddingTop: 8,
         paddingHorizontal: 8,
         shadowColor: '#000',

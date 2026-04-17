@@ -1,6 +1,6 @@
 /**
  * AuthSessionScreen — Login / Registro / Recuperar contraseña
- * Paleta: negro profundo + amarillo oro (GODELUX)
+ * Adaptado a la UI estilo DiDi (Limpia, blanca, un paso a la vez)
  */
 import React, { useState, useRef } from 'react';
 import {
@@ -17,7 +17,7 @@ import {
     Image,
     Modal,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
 import {
     signInWithEmail,
     registerWithEmail,
@@ -26,11 +26,18 @@ import {
     confirmRegistration,
     resendVerificationCode,
 } from '../services/authService';
-import { AuthSessionUser } from '../types';
-
-type AuthView = 'login' | 'register' | 'register_confirm' | 'forgot' | 'forgot_confirm';
 
 import { useAuthStore } from '../store/useAuthStore';
+import { C } from '../theme/colors';
+import { T } from '../theme/typography';
+
+type AuthView = 
+  | 'login'               // Login tradicional: Email + Contraseña
+  | 'register_email'      // Paso 1 Registro: Correo
+  | 'register_password'   // Paso 2 Registro: Contraseña
+  | 'register_confirm'    // Paso 3 Registro: Código OTP
+  | 'forgot' 
+  | 'forgot_confirm';
 
 export default function AuthSessionScreen() {
     const { setAuthUser } = useAuthStore();
@@ -38,10 +45,10 @@ export default function AuthSessionScreen() {
 
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [confirmPassword, setConfirmPassword] = useState('');
     const [recoveryCode, setRecoveryCode] = useState('');
     const [newPassword, setNewPassword] = useState('');
     const [showPass, setShowPass] = useState(false);
+    
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [alertConfig, setAlertConfig] = useState<{ title?: string; message: string; confirmText?: string; onConfirm?: () => void } | null>(null);
@@ -66,7 +73,6 @@ export default function AuthSessionScreen() {
     const clearForm = () => {
         setError('');
         setPassword('');
-        setConfirmPassword('');
         setRecoveryCode('');
         setNewPassword('');
     };
@@ -107,13 +113,20 @@ export default function AuthSessionScreen() {
         }
     };
 
-    // ─── REGISTER ──────────────────────────────────────────────────────────────
+    // ─── REGISTER WIZARD ───────────────────────────────────────────────────────
+    const advanceToPassword = () => {
+        const trimEmail = email.trim();
+        if (!trimEmail || !trimEmail.includes('@')) {
+            showError('Por favor ingresa un correo electrónico válido.');
+            return;
+        }
+        setError('');
+        setView('register_password');
+    };
+
     const handleRegister = async () => {
         const trimEmail = email.trim();
-        if (!trimEmail) return showError('Ingresa un correo electrónico válido.');
-        if (!trimEmail.includes('@')) return showError('El correo no es válido.');
         if (password.length < 8) return showError('La contraseña debe tener al menos 8 caracteres.');
-        if (password !== confirmPassword) return showError('Las contraseñas no coinciden.');
         setLoading(true);
         setError('');
         try {
@@ -131,10 +144,9 @@ export default function AuthSessionScreen() {
         }
     };
 
-    // ─── CONFIRM REGISTRATION ──────────────────────────────────────────────────
     const handleConfirmRegistration = async () => {
         const trimEmail = email.trim();
-        if (!recoveryCode.trim()) return showError('Ingresa el código que enviamos a tu correo.');
+        if (!recoveryCode.trim() || recoveryCode.length < 6) return showError('Ingresa los 6 dígitos.');
         setLoading(true);
         setError('');
         try {
@@ -143,7 +155,7 @@ export default function AuthSessionScreen() {
             setAuthUser(user);
             setAlertConfig({
                 title: 'Cuenta verificada',
-                message: 'Tu cuenta ha sido confirmada con éxito. Ya puedes empezar.',
+                message: 'Tu cuenta ha sido confirmada con éxito. Sigamos con el registro.',
                 confirmText: 'Aceptar'
             });
         } catch (e: any) {
@@ -188,217 +200,274 @@ export default function AuthSessionScreen() {
         }
     };
 
-    // ─── UI ────────────────────────────────────────────────────────────────────
-    const isLogin = view === 'login';
-    const isRegister = view === 'register';
-    const isRegisterConfirm = view === 'register_confirm';
-    const isForgot = view === 'forgot';
-    const isForgotConfirm = view === 'forgot_confirm';
+    // ─── UI HELPERS ────────────────────────────────────────────────────────────
+    const canGoBack = view !== 'login' && view !== 'register_email';
 
-    const title = isLogin ? 'Bienvenido'
-        : isRegister ? 'Crear cuenta'
-            : isRegisterConfirm ? 'Verifica tu cuenta'
-            : isForgot ? 'Recuperar contraseña'
-                : '¡Revisa tu correo!';
+    const getGoBackAction = () => {
+        if (view === 'register_password') return () => setView('register_email');
+        if (view === 'register_confirm') return () => setView('register_password');
+        if (view === 'forgot_confirm') return () => setView('forgot');
+        if (view === 'forgot') return () => setView('login');
+        return () => {};
+    };
 
-    const subtitle = isLogin ? 'Inicia sesión para continuar como conductor GODELUX'
-        : isRegister ? 'Regístrate para comenzar a conducir con nosotros'
-            : isRegisterConfirm ? `Ingresa el código enviado a ${email.trim()}`
-            : isForgot ? 'Te enviaremos un código de verificación'
-                : `Ingresa el código enviado a ${email.trim()}`;
-
-    const onPrimary = isLogin ? handleLogin
-        : isRegister ? handleRegister
-            : isRegisterConfirm ? handleConfirmRegistration
-            : isForgot ? handleSendCode
-                : handleConfirmReset;
-
-    const primaryLabel = isLogin ? 'Iniciar sesión'
-        : isRegister ? 'Crear cuenta'
-            : isRegisterConfirm ? 'Verificar y continuar'
-            : isForgot ? 'Enviar código'
-                : 'Cambiar contraseña';
+    // Solo mostramos logo en Login o Forgot, en registro lo hacemos minimalista
+    const showHeaderLogo = view === 'login' || view === 'forgot';
 
     return (
         <KeyboardAvoidingView
             style={styles.root}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-            <ScrollView
-                contentContainerStyle={styles.scroll}
+            {/* BACK BUTTON ROW */}
+            <View style={styles.topNav}>
+                {canGoBack ? (
+                    <TouchableOpacity onPress={getGoBackAction} style={styles.backButton}>
+                        <Icon name="chevron-back" size={28} color={C.textPrimary} />
+                    </TouchableOpacity>
+                ) : (
+                    <View style={styles.backButtonPlaceholder} />
+                )}
+                {view === 'register_email' && (
+                     <TouchableOpacity onPress={() => setView('login')}>
+                         <Text style={styles.tertiaryText}>Inicia Sesión</Text>
+                     </TouchableOpacity>
+                )}
+            </View>
+
+            <ScrollView 
+                contentContainerStyle={styles.scrollContent}
                 keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
             >
-                {/* Logo/Brand */}
-                <View style={styles.brand}>
-                    <Image
-                        source={require('../assets/images/logo.png')}
-                        style={styles.logoImage}
-                        resizeMode="contain"
-                    />
-                </View>
+                {showHeaderLogo && (
+                    <View style={styles.brandContainer}>
+                        <Image
+                            source={require('../assets/images/logo.png')}
+                            style={styles.logoImage}
+                            resizeMode="contain"
+                        />
+                    </View>
+                )}
 
-                {/* Card */}
-                <Animated.View style={[styles.card, { transform: [{ translateX: shakeAnim }] }]}>
-                    <Text style={styles.cardTitle}>{title}</Text>
-                    <Text style={styles.cardSubtitle}>{subtitle}</Text>
-
-                    {/* Email */}
-                    {!(isForgotConfirm || isRegisterConfirm) && (
-                        <View style={styles.fieldWrap}>
-                            <Icon name="email-outline" size={18} color="#6B6B6B" style={styles.fieldIcon} />
+                <Animated.View style={[styles.mainCard, { transform: [{ translateX: shakeAnim }] }]}>
+                    
+                    {/* -- LOGIN -- */}
+                    {view === 'login' && (
+                        <>
+                            <Text style={styles.title}>Bienvenido de nuevo</Text>
+                            
                             <TextInput
-                                style={styles.input}
+                                style={styles.cleanInput}
                                 placeholder="Correo electrónico"
-                                placeholderTextColor="#6B6B6B"
+                                placeholderTextColor={C.textMuted}
                                 value={email}
                                 onChangeText={setEmail}
                                 keyboardType="email-address"
                                 autoCapitalize="none"
-                                autoCorrect={false}
-                                editable={!loading}
                             />
-                        </View>
-                    )}
+                            <View style={styles.cleanDivider} />
 
-                    {/* Contraseña (login + register) */}
-                    {(isLogin || isRegister) && (
-                        <View style={styles.fieldWrap}>
-                            <Icon name="lock-outline" size={18} color="#6B6B6B" style={styles.fieldIcon} />
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Contraseña"
-                                placeholderTextColor="#6B6B6B"
-                                value={password}
-                                onChangeText={setPassword}
-                                secureTextEntry={!showPass}
-                                editable={!loading}
-                            />
-                            <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeButton}>
-                                <Icon name={showPass ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6B6B6B" />
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    {/* Confirmar contraseña (register) */}
-                    {isRegister && (
-                        <View style={styles.fieldWrap}>
-                            <Icon name="lock-check-outline" size={18} color="#6B6B6B" style={styles.fieldIcon} />
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Confirmar contraseña"
-                                placeholderTextColor="#6B6B6B"
-                                value={confirmPassword}
-                                onChangeText={setConfirmPassword}
-                                secureTextEntry={!showPass}
-                                editable={!loading}
-                            />
-                        </View>
-                    )}
-
-                    {/* Código de verificación (register_confirm) */}
-                    {isRegisterConfirm && (
-                        <View style={styles.fieldWrap}>
-                            <Icon name="numeric" size={18} color="#6B6B6B" style={styles.fieldIcon} />
-                            <TextInput
-                                style={styles.input}
-                                placeholder="Código de verificación"
-                                placeholderTextColor="#6B6B6B"
-                                value={recoveryCode}
-                                onChangeText={setRecoveryCode}
-                                keyboardType="number-pad"
-                                editable={!loading}
-                            />
-                        </View>
-                    )}
-
-                    {/* Código de recuperación (forgot_confirm) */}
-                    {isForgotConfirm && (
-                        <>
-                            <View style={styles.fieldWrap}>
-                                <Icon name="numeric" size={18} color="#6B6B6B" style={styles.fieldIcon} />
+                            <View style={styles.passwordRow}>
                                 <TextInput
-                                    style={styles.input}
-                                    placeholder="Código de verificación"
-                                    placeholderTextColor="#6B6B6B"
-                                    value={recoveryCode}
-                                    onChangeText={setRecoveryCode}
-                                    keyboardType="number-pad"
-                                    editable={!loading}
-                                />
-                            </View>
-                            <View style={styles.fieldWrap}>
-                                <Icon name="lock-reset" size={18} color="#6B6B6B" style={styles.fieldIcon} />
-                                <TextInput
-                                    style={styles.input}
-                                    placeholder="Nueva contraseña"
-                                    placeholderTextColor="#6B6B6B"
-                                    value={newPassword}
-                                    onChangeText={setNewPassword}
+                                    style={[styles.cleanInput, { flex: 1, borderBottomWidth: 0, marginBottom: 0 }]}
+                                    placeholder="Contraseña"
+                                    placeholderTextColor={C.textMuted}
+                                    value={password}
+                                    onChangeText={setPassword}
                                     secureTextEntry={!showPass}
-                                    editable={!loading}
                                 />
-                                <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeButton}>
-                                    <Icon name={showPass ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6B6B6B" />
+                                <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeIcon}>
+                                    <Icon name={showPass ? 'eye-off-outline' : 'eye-outline'} size={22} color={C.textPrimary} />
                                 </TouchableOpacity>
                             </View>
+                            <View style={styles.cleanDivider} />
+
+                            <TouchableOpacity onPress={() => gotoView('forgot')} style={{ alignSelf: 'flex-start', marginTop: 16 }}>
+                                <Text style={styles.linkText}>¿Olvidaste tu contraseña?</Text>
+                            </TouchableOpacity>
+
+                            <View style={styles.spacer} />
+
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, loading && styles.disabledButton]}
+                                onPress={handleLogin}
+                                disabled={loading}
+                            >
+                                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Iniciar sesión</Text>}
+                            </TouchableOpacity>
+
+                            <TouchableOpacity onPress={() => setView('register_email')} style={styles.footerRow}>
+                                <Text style={styles.linkTextDark}>Crear una cuenta nueva</Text>
+                            </TouchableOpacity>
                         </>
                     )}
 
-                    {/* Error */}
-                    {!!error && (
-                        <View style={styles.errorWrap}>
-                            <Icon name="alert-circle-outline" size={14} color="#ef4444" />
-                            <Text style={styles.errorText}>{error}</Text>
-                        </View>
+                    {/* -- REGISTER WIZARD: EMAIL -- */}
+                    {view === 'register_email' && (
+                        <>
+                            <Text style={styles.wizardTitle}>Ingresa tu Correo</Text>
+                            
+                            <TextInput
+                                style={styles.wizardLargeInput}
+                                placeholder="tu@correo.com"
+                                placeholderTextColor={C.textMuted}
+                                value={email}
+                                onChangeText={setEmail}
+                                keyboardType="email-address"
+                                autoCapitalize="none"
+                                autoFocus={Platform.OS === 'ios'}
+                            />
+                            <View style={styles.cleanDivider} />
+
+                            <View style={styles.spacer} />
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, (!email || loading) && styles.disabledButton]}
+                                onPress={advanceToPassword}
+                                disabled={!email || loading}
+                            >
+                                <Text style={styles.primaryButtonText}>Siguiente</Text>
+                            </TouchableOpacity>
+                        </>
                     )}
 
-                    {/* ¿Olvidaste tu contraseña? (solo en login) */}
-                    {isLogin && (
-                        <TouchableOpacity onPress={() => gotoView('forgot')} style={styles.forgotLink}>
-                            <Text style={styles.forgotText}>¿Olvidaste tu contraseña?</Text>
-                        </TouchableOpacity>
+                    {/* -- REGISTER WIZARD: PASSWORD -- */}
+                    {view === 'register_password' && (
+                        <>
+                            <Text style={styles.wizardTitle}>Crea tu Contraseña</Text>
+                            
+                            <View style={styles.passwordRow}>
+                                <TextInput
+                                    style={[styles.wizardLargeInput, { flex: 1, borderBottomWidth: 0, marginBottom: 0 }]}
+                                    placeholder="Contraseña"
+                                    placeholderTextColor={C.textMuted}
+                                    value={password}
+                                    onChangeText={setPassword}
+                                    secureTextEntry={!showPass}
+                                    autoFocus
+                                />
+                                <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeIcon}>
+                                    <Icon name={showPass ? 'eye-off-outline' : 'eye-outline'} size={24} color={C.textPrimary} />
+                                </TouchableOpacity>
+                            </View>
+                            <View style={styles.cleanDivider} />
+
+                            <Text style={styles.helperText}>Debe contener al menos 8 caracteres.</Text>
+
+                            <View style={styles.spacer} />
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, (!password || loading) && styles.disabledButton]}
+                                onPress={handleRegister}
+                                disabled={!password || loading}
+                            >
+                                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Siguiente</Text>}
+                            </TouchableOpacity>
+                        </>
                     )}
 
-                    {/* Botón primario */}
-                    <TouchableOpacity
-                        style={[styles.primaryBtn, loading && styles.primaryBtnDisabled]}
-                        onPress={onPrimary}
-                        disabled={loading}
-                        activeOpacity={0.85}
-                    >
-                        {loading ? (
-                            <ActivityIndicator color="#0A0A0A" size="small" />
-                        ) : (
-                            <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
-                        )}
-                    </TouchableOpacity>
+                    {/* -- REGISTER WIZARD: VERIFICATION CODE -- */}
+                    {view === 'register_confirm' && (
+                        <>
+                            <Text style={styles.wizardTitle}>Ingresa el Código</Text>
+                            <Text style={styles.wizardSubtitle}>Código de verificación enviado a {email.trim()}</Text>
+                            
+                            <View style={styles.otpContainer}>
+                                <TextInput
+                                    style={styles.otpInput}
+                                    placeholder="0 0 0 0 0 0"
+                                    placeholderTextColor={C.textMuted}
+                                    value={recoveryCode}
+                                    onChangeText={setRecoveryCode}
+                                    keyboardType="number-pad"
+                                    maxLength={6}
+                                    autoFocus
+                                />
+                            </View>
 
-                    {/* Volver (en forgot / forgot_confirm / register / register_confirm) */}
-                    {(isForgot || isForgotConfirm || isRegister || isRegisterConfirm) && (
-                        <TouchableOpacity onPress={() => gotoView('login')} style={styles.backLink}>
-                            <Icon name="arrow-left" size={14} color="#6B6B6B" />
-                            <Text style={styles.backLinkText}>Volver al inicio de sesión</Text>
-                        </TouchableOpacity>
+                            <View style={styles.spacer} />
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, (recoveryCode.length < 6 || loading) && styles.disabledButton]}
+                                onPress={handleConfirmRegistration}
+                                disabled={recoveryCode.length < 6 || loading}
+                            >
+                                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Verificar y continuar</Text>}
+                            </TouchableOpacity>
+                        </>
                     )}
+
+                    {/* -- FORGOT PASSWORD -- */}
+                    {view === 'forgot' && (
+                        <>
+                            <Text style={styles.wizardTitle}>Recuperar cuenta</Text>
+                            
+                            <TextInput
+                                style={styles.cleanInput}
+                                placeholder="Correo electrónico"
+                                placeholderTextColor={C.textMuted}
+                                value={email}
+                                onChangeText={setEmail}
+                            />
+                            <View style={styles.cleanDivider} />
+
+                            <View style={styles.spacer} />
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, loading && styles.disabledButton]}
+                                onPress={handleSendCode}
+                                disabled={loading}
+                            >
+                                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Enviar código</Text>}
+                            </TouchableOpacity>
+                        </>
+                    )}
+
+                    {view === 'forgot_confirm' && (
+                        <>
+                            <Text style={styles.wizardTitle}>Ingresa el Código</Text>
+                            <TextInput
+                                style={styles.cleanInput}
+                                placeholder="Código"
+                                placeholderTextColor={C.textMuted}
+                                value={recoveryCode}
+                                onChangeText={setRecoveryCode}
+                                keyboardType="number-pad"
+                            />
+                            <View style={styles.cleanDivider} />
+
+                            <TextInput
+                                style={styles.cleanInput}
+                                placeholder="Nueva Contraseña"
+                                placeholderTextColor={C.textMuted}
+                                value={newPassword}
+                                onChangeText={setNewPassword}
+                                secureTextEntry={!showPass}
+                            />
+                            <View style={styles.cleanDivider} />
+
+                            <View style={styles.spacer} />
+                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+
+                            <TouchableOpacity 
+                                style={[styles.primaryButton, loading && styles.disabledButton]}
+                                onPress={handleConfirmReset}
+                                disabled={loading}
+                            >
+                                {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Cambiar contraseña</Text>}
+                            </TouchableOpacity>
+                        </>
+                    )}
+
                 </Animated.View>
-
-                {/* Cambiar entre login y registro */}
-                {(isLogin || isRegister) && (
-                    <View style={styles.switchRow}>
-                        <Text style={styles.switchText}>
-                            {isLogin ? '¿No tienes cuenta?' : '¿Ya tienes cuenta?'}
-                        </Text>
-                        <TouchableOpacity onPress={() => gotoView(isLogin ? 'register' : 'login')}>
-                            <Text style={styles.switchLink}>
-                                {isLogin ? ' Regístrate' : ' Inicia sesión'}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                )}
             </ScrollView>
 
-            {/* Custom Alert Modal */}
             <Modal visible={!!alertConfig} transparent animationType="fade">
                 <View style={styles.modalOverlay}>
                     <View style={styles.modalCard}>
@@ -414,7 +483,7 @@ export default function AuthSessionScreen() {
                                 if (cb) cb();
                             }}
                         >
-                            <Text style={styles.modalBtnText}>Aceptar</Text>
+                            <Text style={styles.modalBtnText}>{alertConfig?.confirmText || 'Aceptar'}</Text>
                         </TouchableOpacity>
                     </View>
                 </View>
@@ -426,189 +495,193 @@ export default function AuthSessionScreen() {
 const styles = StyleSheet.create({
     root: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: C.bgPrimary,
     },
-    scroll: {
-        flexGrow: 1,
+    topNav: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'space-between',
+        paddingTop: Platform.OS === 'ios' ? 50 : 20,
         paddingHorizontal: 20,
-        paddingTop: 60,
-        paddingBottom: 32,
-    },
-    brand: {
-        alignItems: 'center',
-        marginBottom: 32,
-    },
-    logoImage: {
-        width: 240,
         height: 80,
     },
-    card: {
-        width: '100%',
-        paddingHorizontal: 12,
-        paddingTop: 10,
+    backButton: {
+        padding: 4,
+        marginLeft: -4,
     },
-    cardTitle: {
-        color: '#FFFFFF',
-        fontSize: 32,
-        fontWeight: '300',
-        marginBottom: 8,
-        letterSpacing: 0.5,
+    backButtonPlaceholder: {
+        width: 36,
+        height: 36,
     },
-    cardSubtitle: {
-        color: '#8A8A8A',
-        fontSize: 14,
-        marginBottom: 32,
-        lineHeight: 22,
-        fontWeight: '400',
-    },
-    fieldWrap: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'transparent',
-        borderBottomWidth: 1,
-        borderBottomColor: '#333333',
-        paddingHorizontal: 4,
-        paddingBottom: 8,
-        marginBottom: 28,
-        minHeight: 50,
-    },
-    fieldIcon: {
-        marginRight: 10,
-    },
-    input: {
-        flex: 1,
-        color: '#FFFFFF',
+    tertiaryText: {
+        color: C.textPrimary,
+        fontWeight: 'bold',
         fontSize: 16,
-        paddingVertical: 8,
-        letterSpacing: 0.5,
     },
-    eyeButton: {
-        paddingLeft: 10,
-        paddingVertical: 6,
+    scrollContent: {
+        paddingHorizontal: 24,
+        paddingTop: 10,
+        paddingBottom: 40,
+        flexGrow: 1,
     },
-    errorWrap: {
+    brandContainer: {
+        alignItems: 'center',
+        marginBottom: 40,
+        marginTop: 20,
+    },
+    logoImage: {
+        width: 220,
+        height: 60,
+    },
+    mainCard: {
+        flex: 1,
+    },
+    title: {
+        color: C.textPrimary,
+        ...T.h2,
+        marginBottom: 30,
+        textAlign: 'center',
+    },
+    wizardTitle: {
+        color: C.textPrimary,
+        ...T.h1,
+        fontSize: 32,
+        marginBottom: 10,
+        fontWeight: '800',
+    },
+    wizardSubtitle: {
+        color: C.textSecond,
+        ...T.body,
+        marginBottom: 30,
+    },
+    cleanInput: {
+        color: C.textPrimary,
+        fontSize: 16,
+        paddingVertical: 12,
+        marginBottom: 6,
+    },
+    wizardLargeInput: {
+        color: C.textPrimary,
+        fontSize: 26,
+        paddingVertical: 12,
+        marginBottom: 6,
+        letterSpacing: 1.5,
+    },
+    cleanDivider: {
+        height: 1,
+        backgroundColor: C.gold, // Acento para el borde inferior
+        marginBottom: 20,
+    },
+    passwordRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-        backgroundColor: 'rgba(239,68,68,0.10)',
-        borderRadius: 8,
+    },
+    eyeIcon: {
         padding: 10,
-        marginBottom: 12,
+        marginRight: -10,
+    },
+    helperText: {
+        color: C.textMuted,
+        fontSize: 13,
+    },
+    linkText: {
+        color: C.textMuted,
+        fontSize: 14,
+    },
+    linkTextDark: {
+        color: C.textPrimary,
+        fontSize: 15,
+        fontWeight: '600',
+        textDecorationLine: 'underline',
     },
     errorText: {
+        color: C.error,
+        fontSize: 14,
+        marginBottom: 16,
+        textAlign: 'center',
+    },
+    spacer: {
         flex: 1,
-        color: '#ef4444',
-        fontSize: 13,
-        fontWeight: '500',
+        minHeight: 40,
     },
-    forgotLink: {
-        alignSelf: 'flex-end',
-        marginBottom: 24,
-        marginTop: 4,
-    },
-    forgotText: {
-        color: '#A0A0A0',
-        fontSize: 13,
-        fontWeight: '500',
-        letterSpacing: 0.2,
-    },
-    primaryBtn: {
-        backgroundColor: '#F5C518',
-        borderRadius: 6,
-        minHeight: 56,
+    primaryButton: {
+        backgroundColor: C.gold, // Botón principal (Action Color similar a DiDi)
+        borderRadius: 12,
+        height: 56,
         alignItems: 'center',
         justifyContent: 'center',
-        marginTop: 8,
-        shadowColor: '#F5C518',
-        shadowOpacity: 0.15,
-        shadowRadius: 10,
+        shadowColor: C.goldGlow,
         shadowOffset: { width: 0, height: 4 },
-        elevation: 4,
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+        elevation: 3,
     },
-    primaryBtnDisabled: {
-        opacity: 0.6,
+    disabledButton: {
+        backgroundColor: '#E5E5EA',
+        shadowOpacity: 0,
+        elevation: 0,
     },
-    primaryBtnText: {
-        color: '#000000',
-        fontSize: 16,
-        fontWeight: '700',
-        letterSpacing: 0.5,
-    },
-    backLink: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 16,
-        gap: 5,
-    },
-    backLinkText: {
-        color: '#6B6B6B',
-        fontSize: 13,
-        fontWeight: '600',
-    },
-    switchRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginTop: 28,
-    },
-    switchText: {
-        color: '#6B6B6B',
-        fontSize: 14,
-    },
-    switchLink: {
-        color: '#F5C518',
-        fontSize: 14,
+    primaryButtonText: {
+        color: '#FFFFFF',
+        fontSize: 18,
         fontWeight: '700',
     },
+    footerRow: {
+        marginTop: 40,
+        alignItems: 'center',
+    },
+    otpContainer: {
+        alignItems: 'center',
+        marginTop: 20,
+    },
+    otpInput: {
+        fontSize: 36,
+        letterSpacing: 20,
+        fontWeight: '300',
+        color: C.textPrimary,
+        textAlign: 'center',
+        width: '100%',
+        borderBottomWidth: 1,
+        borderBottomColor: C.gold,
+        paddingVertical: 10,
+    },
+    // Modal
     modalOverlay: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.85)',
+        backgroundColor: 'rgba(0,0,0,0.5)',
         justifyContent: 'center',
         alignItems: 'center',
         padding: 24,
     },
     modalCard: {
         width: '100%',
-        backgroundColor: '#161616',
-        borderRadius: 24,
+        backgroundColor: C.bgPrimary,
+        borderRadius: 20,
         padding: 24,
-        borderWidth: 1,
-        borderColor: 'rgba(245, 197, 24, 0.15)',
         alignItems: 'center',
-        shadowColor: '#F5C518',
-        shadowOpacity: 0.1,
-        shadowRadius: 24,
-        shadowOffset: { width: 0, height: 8 },
-        elevation: 8,
     },
     modalTitle: {
-        color: '#FFFFFF',
-        fontSize: 22,
-        fontWeight: '700',
+        color: C.textPrimary,
+        ...T.h3,
         marginBottom: 12,
         textAlign: 'center',
     },
     modalMessage: {
-        color: '#A0A0A0',
-        fontSize: 15,
+        color: C.textSecond,
+        ...T.body,
         textAlign: 'center',
-        marginBottom: 26,
-        lineHeight: 22,
+        marginBottom: 24,
     },
     modalBtn: {
-        backgroundColor: '#F5C518',
-        borderRadius: 14,
+        backgroundColor: C.gold,
+        borderRadius: 12,
         paddingVertical: 14,
-        paddingHorizontal: 32,
         width: '100%',
         alignItems: 'center',
     },
     modalBtnText: {
-        color: '#000000',
+        color: C.textOnGold,
+        fontWeight: '700',
         fontSize: 16,
-        fontWeight: '800',
     },
 });

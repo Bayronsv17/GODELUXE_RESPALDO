@@ -15,7 +15,9 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { client } from '../services/amplifyConfig';
 import { listCarsByUser, ordersByCarId } from '../graphql/queries';
 import { estimateFareFromCoords } from '../utils/fareUtils';
@@ -133,15 +135,15 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           accessibilityRole="button"
           accessibilityLabel="Cerrar analítica"
         >
-          <Icon name="arrow-left" size={22} color="#FFFFFF" />
+          <Icon name="chevron-back" size={24} color="#FFFFFF" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Analítica</Text>
-        <View style={{ width: 36 }} />
+        <View style={{ width: 44 }} />
       </View>
 
       {loading ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color="#F5C518" />
+          <ActivityIndicator size="large" color="#FFFFFF" />
           <Text style={styles.loadingText}>Calculando estadísticas...</Text>
         </View>
       ) : (
@@ -149,18 +151,18 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           {/* ─── KPI Cards ─── */}
           <View style={styles.kpiRow}>
-            <View style={[styles.kpiCard, styles.kpiCardGold]}>
-              <Icon name="cash" size={20} color="#F5C518" />
+            <View style={[styles.kpiCard, styles.kpiCardActive]}>
+              <Icon name="cash-outline" size={20} color="#FFFFFF" />
               <Text style={styles.kpiValue}>${todayEarnings.toFixed(2)}</Text>
               <Text style={styles.kpiLabel}>Hoy</Text>
             </View>
             <View style={styles.kpiCard}>
-              <Icon name="calendar-week" size={20} color="#a78bfa" />
+              <Icon name="calendar-outline" size={20} color="#FFFFFF" />
               <Text style={styles.kpiValue}>${totalWeekEarnings.toFixed(2)}</Text>
               <Text style={styles.kpiLabel}>Esta semana</Text>
             </View>
             <View style={styles.kpiCard}>
-              <Icon name="car-multiple" size={20} color="#38bdf8" />
+              <Icon name="car-outline" size={20} color="#FFFFFF" />
               <Text style={styles.kpiValue}>{totalTrips}</Text>
               <Text style={styles.kpiLabel}>Viajes</Text>
             </View>
@@ -168,7 +170,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           {/* ─── Multiplicador ─── */}
           <View style={styles.multiplierCard}>
-            <Icon name="trending-up" size={18} color="#F5C518" />
+            <Icon name="trending-up-outline" size={18} color="#FFFFFF" />
             <Text style={styles.multiplierText}>
               Multiplicador activo:{' '}
               <Text style={styles.multiplierValue}>×{multiplier.toFixed(2)}</Text>
@@ -178,7 +180,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           {/* ─── Hora pico ─── */}
           {peakHour && (
             <View style={styles.peakCard}>
-              <Icon name="clock-fast" size={18} color="#fb923c" />
+              <Icon name="flash-outline" size={18} color="#38bdf8" />
               <View>
                 <Text style={styles.peakLabel}>Hora pico histórica</Text>
                 <Text style={styles.peakValue}>{peakHour}</Text>
@@ -248,7 +250,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0A0A0A' },
+  container: { flex: 1, backgroundColor: '#000000' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -264,35 +266,34 @@ const styles = StyleSheet.create({
     width: 36, height: 36, borderRadius: 18,
     backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center',
   },
-  headerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  headerTitle: { color: '#FFFFFF', ...T.h3 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: '#6B6B6B', fontSize: 14 },
   scroll: { padding: 20 },
   // KPI
   kpiRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   kpiCard: {
-    flex: 1, backgroundColor: '#111111', borderRadius: 16, padding: 16,
-    alignItems: 'center', gap: 6, borderWidth: 1, borderColor: '#1E1E1E',
+    flex: 1, backgroundColor: '#1C1C1E', borderRadius: 16, padding: 16,
+    alignItems: 'center', gap: 6,
   },
-  kpiCardGold: { borderColor: 'rgba(245,197,24,0.3)', backgroundColor: 'rgba(245,197,24,0.06)' },
-  kpiValue: { color: '#FFFFFF', fontSize: 20, fontWeight: '900' },
-  kpiLabel: { color: '#6B6B6B', fontSize: 11, fontWeight: '600' },
+  kpiCardActive: { backgroundColor: '#2C2C2E' },
+  kpiValue: { color: '#FFFFFF', ...T.h3, fontSize: 18 },
+  kpiLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
   // Multiplier
   multiplierCard: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: 'rgba(245,197,24,0.07)', borderWidth: 1,
-    borderColor: 'rgba(245,197,24,0.2)', borderRadius: 14, padding: 14, marginBottom: 12,
+    backgroundColor: '#1C1C1E', borderRadius: 14, padding: 14, marginBottom: 12,
   },
-  multiplierText: { color: '#A0A0A0', fontSize: 14 },
-  multiplierValue: { color: '#F5C518', fontWeight: '900', fontSize: 16 },
+  multiplierText: { color: '#AEAEB2', ...T.body, fontSize: 13 },
+  multiplierValue: { color: '#FFFFFF', ...T.h3, fontSize: 15 },
   // Peak
   peakCard: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: 'rgba(251,146,60,0.08)', borderWidth: 1,
-    borderColor: 'rgba(251,146,60,0.2)', borderRadius: 14, padding: 14, marginBottom: 20,
+    backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.2)', borderRadius: 14, padding: 14, marginBottom: 20,
   },
-  peakLabel: { color: '#6B6B6B', fontSize: 11, fontWeight: '600' },
-  peakValue: { color: '#fb923c', fontSize: 18, fontWeight: '800' },
+  peakLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
+  peakValue: { color: '#38bdf8', ...T.h2, fontSize: 18 },
   // Bars
   sectionTitle: {
     color: '#3A3A3A', fontSize: 10, fontWeight: '700',
@@ -310,12 +311,12 @@ const styles = StyleSheet.create({
     width: 22, height: 90, backgroundColor: '#1A1A1A',
     borderRadius: 4, overflow: 'hidden', justifyContent: 'flex-end',
   },
-  barFill: { width: '100%', backgroundColor: '#2A3A2A', borderRadius: 4, minHeight: 3 },
-  barFillToday: { backgroundColor: '#F5C518' },
-  barFillEmpty: { backgroundColor: '#1A1A1A' },
-  barLabel: { color: '#6B6B6B', fontSize: 10, fontWeight: '600' },
-  barLabelToday: { color: '#F5C518' },
-  todayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#F5C518' },
+  barFill: { width: '100%', backgroundColor: '#2C2C2E', borderRadius: 4, minHeight: 4 },
+  barFillToday: { backgroundColor: '#FFFFFF' },
+  barFillEmpty: { backgroundColor: '#1C1C1E' },
+  barLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
+  barLabelToday: { color: '#FFFFFF' },
+  todayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#FFFFFF' },
   // Trips horizontal bars
   tripsCard: {
     backgroundColor: '#111111', borderRadius: 18, borderWidth: 1,

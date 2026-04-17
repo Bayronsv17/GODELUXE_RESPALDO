@@ -38,7 +38,9 @@ interface OrderState {
   completedOrder: Order | null;
   totalEarnings: number;
   isTogglingAvailability: boolean;
-  
+  /** UUID del viaje activo en RDS PostgreSQL (tabla trips) */
+  restTripId: string | null;
+
   setDriverStatus: (status: DriverStatus) => void;
   setActiveOrder: (order: Order | null) => void;
   setOrdersQueue: (orders: Order[]) => void;
@@ -47,6 +49,8 @@ interface OrderState {
   setCompletedOrder: (order: Order | null) => void;
   setTotalEarnings: (earnings: number | ((prev: number) => number)) => void;
   setIsTogglingAvailability: (isToggling: boolean) => void;
+  /** Guarda el tripId de RDS al aceptar un viaje */
+  setRestTripId: (tripId: string | null) => void;
   /** SCRUM-140: Limpia todo el estado de órdenes al cerrar sesión */
   resetOrderState: () => void;
 }
@@ -58,6 +62,7 @@ export const useOrderStore = create<OrderState>((set) => ({
   completedOrder: null,
   totalEarnings: 0,
   isTogglingAvailability: false,
+  restTripId: null,
 
   setDriverStatus: (status) => set({ driverStatus: status }),
   setActiveOrder: (order) => set({ activeOrder: order }),
@@ -76,6 +81,7 @@ export const useOrderStore = create<OrderState>((set) => ({
     return { totalEarnings: next };
   }),
   setIsTogglingAvailability: (isToggling) => set({ isTogglingAvailability: isToggling }),
+  setRestTripId: (tripId) => set({ restTripId: tripId }),
   /** SCRUM-140: Limpieza completa al cerrar sesión */
   resetOrderState: () => set({
     driverStatus: 'OFFLINE',
@@ -83,5 +89,6 @@ export const useOrderStore = create<OrderState>((set) => ({
     ordersQueue: [],
     completedOrder: null,
     isTogglingAvailability: false,
+    restTripId: null,
   }),
 }));

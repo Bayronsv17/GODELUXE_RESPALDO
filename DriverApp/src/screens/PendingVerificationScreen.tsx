@@ -64,7 +64,7 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
         <SafeAreaView style={styles.container}>
             <View style={styles.content}>
                 <View style={styles.iconWrap}>
-                    <Icon name="clock-time-three-outline" size={64} color="#F5C518" />
+                    <Icon name="clock-time-three-outline" size={64} color="#1C1C1E" />
                 </View>
                 <Text style={styles.title}>Validando Documentos</Text>
                 <Text style={styles.message}>
@@ -89,7 +89,7 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                     accessibilityState={{ busy: checking }}
                 >
                     {checking ? (
-                        <ActivityIndicator size="small" color="#000000" />
+                        <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
                         <Text style={styles.refreshBtnText}>Verificar estado ahora</Text>
                     )}
@@ -111,7 +111,7 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: '#FFFFFF',
         justifyContent: 'space-between',
         padding: 24,
     },
@@ -124,22 +124,22 @@ const styles = StyleSheet.create({
         width: 120,
         height: 120,
         borderRadius: 60,
-        backgroundColor: 'rgba(245, 197, 24, 0.1)',
+        backgroundColor: 'rgba(28, 28, 30, 0.05)',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 32,
         borderWidth: 1,
-        borderColor: 'rgba(245, 197, 24, 0.3)',
+        borderColor: 'rgba(28, 28, 30, 0.1)',
     },
     title: {
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         fontSize: 28,
         fontWeight: '700',
         marginBottom: 16,
         textAlign: 'center',
     },
     message: {
-        color: '#A0A0A0',
+        color: '#636366',
         fontSize: 16,
         textAlign: 'center',
         lineHeight: 24,
@@ -152,11 +152,11 @@ const styles = StyleSheet.create({
         marginBottom: 24,
     },
     pollInfoText: {
-        color: '#6B6B6B',
+        color: '#8E8E93',
         fontSize: 12,
     },
     refreshBtn: {
-        backgroundColor: '#F5C518',
+        backgroundColor: '#1C1C1E',
         paddingVertical: 14,
         paddingHorizontal: 32,
         borderRadius: 12,
@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
         opacity: 0.6,
     },
     refreshBtnText: {
-        color: '#000000',
+        color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '700',
     },

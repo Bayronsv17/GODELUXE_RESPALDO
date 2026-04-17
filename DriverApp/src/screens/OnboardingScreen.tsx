@@ -16,6 +16,8 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { C } from '../theme/colors';
+import { T } from '../theme/typography';
 
 export const ONBOARDING_DONE_KEY = '@godeluxe_onboarding_done';
 
@@ -32,7 +34,7 @@ interface Slide {
 const SLIDES: Slide[] = [
   {
     icon: 'check-decagram',
-    iconColor: '#22c55e',
+    iconColor: C.gold,
     title: '¡Cuenta aprobada!',
     description:
       'Tu perfil y documentos fueron verificados por nuestro equipo. Ya puedes comenzar a conducir con GODELUXE.',
@@ -40,7 +42,7 @@ const SLIDES: Slide[] = [
   },
   {
     icon: 'car-connected',
-    iconColor: '#F5C518',
+    iconColor: C.gold,
     title: 'Conéctate y gana',
     description:
       'Presiona el botón GO para ponerte en línea. Cuando haya un viaje disponible cerca de ti, recibirás una solicitud automáticamente.',
@@ -48,18 +50,18 @@ const SLIDES: Slide[] = [
   },
   {
     icon: 'lightning-bolt',
-    iconColor: '#a78bfa',
+    iconColor: C.gold,
     title: 'Acepta rápido',
     description:
-      'Tienes 30 segundos para aceptar cada solicitud. Usa el mapa de zonas de demanda (colores rojo/amarillo/verde) para posicionarte en las mejores áreas.',
-    highlight: 'Zonas de alta demanda = más viajes',
+      'Tienes 30 segundos para aceptar cada solicitud. Usa el mapa de zonas de demanda para posicionarte en las mejores áreas.',
+    highlight: 'Zonas de demanda activas',
   },
   {
     icon: 'shield-check',
-    iconColor: '#38bdf8',
+    iconColor: C.gold,
     title: 'Tu seguridad primero',
     description:
-      'Durante cualquier viaje puedes usar el botón SOS para contactar emergencias. El chat con el pasajero está cifrado extremo a extremo con AES-256.',
+      'Durante cualquier viaje puedes usar el botón SOS para contactar emergencias. El chat con el pasajero está cifrado y seguro en todo momento.',
     highlight: 'SOS siempre disponible',
   },
 ];
@@ -107,7 +109,7 @@ export default function OnboardingScreen({ onDone }: Props) {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Skip button */}
       <TouchableOpacity
@@ -174,7 +176,7 @@ export default function OnboardingScreen({ onDone }: Props) {
               accessibilityRole="button"
               accessibilityLabel="Paso anterior"
             >
-              <Icon name="arrow-left" size={20} color="#6B6B6B" />
+              <Icon name="arrow-left" size={20} color="#8E8E93" />
             </TouchableOpacity>
           ) : (
             <View style={{ width: 48 }} />
@@ -189,7 +191,7 @@ export default function OnboardingScreen({ onDone }: Props) {
             <Text style={styles.nextBtnText}>
               {isLast ? '¡Comenzar!' : 'Siguiente'}
             </Text>
-            {!isLast && <Icon name="arrow-right" size={18} color="#000" />}
+            {!isLast && <Icon name="arrow-right" size={18} color="#FFFFFF" />}
           </TouchableOpacity>
         </View>
 
@@ -203,7 +205,7 @@ export default function OnboardingScreen({ onDone }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: C.bgPrimary,
   },
   skipBtn: {
     position: 'absolute',
@@ -213,14 +215,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: C.bgSecondary,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
+    borderColor: C.border,
   },
   skipText: {
-    color: '#6B6B6B',
-    fontSize: 13,
-    fontWeight: '600',
+    ...T.label,
+    color: C.textMuted,
   },
   slider: {
     flex: 1,
@@ -253,21 +254,17 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   highlightText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+    ...T.label,
   },
   slideTitle: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    fontWeight: '800',
+    ...T.h2,
+    color: C.textPrimary,
     textAlign: 'center',
     marginBottom: 16,
-    letterSpacing: -0.3,
   },
   slideDesc: {
-    color: '#8A8A8A',
-    fontSize: 16,
+    ...T.body,
+    color: C.textSecond,
     textAlign: 'center',
     lineHeight: 26,
   },
@@ -279,13 +276,13 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     height: 2,
-    backgroundColor: '#1E1E1E',
+    backgroundColor: C.border,
     borderRadius: 2,
     overflow: 'hidden',
   },
   progressFill: {
     height: 2,
-    backgroundColor: '#F5C518',
+    backgroundColor: C.gold,
     borderRadius: 2,
   },
   dotsRow: {
@@ -297,10 +294,10 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#2A2A2A',
+    backgroundColor: C.border,
   },
   dotActive: {
-    backgroundColor: '#F5C518',
+    backgroundColor: C.gold,
     width: 24,
     borderRadius: 4,
   },
@@ -314,9 +311,11 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#1A1A1A',
+    backgroundColor: C.bgSecondary,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: C.border,
   },
   nextBtn: {
     flex: 1,
@@ -324,22 +323,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#F5C518',
+    backgroundColor: C.gold,
     paddingVertical: 16,
     borderRadius: 16,
   },
   nextBtnFinal: {
-    backgroundColor: '#22c55e',
+    backgroundColor: C.gold,
   },
   nextBtnText: {
-    color: '#000000',
-    fontSize: 16,
+    ...T.body,
     fontWeight: '800',
+    color: C.textOnGold,
   },
   stepCounter: {
-    color: '#3A3A3A',
-    fontSize: 12,
-    fontWeight: '600',
+    ...T.small,
+    color: C.textMuted,
     textAlign: 'center',
   },
 });

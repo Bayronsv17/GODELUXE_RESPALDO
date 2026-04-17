@@ -117,13 +117,13 @@ export default function PassengerPreferencesCard({
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
-          <Icon name="account-star" size={16} color="#F5C518" />
+          <Icon name="account-star" size={16} color="#1C1C1E" />
           <Text style={styles.headerTitle}>
             {passengerName ? `Preferencias de ${passengerName}` : 'Preferencias del pasajero'}
           </Text>
         </View>
         <TouchableOpacity onPress={dismiss} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Icon name="close" size={16} color="#6B6B6B" />
+          <Icon name="close" size={16} color="#8E8E93" />
         </TouchableOpacity>
       </View>
 
@@ -151,13 +151,13 @@ const styles = StyleSheet.create({
     top: 110,
     left: 16,
     right: 16,
-    backgroundColor: '#111111',
+    backgroundColor: '#FFFFFF',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(245,197,24,0.2)',
+    borderColor: '#E5E5EA',
     padding: 14,
-    shadowColor: '#F5C518',
-    shadowOpacity: 0.12,
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 4 },
     elevation: 10,
@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: '#1C1C1E',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    backgroundColor: '#F9F9F9',
     borderWidth: 1,
     borderRadius: 20,
     paddingHorizontal: 10,

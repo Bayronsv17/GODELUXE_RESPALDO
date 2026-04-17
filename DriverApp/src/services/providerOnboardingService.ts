@@ -4,6 +4,7 @@ import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
 import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
 import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
+import { getDriverDetail } from './goDeluxeApiService';
 
 type ProviderRecord = {
   id: string;
@@ -122,6 +123,34 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     account: accountWithUploadedDocuments,
   };
 };
+
+/**
+ * Sincroniza el perfil del conductor con la tabla drivers_profile en RDS.
+ * Se llama después del onboarding de Amplify como registro complementario.
+ * Fire & forget: si RDS no responde, el onboarding de Amplify ya quedó guardado.
+ *
+ * La tabla drivers_profile usa driver_id como PK y los datos deben
+ * coincidir con lo que la app cliente ve en /drivers/{driverId}.
+ */
+export async function syncDriverProfileToRDS(
+  sessionUser: AuthSessionUser,
+  account: DriverAccount,
+): Promise<void> {
+  try {
+    // Verificar si ya existe registro en RDS antes de intentar crear
+    const existing = await getDriverDetail(sessionUser.userId);
+    if (existing) {
+      console.log('[providerOnboarding] Perfil ya registrado en RDS:', sessionUser.userId);
+      return;
+    }
+    console.log('[providerOnboarding] Perfil de conductor listo para RDS (requiere endpoint POST /drivers en API Gateway)');
+    // TODO: cuando el equipo de backend cree el endpoint POST /drivers,
+    // llamar aquí para insertar en drivers_profile:
+    // await fetch(`${MAIN_BASE_URL}/drivers`, { method: 'POST', body: JSON.stringify({ ... }) })
+  } catch (error) {
+    console.warn('[providerOnboarding] syncDriverProfileToRDS falló (no bloquea onboarding):', error);
+  }
+}
 
 export const fetchProviderStatus = async (userId: string): Promise<ProviderStatus | null> => {
   const provider = await getProviderByUserId(userId);

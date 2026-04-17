@@ -82,7 +82,7 @@ export function NewOrderPopup({
 
   const borderColor = glowAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(245, 197, 24, 0.2)', 'rgba(245, 197, 24, 1.0)'],
+    outputRange: ['rgba(28, 28, 30, 0.2)', 'rgba(28, 28, 30, 1.0)'],
   });
 
   return (
@@ -91,7 +91,7 @@ export function NewOrderPopup({
       {/* HEADER: Tipo de viaje y Usuario */}
       <View style={styles.headerRow}>
         <View style={styles.typeBadge}>
-          <Icon name="star-four-points" size={14} color="#F5C518" />
+          <Icon name="star-four-points" size={14} color="#1C1C1E" />
           <Text style={styles.typeText}>{order.type || 'VIAJE DELUXE'}</Text>
         </View>
         <Text style={styles.riderName} numberOfLines={1}>{riderLabel}</Text>
@@ -140,13 +140,13 @@ const styles = StyleSheet.create({
     bottom: 30, // Separado del borde inferior
     left: 16,
     right: 16,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 20,
     borderWidth: 1.5,
     // Sombra premium exterior
     shadowColor: '#000000',
-    shadowOpacity: 0.9,
+    shadowOpacity: 0.15,
     shadowOffset: { width: 0, height: 12 },
     shadowRadius: 24,
     elevation: 20,
@@ -160,21 +160,21 @@ const styles = StyleSheet.create({
   typeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(245, 197, 24, 0.12)',
+    backgroundColor: 'rgba(28, 28, 30, 0.08)',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 8,
     gap: 6,
   },
   typeText: {
-    color: '#F5C518',
+    color: '#1C1C1E',
     fontSize: 13,
     fontWeight: '800',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
   riderName: {
-    color: '#E0E0E0',
+    color: '#1C1C1E',
     fontSize: 15,
     fontWeight: '600',
     maxWidth: '50%',
@@ -191,14 +191,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   metricValue: {
-    color: '#FFFFFF',
+    color: '#1C1C1E',
     fontSize: 54,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     letterSpacing: -1,
   },
   metricLabel: {
-    color: '#8A8A8A',
+    color: '#8E8E93',
     fontSize: 15,
     fontWeight: '800',
     marginTop: -2,
@@ -207,21 +207,21 @@ const styles = StyleSheet.create({
   divider: {
     width: 2,
     height: 60,
-    backgroundColor: '#333333',
+    backgroundColor: '#E5E5EA',
     marginHorizontal: 16,
     borderRadius: 1,
   },
   earningsWrap: {
     alignItems: 'center',
-    backgroundColor: '#161616',
+    backgroundColor: '#F9F9F9',
     borderRadius: 14,
     paddingVertical: 14,
     marginBottom: 24,
     borderWidth: 1,
-    borderColor: '#262626',
+    borderColor: '#E5E5EA',
   },
   earningsLabel: {
-    color: '#A0A0A0',
+    color: '#636366',
     fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
@@ -229,7 +229,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   earningsValue: {
-    color: '#F5C518', // Dinero en dorado para dar sentido de premio/recompensa
+    color: '#1C1C1E', // Dinero en oscuro
     fontSize: 26,
     fontWeight: '800',
   },
@@ -241,30 +241,30 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 16,
-    backgroundColor: '#161616',
+    backgroundColor: '#F9F9F9',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: '#333333',
+    borderColor: '#E5E5EA',
   },
   acceptBtn: {
     flex: 1,
     height: 64,
     borderRadius: 16,
-    backgroundColor: '#F5C518',
+    backgroundColor: '#1C1C1E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    // Sombra del boton dorado
-    shadowColor: '#F5C518',
+    // Sombra del boton
+    shadowColor: '#1C1C1E',
     shadowOpacity: 0.25,
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 12,
     elevation: 8,
   },
   acceptBtnText: {
-    color: '#0A0A0A',
+    color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0.5,

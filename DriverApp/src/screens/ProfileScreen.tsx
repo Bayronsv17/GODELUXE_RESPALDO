@@ -8,7 +8,9 @@ import {
     Image,
     Alert,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
 
 import { useDriverStore } from '../store/useDriverStore';
@@ -31,21 +33,21 @@ export default function ProfileScreen({ onBack }: Props) {
 
 
     const infoRows = [
-        { icon: 'phone', label: 'Teléfono', value: user.phone },
-        { icon: 'city', label: 'Ciudad', value: user.city },
-        { icon: 'card-account-details', label: 'CURP', value: user.curp },
+        { icon: 'call-outline', label: 'Teléfono', value: user.phone },
+        { icon: 'business-outline', label: 'Ciudad', value: user.city },
+        { icon: 'id-card-outline', label: 'CURP', value: user.curp },
     ];
 
     const vehicleRows = [
-        { icon: 'car', label: 'Modelo', value: user.vehicleModel },
-        { icon: 'card-text', label: 'Placa', value: user.vehiclePlate },
-        { icon: 'shield-star', label: 'Categoría', value: TIER_LABELS[user.vehicleTier] ?? user.vehicleTier },
+        { icon: 'car-outline', label: 'Modelo', value: user.vehicleModel },
+        { icon: 'card-outline', label: 'Placa', value: user.vehiclePlate },
+        { icon: 'shield-checkmark-outline', label: 'Categoría', value: TIER_LABELS[user.vehicleTier] ?? user.vehicleTier },
     ];
 
     const docRows = [
-        { icon: 'card-account-details', label: 'Licencia de conducir', uri: user.documents?.licensePhotoUri },
-        { icon: 'file-document', label: 'Tarjeta de circulación', uri: user.documents?.circulationCardPhotoUri },
-        { icon: 'account-circle', label: 'Foto de perfil', uri: user.documents?.profilePhotoUri },
+        { icon: 'document-text-outline', label: 'Licencia de conducir', uri: user.documents?.licensePhotoUri },
+        { icon: 'document-attach-outline', label: 'Tarjeta de circulación', uri: user.documents?.circulationCardPhotoUri },
+        { icon: 'person-circle-outline', label: 'Foto de perfil', uri: user.documents?.profilePhotoUri },
     ];
 
     return (
@@ -53,7 +55,7 @@ export default function ProfileScreen({ onBack }: Props) {
             {/* Header */}
             <View style={styles.header}>
                 <TouchableOpacity onPress={onBack} style={styles.backBtn}>
-                    <Icon name="arrow-left" size={22} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Mi Perfil</Text>
                 <View style={{ width: 36 }} />
@@ -67,7 +69,7 @@ export default function ProfileScreen({ onBack }: Props) {
                         {user.documents?.profilePhotoUri ? (
                             <Image source={{ uri: user.documents.profilePhotoUri }} style={styles.avatarImg} />
                         ) : (
-                            <Icon name="account" size={44} color="#F5C518" />
+                            <Icon name="person" size={44} color="#FFFFFF" />
                         )}
                     </View>
                     <Text style={styles.fullName}>{fullName}</Text>
@@ -81,7 +83,7 @@ export default function ProfileScreen({ onBack }: Props) {
 
                 {/* Earnings multiplier */}
                 <View style={styles.multiplierCard}>
-                    <Icon name="trending-up" size={20} color="#F5C518" />
+                    <Icon name="trending-up" size={20} color="#FFFFFF" />
                     <View style={{ flex: 1 }}>
                         <Text style={styles.multiplierLabel}>Multiplicador de ganancias</Text>
                         <Text style={styles.multiplierValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
@@ -93,7 +95,7 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {infoRows.map((row, i) => (
                         <View key={row.label} style={[styles.row, i < infoRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={row.icon} size={18} color="#F5C518" />
+                            <Icon name={row.icon} size={18} color="#FFFFFF" />
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.rowLabel}>{row.label}</Text>
                                 <Text style={styles.rowValue}>{row.value || '—'}</Text>
@@ -107,7 +109,7 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {vehicleRows.map((row, i) => (
                         <View key={row.label} style={[styles.row, i < vehicleRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={row.icon} size={18} color="#F5C518" />
+                            <Icon name={row.icon} size={18} color="#FFFFFF" />
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.rowLabel}>{row.label}</Text>
                                 <Text style={styles.rowValue}>{row.value || '—'}</Text>
@@ -121,10 +123,10 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {docRows.map((doc, i) => (
                         <View key={doc.label} style={[styles.row, i < docRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={doc.icon} size={18} color="#F5C518" />
+                            <Icon name={doc.icon} size={18} color="#FFFFFF" />
                             <Text style={styles.rowValue}>{doc.label}</Text>
                             <View style={[styles.docStatus, doc.uri ? styles.docOk : styles.docMissing]}>
-                                <Icon name={doc.uri ? 'check' : 'alert'} size={12} color="#fff" />
+                                <Icon name={doc.uri ? 'checkmark-circle' : 'alert-circle'} size={12} color="#fff" />
                                 <Text style={styles.docStatusText}>{doc.uri ? 'Subido' : 'Falta'}</Text>
                             </View>
                         </View>
@@ -148,7 +150,7 @@ export default function ProfileScreen({ onBack }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#000000',
     },
     header: {
         backgroundColor: '#111111',
@@ -171,8 +173,7 @@ const styles = StyleSheet.create({
     },
     headerTitle: {
         color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '800',
+        ...T.h3,
     },
     scroll: {
         paddingHorizontal: 20,
@@ -186,9 +187,9 @@ const styles = StyleSheet.create({
         width: 88,
         height: 88,
         borderRadius: 44,
-        backgroundColor: 'rgba(245,197,24,0.10)',
+        backgroundColor: '#1C1C1E',
         borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.25)',
+        borderColor: 'rgba(255,255,255,0.1)',
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
@@ -201,8 +202,7 @@ const styles = StyleSheet.create({
     },
     fullName: {
         color: '#FFFFFF',
-        fontSize: 22,
-        fontWeight: '800',
+        ...T.h2,
         marginBottom: 6,
     },
     statusBadge: {
@@ -231,9 +231,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 14,
-        backgroundColor: 'rgba(245,197,24,0.07)',
-        borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.2)',
+        backgroundColor: '#1C1C1E',
         borderRadius: 18,
         padding: 16,
         marginBottom: 24,
@@ -243,24 +241,20 @@ const styles = StyleSheet.create({
         fontSize: 12,
     },
     multiplierValue: {
-        color: '#F5C518',
-        fontSize: 20,
-        fontWeight: '900',
+        color: '#FFFFFF',
+        ...T.h2,
     },
     sectionTitle: {
-        color: '#6B6B6B',
-        fontSize: 11,
-        fontWeight: '700',
+        color: '#AEAEB2',
+        ...T.label,
         textTransform: 'uppercase',
         letterSpacing: 1.2,
         marginBottom: 10,
         marginLeft: 4,
     },
     card: {
-        backgroundColor: '#111111',
+        backgroundColor: '#1C1C1E',
         borderRadius: 18,
-        borderWidth: 1,
-        borderColor: '#1E1E1E',
         marginBottom: 20,
         overflow: 'hidden',
     },
@@ -282,7 +276,7 @@ const styles = StyleSheet.create({
     },
     rowValue: {
         color: '#FFFFFF',
-        fontSize: 14,
+        ...T.body,
         fontWeight: '600',
         flex: 1,
     },

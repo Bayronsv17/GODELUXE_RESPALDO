@@ -14,10 +14,14 @@ import {
   Linking,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MapView, { Marker, Polygon, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
 import { useTranslation } from 'react-i18next';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { client } from '../services/amplifyConfig';
 import { getOrderById, listCarsByUser, listNewOrders, listUnfulfilledOrders } from '../graphql/queries';
 import { createCar, updateCar, updateOrder } from '../graphql/mutations';
@@ -95,16 +99,16 @@ const formatStepDistance = (meters?: number, fallbackText?: string) => {
 const formatCurrency = (value: number) => `$${value.toFixed(2)}`;
 
 const getInstructionIconName = (maneuver?: string) => {
-  if (!maneuver) return 'arrow-up';
+  if (!maneuver) return 'arrow-up-outline';
 
   const value = maneuver.toLowerCase();
-  if (value.includes('uturn') || value.includes('u-turn')) return 'backup-restore';
-  if (value.includes('left')) return 'arrow-top-left';
-  if (value.includes('right')) return 'arrow-top-right';
-  if (value.includes('roundabout')) return 'rotate-right';
-  if (value.includes('merge')) return 'source-merge';
-  if (value.includes('fork')) return 'source-fork';
-  return 'arrow-up';
+  if (value.includes('uturn') || value.includes('u-turn')) return 'refresh-outline';
+  if (value.includes('left')) return 'arrow-redo-outline'; // Simplified for Ionicons
+  if (value.includes('right')) return 'arrow-undo-outline'; // Simplified for Ionicons
+  if (value.includes('roundabout')) return 'sync-outline';
+  if (value.includes('merge')) return 'git-merge-outline';
+  if (value.includes('fork')) return 'git-branch-outline';
+  return 'arrow-up-outline';
 };
 
 /**
@@ -129,18 +133,20 @@ const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: numb
   prev.heading === next.heading
 ));
 
+import { L } from '../theme/layout';
+
 const localStyles = StyleSheet.create({
   driverCarMarker: {
-    backgroundColor: '#1d4ed8',
+    backgroundColor: '#1C1C1E', // Match client highlight
     padding: 6,
     borderRadius: 20,
     borderWidth: 2,
     borderColor: '#ffffff',
     shadowColor: '#000',
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 5,
+    elevation: 8,
   },
 });
 
@@ -149,6 +155,7 @@ import { useDriverStore } from '../store/useDriverStore';
 
 export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
   const { t, i18n } = useTranslation();
+  const insets = useSafeAreaInsets();
   const { driverAccount: user } = useDriverStore();
   const mapRef = useRef<MapView | null>(null);
   const goPowerAnim = useRef(new Animated.Value(0)).current;
@@ -157,7 +164,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const isTogglingRef = useRef(false);
   const [car, setCar] = useState<Car | null>(null);
 
-  const { currentLocation, hasLocationPermission, handleUserLocationChange } = useDriverLocation(car, setCar, mapRef as any);
+  const { currentLocation, hasLocationPermission, handleUserLocationChange } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
   const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
   const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
@@ -681,13 +688,13 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
       <View style={styles.overlay} pointerEvents="box-none">
         {showPopup && (
           <TouchableOpacity
-            style={styles.declineChip}
+            style={[styles.declineChip, { top: 68 }]}
             onPress={handleDecline}
             accessibilityRole="button"
             accessibilityLabel={t('home.decline')}
             accessibilityHint="Rechaza la solicitud de viaje actual"
           >
-            <Icon name="close" size={12} color="#fff" importantForAccessibility="no" />
+            <MaterialIcon name="close" size={14} color="#fff" importantForAccessibility="no" />
             <Text style={styles.declineChipText}>{t('home.decline')}</Text>
           </TouchableOpacity>
         )}
@@ -701,7 +708,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             accessibilityLabel="Abrir menú principal"
             accessibilityHint="Muestra opciones de cuenta y configuración"
           >
-            <Icon name="menu" size={18} color="#0f172a" importantForAccessibility="no" />
+            <Text style={styles.hamburgerIcon}>☰</Text>
           </TouchableOpacity>
         </View>
 
@@ -731,20 +738,20 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             accessibilityLiveRegion="polite"
           >
             <View style={styles.pickupNavTop} importantForAccessibility="no">
-              <Icon name={instructionIcon} size={18} color="#fff" importantForAccessibility="no" />
+              <Icon name={instructionIcon} size={20} color="#fff" importantForAccessibility="no" />
               <View style={styles.pickupNavTextWrap}>
                 <Text style={styles.pickupNavDistance}>{instructionDistance}</Text>
                 <Text style={styles.pickupNavTitle}>{instructionTitle}</Text>
               </View>
             </View>
             <View style={styles.pickupNavSubRow} importantForAccessibility="no">
-              <Icon name="map-marker" size={13} color="#d1d5db" importantForAccessibility="no" />
+              <Icon name="location-outline" size={13} color="#d1d5db" importantForAccessibility="no" />
               <Text style={styles.pickupNavSubtext}>{ridePhaseLabel}</Text>
             </View>
           </View>
         )}
 
-        <View style={styles.goFabWrap}>
+        <View style={[styles.goFabWrap, { bottom: 124 }]}>
           <Animated.View
             pointerEvents="none"
             style={[
@@ -798,55 +805,42 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           </Animated.View>
         </View>
 
-        {/* Controles Flotantes Izquierdos */}
+        {/* Controles Flotantes Izquierdos — Escudo / SOS */}
         {!showRidePhaseUi && !showCompleteRidePanel && (
-          <View style={styles.floatingControlsLeft}>
+          <View style={[styles.floatingControlsLeft, { bottom: 140 + insets.bottom }]}>
             <TouchableOpacity
               style={styles.shieldFloatingButton}
               activeOpacity={0.8}
+              onPress={() => {
+                Alert.alert(
+                  '🆘 Emergencia',
+                  '¿Necesitas ayuda? Selecciona una opción:',
+                  [
+                    {
+                      text: 'Llamar al 911',
+                      style: 'destructive',
+                      onPress: () => Linking.openURL('tel:911'),
+                    },
+                    {
+                      text: 'Llamar a soporte GoDeluxe',
+                      onPress: () => Linking.openURL('tel:+525500000000'),
+                    },
+                    { text: 'Cancelar', style: 'cancel' },
+                  ],
+                );
+              }}
               accessibilityRole="button"
-              accessibilityLabel="Seguridad"
-              accessibilityHint="Accede a las opciones de seguridad de Go Deluxe"
+              accessibilityLabel="Seguridad y emergencia"
+              accessibilityHint="Abre opciones de seguridad: llamar al 911 o a soporte GoDeluxe"
             >
               <Icon name="shield-half-full" size={24} color="#3b82f6" importantForAccessibility="no" />
             </TouchableOpacity>
           </View>
         )}
 
-        {/* ── Botón SOS — visible cuando el conductor está en línea (US-68) ── */}
-        {isOnline && (
-          <TouchableOpacity
-            style={styles.sosButton}
-            activeOpacity={0.85}
-            onPress={() => {
-              Alert.alert(
-                '🆘 Emergencia',
-                '¿Necesitas ayuda? Selecciona una opción:',
-                [
-                  {
-                    text: 'Llamar al 911',
-                    style: 'destructive',
-                    onPress: () => Linking.openURL('tel:911'),
-                  },
-                  {
-                    text: 'Llamar a soporte GoDeluxe',
-                    onPress: () => Linking.openURL('tel:+525500000000'),
-                  },
-                  { text: 'Cancelar', style: 'cancel' },
-                ],
-              );
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Botón de emergencia SOS"
-            accessibilityHint="Abre opciones de emergencia: llamar al 911 o a soporte GoDeluxe"
-          >
-            <Text style={styles.sosText}>SOS</Text>
-          </TouchableOpacity>
-        )}
-
         {/* ── Leyenda Heatmap — visible siempre que no hay viaje activo ── */}
         {!activeOrder && demandZones.length > 0 && (
-          <View style={styles.heatmapLegend} pointerEvents="none">
+          <View style={[styles.heatmapLegend, { bottom: 230 + insets.bottom }]} pointerEvents="none">
             <View style={styles.heatmapLegendRow}>
               <View style={[styles.heatmapDot, { backgroundColor: 'rgba(239,68,68,0.75)' }]} />
               <Text style={styles.heatmapLegendText}>Alta demanda</Text>
@@ -862,7 +856,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           </View>
         )}
 
-        <View style={[styles.bottomStatus, showCompleteRidePanel && styles.bottomStatusRaised]}>
+        <View style={[styles.bottomStatus, { bottom: 18 + insets.bottom }, showCompleteRidePanel && { bottom: 118 + insets.bottom }]}>
           {showRidePhaseUi ? (
             <View style={styles.pickupProgressCard}>
               <TouchableOpacity style={styles.bottomIconButton}>
@@ -897,7 +891,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         </View>
 
         {showCompleteRidePanel && (
-          <View style={styles.completeRidePanel}>
+          <View style={[styles.completeRidePanel, { paddingBottom: 14 + insets.bottom }]}>
             <View style={styles.completeRideTopRow}>
               <TouchableOpacity
                 style={styles.completeRideIconButton}
@@ -1023,28 +1017,27 @@ const styles = StyleSheet.create({
   },
   declineChip: {
     position: 'absolute',
-    top: 68,
     left: 16,
-    zIndex: 20,
+    zIndex: L.layer.float + 10,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#0f172a',
+    gap: 8,
+    backgroundColor: '#1C1C1E',
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: 'rgba(255,255,255,0.1)',
     borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     shadowColor: '#000',
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.2,
     shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
+    shadowOffset: { width: 0, height: 4 },
     elevation: 8,
   },
   declineChipText: {
     color: '#fff',
+    ...T.label,
     fontSize: 11,
-    fontWeight: '800',
     letterSpacing: 0.3,
   },
   topRow: {
@@ -1059,27 +1052,30 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(248,250,252,0.96)',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
-    shadowOpacity: 0.18,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 8,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 6,
+    zIndex: L.layer.float,
   },
   sessionBanner: {
     marginTop: 12,
     marginHorizontal: 16,
     borderRadius: 14,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    backgroundColor: 'rgba(28,28,30,0.92)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 10,
   },
   sessionBadge: {
     minWidth: 62,
@@ -1102,30 +1098,27 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   sessionName: {
+    ...T.label,
+    color: C.textPrimary,
     flex: 1,
-    color: '#f8fafc',
-    fontSize: 13,
-    fontWeight: '700',
   },
   sessionEarnings: {
+    ...T.label,
     color: '#22c55e',
-    fontSize: 13,
-    fontWeight: '800',
   },
   pickupNavCard: {
     marginTop: 14,
     marginHorizontal: 16,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#FFFFFF',
     borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     shadowColor: '#000',
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
     elevation: 10,
+    zIndex: L.layer.content,
   },
   pickupNavTop: {
     flexDirection: 'row',
@@ -1136,15 +1129,16 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   pickupNavDistance: {
-    color: '#d1d5db',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 1,
+    color: C.textPrimary,
+    ...T.h2,
+    fontSize: 24,
+    lineHeight: 28,
+    marginBottom: 2,
   },
   pickupNavTitle: {
-    color: '#fff',
-    fontSize: 31 / 2,
-    fontWeight: '800',
+    color: C.textPrimary,
+    ...T.body,
+    fontWeight: '600',
   },
   pickupNavSubRow: {
     marginTop: 8,
@@ -1153,22 +1147,22 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   pickupNavSubtext: {
-    color: '#d1d5db',
+    color: C.textSecond,
+    ...T.label,
     fontSize: 12,
-    fontWeight: '500',
   },
   cashPill: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#F9F9F9',
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#E5E5EA',
     minWidth: 104,
     paddingHorizontal: 18,
     paddingVertical: 11,
     borderRadius: 24,
     shadowColor: '#000',
-    shadowOpacity: 0.22,
+    shadowOpacity: 0.1,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 10,
@@ -1180,18 +1174,18 @@ const styles = StyleSheet.create({
   },
   goFabWrap: {
     position: 'absolute',
-    bottom: 124,
     left: 0,
     right: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: L.layer.float,
   },
   goFabGlow: {
     position: 'absolute',
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: '#22c55e',
+    backgroundColor: '#1C1C1E',
   },
   goFab: {
     width: 104,
@@ -1220,10 +1214,10 @@ const styles = StyleSheet.create({
   },
   bottomStatus: {
     position: 'absolute',
-    bottom: 18,
     left: 0,
     right: 0,
     alignItems: 'center',
+    zIndex: L.layer.content,
   },
   bottomStatusRaised: {
     bottom: 118,
@@ -1233,6 +1227,24 @@ const styles = StyleSheet.create({
     bottom: 140,
     left: 16,
     zIndex: 10,
+  },
+  circleButton: {
+    backgroundColor: '#fff',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  hamburgerIcon: {
+    fontSize: 24,
+    color: C.textPrimary,
+    marginTop: -2,
   },
   shieldFloatingButton: {
     width: 44,
@@ -1251,15 +1263,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 230,
     right: 14,
-    backgroundColor: 'rgba(15,23,42,0.88)',
+    backgroundColor: 'rgba(255,255,255,0.88)',
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 7,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#E5E5EA',
     shadowColor: '#000',
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.1,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
     elevation: 10,
@@ -1275,7 +1287,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   heatmapLegendText: {
-    color: '#e2e8f0',
+    color: '#636366',
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1312,12 +1324,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pickupProgressMain: {
-    color: '#0f172a',
+    color: '#1C1C1E',
     fontSize: 14,
     fontWeight: '800',
   },
   pickupProgressSub: {
-    color: '#6b7280',
+    color: '#636366',
     fontSize: 11,
     marginTop: 2,
     fontWeight: '700',
@@ -1361,7 +1373,7 @@ const styles = StyleSheet.create({
   completeRideAction: {
     height: 48,
     borderRadius: 10,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#1C1C1E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1371,7 +1383,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#94a3b8',
   },
   completeRideActionText: {
-    color: '#fff',
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
     letterSpacing: 0.3,
@@ -1384,7 +1396,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statusLabel: {
-    color: '#0f172a',
+    color: '#1C1C1E',
     fontWeight: '700',
     fontSize: 16,
     paddingHorizontal: 18,
@@ -1423,12 +1435,12 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   menuTitle: {
-    color: '#0f172a',
+    color: '#1C1C1E',
     fontSize: 22,
     fontWeight: '800',
   },
   menuSubtitle: {
-    color: '#64748b',
+    color: '#636366',
     fontSize: 13,
     fontWeight: '500',
     marginTop: 3,
@@ -1437,7 +1449,7 @@ const styles = StyleSheet.create({
   menuActionPrimary: {
     minHeight: 48,
     borderRadius: 12,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#1C1C1E',
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -1467,41 +1479,16 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: '#111827',
+    backgroundColor: '#1C1C1E',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: '#ffffff',
     shadowColor: '#000',
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.15,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 8,
   },
-  // ── SOS Button (US-68) ──────────────────────────────────────────────────────
-  sosButton: {
-    position: 'absolute',
-    bottom: 140,
-    right: 16,
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#ef4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#ef4444',
-    shadowOpacity: 0.55,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 12,
-    zIndex: 50,
-    borderWidth: 2,
-    borderColor: 'rgba(255,255,255,0.25)',
-  },
-  sosText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
+
 });

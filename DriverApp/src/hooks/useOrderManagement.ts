@@ -1,13 +1,14 @@
 import { useEffect, useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
-import { 
-  updateDriverCar, 
-  updateOrderData, 
-  fetchNewOrders as apiFetchNewOrders, 
+import {
+  updateDriverCar,
+  updateOrderData,
+  fetchNewOrders as apiFetchNewOrders,
   fetchUnfulfilledOrders as apiFetchUnfulfilledOrders,
-  getOrder
-} from '../services/amplifyDataService';
+  getOrder,
+} from '../services/restOrderService';
+import { registerTripInRDS } from '../services/restOrderService';
 import { client } from '../services/amplifyConfig';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
@@ -52,6 +53,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         setTotalEarnings,
         isTogglingAvailability,
         setIsTogglingAvailability,
+        setRestTripId,
     } = useOrderStore();
 
     const isOnline = driverStatus !== 'OFFLINE';
@@ -194,7 +196,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             const accepted = await updateOrderData({ id: selectedOrder.id, status: 'ACCEPTED', carId: car.id });
             await updateDriverCar({ id: car.id, orderID: selectedOrder.id });
 
-            setActiveOrder(accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id });
+            const acceptedOrder = accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
+            setActiveOrder(acceptedOrder);
+
+            // ── Registrar viaje en RDS (nueva infra) y guardar UUID ──────────────
+            registerTripInRDS(acceptedOrder as Order).then((trip) => {
+                if (trip?.tripId) setRestTripId(trip.tripId);
+            }).catch(() => {/* fallo silencioso — Amplify capta el estado */});
+
             clearTravelInfo();
             setOrdersQueue([]);  // limpiar toda la cola: conductor ya no disponible
             void enterDrivingMode(); // 🔕 activar modo conducción
@@ -247,8 +256,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
             setActiveOrder(null);
+            setRestTripId(null); // limpiar UUID de RDS al completar
             void exitDrivingMode(); // 🔔 restaurar notificaciones
-            setDriverStatus('OFFLINE'); 
+            setDriverStatus('OFFLINE');
             clearTravelInfo();
         } catch (error) {
             console.warn('Error completing order', error);
@@ -277,6 +287,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             await updateDriverCar({ id: car.id, orderID: null });
             
             setActiveOrder(null);
+            setRestTripId(null); // limpiar UUID de RDS al cancelar
             void exitDrivingMode(); // 🔔 restaurar notificaciones
             setDriverStatus('ONLINE');
             clearTravelInfo();

@@ -11,12 +11,17 @@ import {
     Linking,
     Alert,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
 import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const DRAWER_WIDTH = 288;
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { L } from '../theme/layout';
+
+const DRAWER_WIDTH = L.sidebar.width;
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = L.window;
 
 interface MenuItem {
     id: string;
@@ -65,7 +70,7 @@ export function DrawerMenu({
     onNavigateAnalytics,
     onSignOut,
 }: Props) {
-    if (!visible) return null;
+    const insets = useSafeAreaInsets();
 
     // ── Estado DND ─────────────────────────────────────────────────────────────
     const [dndActive, setDndActive] = useState(isDrivingMode());
@@ -83,6 +88,8 @@ export function DrawerMenu({
         }
         setDndActive(prev => !prev);
     }, [dndActive]);
+
+    if (!visible) return null;
 
     const translateX = slideAnim.interpolate({
         inputRange: [0, 1],
@@ -103,7 +110,7 @@ export function DrawerMenu({
         },
         {
             id: 'inbox',
-            icon: 'email-outline',
+            icon: 'mail-outline',
             label: 'Inbox',
             onPress: () => { onClose(); setTimeout(onNavigateInbox, 220); },
         },
@@ -112,19 +119,19 @@ export function DrawerMenu({
     const driverItems: MenuItem[] = [
         {
             id: 'earnings',
-            icon: 'cash-multiple',
+            icon: 'cash-outline',
             label: 'Ganancias',
             onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
         },
         {
             id: 'analytics',
-            icon: 'chart-bar',
+            icon: 'stats-chart-outline',
             label: 'Analítica',
             onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
         },
         {
             id: 'account',
-            icon: 'account-circle-outline',
+            icon: 'person-outline',
             label: 'Mi Perfil',
             onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
         },
@@ -137,7 +144,7 @@ export function DrawerMenu({
         },
         {
             id: 'docs',
-            icon: 'file-document-outline',
+            icon: 'document-text-outline',
             label: 'Mis documentos',
             // Redirige al perfil donde está el estado de documentos
             onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
@@ -180,7 +187,7 @@ export function DrawerMenu({
                 <Icon
                     name={item.icon}
                     size={20}
-                    color={item.danger ? '#ef4444' : '#C4C4C4'}
+                    color={item.danger ? '#FF3B30' : '#8E8E93'}
                 />
             </View>
             <Text style={[styles.menuItemText, item.danger && styles.menuItemTextDanger]}>
@@ -202,8 +209,13 @@ export function DrawerMenu({
             </Animated.View>
 
             {/* Drawer */}
-            <Animated.View style={[styles.drawer, { transform: [{ translateX }] }]}>
-                <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+            <Animated.View style={[
+                styles.drawer, 
+                { 
+                    transform: [{ translateX }],
+                }
+            ]}>
+                <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
                     {/* Header del conductor */}
                     <View style={styles.drawerHeader}>
                         <View style={[styles.avatar, { overflow: 'hidden' }]}>
@@ -217,7 +229,7 @@ export function DrawerMenu({
                             {driverAccount.firstName} {driverAccount.lastName}
                         </Text>
                         <View style={styles.tierBadge}>
-                            <Icon name="star" size={10} color="#F5C518" />
+                            <Icon name="star" size={10} color="#1C1C1E" />
                             <Text style={styles.tierBadgeText}>{getTierLabel(driverAccount.vehicleTier)}</Text>
                         </View>
                         <Text style={styles.drawerPhone} numberOfLines={1}>
@@ -246,9 +258,9 @@ export function DrawerMenu({
                         >
                             <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconDndActive]}>
                                 <Icon
-                                    name={dndActive ? 'bell-off-outline' : 'bell-outline'}
+                                    name={dndActive ? 'notifications-off-outline' : 'notifications-outline'}
                                     size={20}
-                                    color={dndActive ? '#F5C518' : '#C4C4C4'}
+                                    color={dndActive ? C.textPrimary : C.textMuted}
                                 />
                             </View>
                             <View style={{ flex: 1 }}>
@@ -286,7 +298,7 @@ export function DrawerMenu({
                             activeOpacity={0.7}
                         >
                             <View style={[styles.menuItemIcon, styles.menuItemIconDanger]}>
-                                <Icon name="logout" size={20} color="#ef4444" />
+                                <Icon name="log-out-outline" size={20} color={C.error} />
                             </View>
                             <Text style={[styles.menuItemText, styles.menuItemTextDanger]}>
                                 Cerrar sesión
@@ -307,7 +319,7 @@ export function DrawerMenu({
 const styles = StyleSheet.create({
     backdrop: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(0,0,0,0.65)',
+        backgroundColor: 'rgba(0,0,0,0.4)',
     },
     drawer: {
         position: 'absolute',
@@ -315,52 +327,51 @@ const styles = StyleSheet.create({
         left: 0,
         bottom: 0,
         width: DRAWER_WIDTH,
-        backgroundColor: '#0A0A0A',
-        borderRightWidth: 1,
-        borderRightColor: '#1A1A1A',
-        elevation: 20,
+        backgroundColor: '#FFFFFF',
+        zIndex: L.layer.sidebar,
+        // Sombra iOS
         shadowColor: '#000',
-        shadowOpacity: 0.5,
-        shadowRadius: 16,
         shadowOffset: { width: 4, height: 0 },
+        shadowOpacity: 0.18,
+        shadowRadius: 16,
+        // Elevation Android
+        elevation: 20,
     },
     drawerHeader: {
-        backgroundColor: '#111111',
-        paddingTop: 52,
-        paddingBottom: 22,
-        paddingHorizontal: 20,
-        borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
+        backgroundColor: '#1C1C1E', // Match client Header
+        paddingTop: 64,
+        paddingBottom: 28,
+        paddingHorizontal: 24,
     },
     avatar: {
         width: 64,
         height: 64,
         borderRadius: 32,
-        backgroundColor: '#1A1A1A',
-        borderWidth: 2,
-        borderColor: '#F5C518',
+        backgroundColor: '#FFFFFF',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 12,
+        marginBottom: 16,
     },
     avatarText: {
-        color: '#F5C518',
-        fontSize: 24,
-        fontWeight: '800',
+        color: '#1C1C1E',
+        ...T.h3,
+        fontSize: 28,
+        fontWeight: '700',
     },
     drawerName: {
         color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '800',
+        ...T.h3,
+        fontSize: 20,
+        fontWeight: '700',
         marginBottom: 4,
     },
     tierBadge: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        backgroundColor: 'rgba(245,197,24,0.14)',
+        backgroundColor: 'rgba(28,28,30,0.08)',
         borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.35)',
+        borderColor: 'rgba(28,28,30,0.2)',
         borderRadius: 12,
         paddingHorizontal: 10,
         paddingVertical: 3,
@@ -368,15 +379,14 @@ const styles = StyleSheet.create({
         marginBottom: 6,
     },
     tierBadgeText: {
-        color: '#F5C518',
+        color: C.textPrimary,
         fontSize: 10,
         fontWeight: '800',
         letterSpacing: 0.5,
     },
     drawerPhone: {
-        color: '#6B6B6B',
+        color: '#AEAEB2',
         fontSize: 13,
-        fontWeight: '500',
     },
     section: {
         paddingVertical: 6,
@@ -388,72 +398,71 @@ const styles = StyleSheet.create({
         paddingBottom: 2,
     },
     sectionTitle: {
-        color: '#6B6B6B',
+        color: C.textMuted,
+        ...T.label,
         fontSize: 11,
-        fontWeight: '700',
         letterSpacing: 0.8,
         textTransform: 'uppercase',
     },
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 11,
-        paddingHorizontal: 10,
-        borderRadius: 12,
-        gap: 14,
+        paddingHorizontal: 24,
+        paddingVertical: 18,
     },
     menuItemIcon: {
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        backgroundColor: '#1A1A1A',
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        backgroundColor: '#F2F2F7',
         alignItems: 'center',
         justifyContent: 'center',
+        marginRight: 16,
     },
     menuItemIconDanger: {
-        backgroundColor: 'rgba(239,68,68,0.10)',
+        backgroundColor: 'rgba(255,59,48,0.10)',
     },
     menuItemText: {
         flex: 1,
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '500',
     },
     menuItemSubtext: {
-        color: '#6B6B6B',
+        color: '#636366',
         fontSize: 11,
         fontWeight: '500',
         marginTop: 1,
     },
     menuItemIconDndActive: {
-        backgroundColor: 'rgba(245,197,24,0.12)',
+        backgroundColor: 'rgba(28,28,30,0.1)',
     },
     dndPill: {
         paddingHorizontal: 10,
         paddingVertical: 4,
         borderRadius: 20,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#F9F9F9',
         borderWidth: 1,
-        borderColor: '#333333',
+        borderColor: '#E5E5EA',
     },
     dndPillActive: {
-        backgroundColor: 'rgba(245,197,24,0.15)',
-        borderColor: 'rgba(245,197,24,0.5)',
+        backgroundColor: 'rgba(28,28,30,0.1)',
+        borderColor: 'rgba(28,28,30,0.3)',
     },
     dndPillText: {
-        color: '#6B6B6B',
+        color: '#8E8E93',
         fontSize: 11,
         fontWeight: '800',
         letterSpacing: 0.5,
     },
     dndPillTextActive: {
-        color: '#F5C518',
+        color: '#1C1C1E',
     },
     menuItemTextDanger: {
-        color: '#ef4444',
+        color: '#FF3B30',
     },
     menuBadge: {
-        backgroundColor: '#ef4444',
+        backgroundColor: '#FF3B30',
         borderRadius: 10,
         minWidth: 20,
         height: 20,
@@ -468,7 +477,7 @@ const styles = StyleSheet.create({
     },
     divider: {
         height: 1,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#E5E5EA',
         marginHorizontal: 16,
         marginVertical: 4,
     },
@@ -478,7 +487,7 @@ const styles = StyleSheet.create({
         paddingBottom: 32,
     },
     versionText: {
-        color: '#333333',
+        color: '#8E8E93',
         fontSize: 12,
         fontWeight: '500',
     },

@@ -6,7 +6,9 @@ import {
     TouchableOpacity,
     Animated,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { Order } from '../types';
 
 interface Props {
@@ -33,9 +35,9 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
     const distanceFare = order.fareDistance ?? 0;
 
     const stats = [
-        { icon: 'map-marker-distance', label: 'Distancia', value: `${distanceKm.toFixed(1)} km` },
-        { icon: 'clock-outline', label: 'Duración', value: `${Math.round(durationMin)} min` },
-        { icon: 'route', label: 'Tipo', value: order.type ?? 'Estándar' },
+        { icon: 'navigate-outline', label: 'Distancia', value: `${distanceKm.toFixed(1)} km` },
+        { icon: 'time-outline', label: 'Duración', value: `${Math.round(durationMin)} min` },
+        { icon: 'car-outline', label: 'Tipo', value: order.type ?? 'Estándar' },
     ];
 
     return (
@@ -44,7 +46,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
 
                 {/* Check badge */}
                 <View style={styles.checkCircle}>
-                    <Icon name="check-circle" size={56} color="#F5C518" />
+                    <Icon name="checkmark-circle-outline" size={56} color={C.textPrimary} />
                 </View>
                 <Text style={styles.completedLabel}>¡Viaje completado!</Text>
 
@@ -54,7 +56,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     <Text style={styles.fareAmount}>${fareTotal.toFixed(2)}</Text>
                     {tip > 0 && (
                         <View style={styles.tipBadge}>
-                            <Icon name="star" size={12} color="#F5C518" />
+                            <Icon name="star-outline" size={12} color={C.textPrimary} />
                             <Text style={styles.tipText}>Incluye propina ${tip.toFixed(2)}</Text>
                         </View>
                     )}
@@ -75,7 +77,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     {tip > 0 && (
                         <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>Propina</Text>
-                            <Text style={[styles.breakdownValue, { color: '#F5C518' }]}>${tip.toFixed(2)}</Text>
+                            <Text style={[styles.breakdownValue, { color: '#1C1C1E' }]}>${tip.toFixed(2)}</Text>
                         </View>
                     )}
                 </View>
@@ -84,7 +86,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                 <View style={styles.statsRow}>
                     {stats.map(s => (
                         <View key={s.label} style={styles.statItem}>
-                            <Icon name={s.icon} size={20} color="#F5C518" />
+                            <Icon name={s.icon} size={20} color="#1C1C1E" />
                             <Text style={styles.statValue}>{s.value}</Text>
                             <Text style={styles.statLabel}>{s.label}</Text>
                         </View>
@@ -94,7 +96,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                 {/* CTA */}
                 <TouchableOpacity style={styles.btn} onPress={onContinue} activeOpacity={0.85}>
                     <Text style={styles.btnText}>Continuar</Text>
-                    <Icon name="arrow-right" size={18} color="#111" />
+                    <Icon name="arrow-forward-outline" size={18} color="#FFFFFF" />
                 </TouchableOpacity>
             </Animated.View>
         </View>
@@ -104,7 +106,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#FFFFFF',
         justifyContent: 'center',
         paddingHorizontal: 24,
     },
@@ -115,79 +117,75 @@ const styles = StyleSheet.create({
         width: 96,
         height: 96,
         borderRadius: 48,
-        backgroundColor: 'rgba(245,197,24,0.10)',
+        backgroundColor: 'rgba(28,28,30,0.05)',
         borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.25)',
+        borderColor: 'rgba(28,28,30,0.2)',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 16,
     },
     completedLabel: {
-        color: '#FFFFFF',
-        fontSize: 26,
-        fontWeight: '900',
-        letterSpacing: -0.5,
+        color: C.textPrimary,
+        ...T.h2,
         marginBottom: 28,
     },
     fareCard: {
         width: '100%',
-        backgroundColor: '#111111',
+        backgroundColor: '#F9F9F9',
         borderRadius: 24,
         padding: 28,
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.2)',
+        borderColor: '#E5E5EA',
         marginBottom: 16,
     },
     fareLabel: {
-        color: '#6B6B6B',
-        fontSize: 13,
-        fontWeight: '600',
+        color: C.textMuted,
+        ...T.label,
         textTransform: 'uppercase',
         letterSpacing: 1,
         marginBottom: 8,
     },
     fareAmount: {
-        color: '#F5C518',
+        color: C.textPrimary,
+        ...T.h1,
         fontSize: 54,
-        fontWeight: '900',
-        letterSpacing: -1,
     },
     tipBadge: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        backgroundColor: 'rgba(245,197,24,0.1)',
+        backgroundColor: 'rgba(28,28,30,0.06)',
         paddingHorizontal: 10,
         paddingVertical: 4,
         borderRadius: 10,
         marginTop: 8,
     },
     tipText: {
-        color: '#F5C518',
+        color: '#1C1C1E',
         fontSize: 12,
         fontWeight: '600',
     },
     breakdown: {
         width: '100%',
-        backgroundColor: '#111111',
+        backgroundColor: '#F9F9F9',
         borderRadius: 18,
         padding: 16,
         gap: 10,
         marginBottom: 16,
         borderWidth: 1,
-        borderColor: '#1E1E1E',
+        borderColor: '#E5E5EA',
     },
     breakdownRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
     },
     breakdownLabel: {
-        color: '#6B6B6B',
+        color: '#636366',
         fontSize: 14,
     },
     breakdownValue: {
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         fontSize: 14,
         fontWeight: '700',
     },
@@ -199,26 +197,26 @@ const styles = StyleSheet.create({
     },
     statItem: {
         flex: 1,
-        backgroundColor: '#111111',
+        backgroundColor: '#F9F9F9',
         borderRadius: 16,
         padding: 14,
         alignItems: 'center',
         gap: 5,
         borderWidth: 1,
-        borderColor: '#1E1E1E',
+        borderColor: '#E5E5EA',
     },
     statValue: {
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         fontSize: 14,
         fontWeight: '800',
     },
     statLabel: {
-        color: '#6B6B6B',
+        color: '#636366',
         fontSize: 11,
     },
     btn: {
         width: '100%',
-        backgroundColor: '#F5C518',
+        backgroundColor: '#1C1C1E',
         borderRadius: 18,
         paddingVertical: 17,
         flexDirection: 'row',
@@ -227,7 +225,7 @@ const styles = StyleSheet.create({
         gap: 8,
     },
     btnText: {
-        color: '#111111',
+        color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '900',
         letterSpacing: 0.3,

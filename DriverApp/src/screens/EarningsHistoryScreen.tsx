@@ -1,7 +1,9 @@
 import React, { useEffect, useState, memo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, FlatList } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { client } from '../services/amplifyConfig';
 import { listCarsByUser, ordersByCarId } from '../graphql/queries';
 import { DriverAccount, Order } from '../types';
@@ -21,7 +23,7 @@ const EarningsItem = memo(({ item, t }: { item: Order, t: any }) => {
                 <Text style={styles.cardFare}>${item.fareTotal?.toFixed(2)}</Text>
             </View>
             <View style={styles.cardBody}>
-                <Icon name="check-circle" size={16} color="#10b981" />
+                <Icon name="checkmark-circle" size={16} color="#22c55e" />
                 <Text style={styles.cardStatus}>{t('history.completed', 'Viaje Completado')}</Text>
             </View>
             <Text style={styles.cardId}>ID: {item.id.slice(-6).toUpperCase()}</Text>
@@ -112,15 +114,15 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
         <View style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity onPress={onClose} style={styles.backButton}>
-                    <Icon name="arrow-left" size={24} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
                 <Text style={styles.title}>{t('history.title', 'Historial de Ganancias')}</Text>
-                <View style={{ width: 24 }} />
+                <View style={{ width: 44 }} />
             </View>
 
             {loading ? (
                 <View style={styles.loadingWrap}>
-                    <ActivityIndicator size="large" color="#F5C518" />
+                    <ActivityIndicator size="large" color="#FFFFFF" />
                     <Text style={styles.loadingText}>{t('history.loading', 'Cargando historial...')}</Text>
                 </View>
             ) : (
@@ -151,22 +153,21 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#000000',
     },
     header: {
-        paddingTop: 50,
-        paddingBottom: 20,
+        paddingTop: 52,
+        paddingBottom: 16,
         paddingHorizontal: 16,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
         backgroundColor: '#111111',
         borderBottomWidth: 1,
-        borderBottomColor: '#2A2A2A',
+        borderBottomColor: '#1E1E1E',
     },
     title: {
-        fontSize: 18,
-        fontWeight: '700',
+        ...T.h3,
         color: '#FFFFFF',
     },
     backButton: {
@@ -188,13 +189,11 @@ const styles = StyleSheet.create({
     summaryCard: {
         margin: 16,
         padding: 24,
-        backgroundColor: '#111111',
+        backgroundColor: '#1C1C1E',
         borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#2A2A2A',
         alignItems: 'center',
-        shadowColor: '#F5C518',
-        shadowOpacity: 0.12,
+        shadowColor: '#000',
+        shadowOpacity: 0.15,
         shadowRadius: 14,
         shadowOffset: { width: 0, height: 4 },
         elevation: 8,
@@ -206,9 +205,9 @@ const styles = StyleSheet.create({
         marginBottom: 4,
     },
     summaryValue: {
-        color: '#F5C518',
+        color: '#FFFFFF',
+        ...T.h1,
         fontSize: 40,
-        fontWeight: '800',
     },
     summarySub: {
         color: '#C4C4C4',
@@ -217,9 +216,8 @@ const styles = StyleSheet.create({
     },
     listTitle: {
         marginHorizontal: 16,
-        marginBottom: 8,
-        fontSize: 18,
-        fontWeight: '700',
+        marginBottom: 12,
+        ...T.h3,
         color: '#FFFFFF',
     },
     listContainer: {
@@ -227,12 +225,10 @@ const styles = StyleSheet.create({
         paddingBottom: 24,
     },
     historyCard: {
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1C1C1E',
         padding: 16,
-        borderRadius: 12,
+        borderRadius: 14,
         marginBottom: 12,
-        borderWidth: 1,
-        borderColor: '#2A2A2A',
     },
     cardHeader: {
         flexDirection: 'row',
@@ -245,9 +241,8 @@ const styles = StyleSheet.create({
         fontWeight: '500',
     },
     cardFare: {
-        color: '#F5C518',
-        fontSize: 16,
-        fontWeight: '800',
+        color: '#FFFFFF',
+        ...T.h3,
     },
     cardBody: {
         flexDirection: 'row',

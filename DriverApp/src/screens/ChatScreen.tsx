@@ -11,7 +11,9 @@ import {
     ActivityIndicator,
     SafeAreaView,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 import { useTranslation } from 'react-i18next';
 import { client } from '../services/amplifyConfig';
 import { messagesByOrderId } from '../graphql/queries';
@@ -179,7 +181,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         accessible={false}
                         importantForAccessibility="no"
                     >
-                        <Icon name="account" size={14} color="#F5C518" />
+                        <Icon name="person" size={14} color="#FFFFFF" />
                     </View>
                 )}
                 <View
@@ -213,7 +215,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     accessibilityLabel="Cerrar chat"
                     accessibilityHint="Regresa a la pantalla anterior"
                 >
-                    <Icon name="arrow-left" size={22} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={24} color="#FFFFFF" />
                 </TouchableOpacity>
                 <View style={styles.headerCenter} accessible accessibilityRole="header">
                     <Text style={styles.headerTitle}>Chat del Viaje</Text>
@@ -222,7 +224,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         accessible
                         accessibilityLabel="Cifrado extremo a extremo AES-256"
                     >
-                        <Icon name="lock" size={10} color="#F5C518" importantForAccessibility="no" />
+                        <Icon name="lock-closed" size={10} color="#FFFFFF" importantForAccessibility="no" />
                         <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
                     </View>
                 </View>
@@ -236,7 +238,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     accessibilityHint="Activa o desactiva la traducción de mensajes del pasajero"
                     accessibilityState={{ checked: translationEnabled }}
                 >
-                    <Icon name="translate" size={18} color={translationEnabled ? '#000000' : '#F5C518'} />
+                    <Icon name="language" size={18} color={translationEnabled ? '#1C1C1E' : '#FFFFFF'} />
                 </TouchableOpacity>
             </View>
 
@@ -248,7 +250,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     accessibilityLabel="Cargando mensajes"
                     accessibilityRole="progressbar"
                 >
-                    <ActivityIndicator size="small" color="#F5C518" />
+                    <ActivityIndicator size="small" color="#1C1C1E" />
                 </View>
             ) : (
                 <FlatList
@@ -265,7 +267,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                             accessibilityLabel="Sin mensajes aún. Los mensajes están cifrados extremo a extremo y solo tú y el pasajero pueden leerlos."
                         >
                             <View style={styles.emptyIcon} importantForAccessibility="no">
-                                <Icon name="chat-outline" size={36} color="#F5C518" />
+                                <Icon name="chatbubbles-outline" size={36} color="#FFFFFF" />
                             </View>
                             <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
                             <Text style={styles.emptySubtitle}>
@@ -288,7 +290,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         value={inputText}
                         onChangeText={setInputText}
                         placeholder="Escribe un mensaje..."
-                        placeholderTextColor="#5A5A5A"
+                        placeholderTextColor="#8E8E93"
                         multiline
                         maxLength={500}
                         returnKeyType="send"
@@ -308,11 +310,11 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         {sending ? (
                             <ActivityIndicator
                                 size="small"
-                                color="#000000"
+                                color="#FFFFFF"
                                 accessibilityLabel="Enviando mensaje"
                             />
                         ) : (
-                            <Icon name="send" size={20} color="#000000" importantForAccessibility="no" />
+                            <Icon name="send" size={20} color="#111111" importantForAccessibility="no" />
                         )}
                     </TouchableOpacity>
                 </View>
@@ -324,7 +326,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#000000',
     },
     header: {
         flexDirection: 'row',
@@ -332,16 +334,16 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         backgroundColor: '#111111',
         borderBottomWidth: 1,
-        borderBottomColor: '#2A2A2A',
-        paddingTop: 16,
-        paddingBottom: 14,
+        borderBottomColor: '#1E1E1E',
+        paddingTop: 52,
+        paddingBottom: 16,
         paddingHorizontal: 16,
     },
     closeBtn: {
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: '#1C1C1E',
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -350,25 +352,22 @@ const styles = StyleSheet.create({
     },
     headerTitle: {
         color: '#FFFFFF',
-        fontSize: 17,
-        fontWeight: '700',
+        ...T.h3,
         marginBottom: 4,
     },
     encryptedBadge: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        backgroundColor: 'rgba(245,197,24,0.1)',
+        backgroundColor: 'rgba(255,255,255,0.05)',
         paddingHorizontal: 8,
         paddingVertical: 3,
         borderRadius: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.2)',
     },
     encryptedBadgeText: {
-        color: '#F5C518',
+        color: '#AEAEB2',
+        ...T.label,
         fontSize: 10,
-        fontWeight: '700',
         letterSpacing: 0.5,
     },
     loadingWrap: {
@@ -393,21 +392,19 @@ const styles = StyleSheet.create({
         width: 72,
         height: 72,
         borderRadius: 36,
-        backgroundColor: 'rgba(245,197,24,0.1)',
-        borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.2)',
+        backgroundColor: '#1C1C1E',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 16,
     },
     emptyTitle: {
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         fontSize: 18,
         fontWeight: '700',
         marginBottom: 8,
     },
     emptySubtitle: {
-        color: '#6B6B6B',
+        color: '#636366',
         fontSize: 13,
         textAlign: 'center',
         lineHeight: 20,
@@ -428,9 +425,7 @@ const styles = StyleSheet.create({
         width: 28,
         height: 28,
         borderRadius: 14,
-        backgroundColor: '#1A1A1A',
-        borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.3)',
+        backgroundColor: '#1C1C1E',
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -441,29 +436,26 @@ const styles = StyleSheet.create({
         borderRadius: 18,
     },
     bubbleMine: {
-        backgroundColor: '#F5C518',
+        backgroundColor: '#1C1C1E',
         borderBottomRightRadius: 4,
     },
     bubbleTheirs: {
-        backgroundColor: '#1A1A1A',
-        borderWidth: 1,
-        borderColor: '#2A2A2A',
+        backgroundColor: '#1C1C1E',
         borderBottomLeftRadius: 4,
     },
     bubbleTextMine: {
-        color: '#000000',
+        color: '#FFFFFF',
         fontSize: 15,
         fontWeight: '500',
         lineHeight: 21,
     },
     bubbleTextTheirs: {
         color: '#FFFFFF',
-        fontSize: 15,
-        fontWeight: '400',
+        ...T.body,
         lineHeight: 21,
     },
     bubbleTime: {
-        color: 'rgba(0,0,0,0.4)',
+        color: 'rgba(255,255,255,0.4)',
         fontSize: 10,
         fontWeight: '600',
         marginTop: 4,
@@ -475,38 +467,31 @@ const styles = StyleSheet.create({
         gap: 12,
         paddingHorizontal: 16,
         paddingVertical: 12,
+        backgroundColor: '#111111',
         borderTopWidth: 1,
-        borderTopColor: '#1A1A1A',
-        backgroundColor: '#0A0A0A',
+        borderTopColor: '#1E1E1E',
     },
     input: {
         flex: 1,
         minHeight: 44,
         maxHeight: 120,
-        backgroundColor: '#161616',
+        backgroundColor: '#1C1C1E',
         borderRadius: 22,
         paddingHorizontal: 18,
         paddingVertical: 12,
         color: '#FFFFFF',
-        fontSize: 15,
-        borderWidth: 1,
-        borderColor: '#333333',
+        ...T.body,
     },
     sendBtn: {
         width: 44,
         height: 44,
         borderRadius: 22,
-        backgroundColor: '#F5C518',
+        backgroundColor: '#FFFFFF',
         alignItems: 'center',
         justifyContent: 'center',
-        shadowColor: '#F5C518',
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 6,
     },
     sendBtnDisabled: {
-        backgroundColor: '#2A2A2A',
+        backgroundColor: '#E5E5EA',
         shadowOpacity: 0,
         elevation: 0,
     },
@@ -515,24 +500,21 @@ const styles = StyleSheet.create({
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: '#1A1A1A',
-        borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.3)',
+        backgroundColor: '#1C1C1E',
         alignItems: 'center',
         justifyContent: 'center',
     },
     translateBtnActive: {
-        backgroundColor: '#F5C518',
-        borderColor: '#F5C518',
+        backgroundColor: '#FFFFFF',
     },
     translatedText: {
-        color: '#94a3b8',
+        color: '#636366',
         fontSize: 12,
         fontStyle: 'italic',
         marginTop: 4,
         lineHeight: 17,
         borderTopWidth: 1,
-        borderTopColor: 'rgba(255,255,255,0.08)',
+        borderTopColor: '#E5E5EA',
         paddingTop: 4,
     },
 });

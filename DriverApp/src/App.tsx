@@ -13,7 +13,7 @@ import {
   Modal,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
 import ReactNativeBiometrics from 'react-native-biometrics';
@@ -24,7 +24,7 @@ import { initializePushNotifications, registerBackgroundMessageHandler } from '.
 import { AuthSessionUser, DriverAccount } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
-import { BottomTabBar, Tab } from './components/BottomTabBar';
+
 import { DrawerMenu } from './components/DrawerMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -57,6 +57,14 @@ const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | nul
 };
 
 export default function DriverApp() {
+  return (
+    <SafeAreaProvider style={{ flex: 1 }}>
+      <AppContent />
+    </SafeAreaProvider>
+  );
+}
+
+function AppContent() {
   const { t } = useTranslation();
 
   // ─── Stores ──────────────────────────────────────────────────────────
@@ -76,10 +84,11 @@ export default function DriverApp() {
   } | null>(null);
 
   // ─── UI ────────────────────────────────────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<Tab>('home');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [showInbox, setShowInbox] = useState(false);
   // US-65: Onboarding para conductor recién aprobado
   const [showOnboarding, setShowOnboarding] = useState(false);
 
@@ -178,7 +187,6 @@ export default function DriverApp() {
         // Limpiar todo el estado local
         setDriverAccount(null);
         setAuthUser(null);
-        setActiveTab('home');
         setShowHistory(false);
         setIsUnlocked(true);
       },
@@ -251,12 +259,12 @@ export default function DriverApp() {
 
   const renderInboxScreen = () => {
     const InboxScreen = require('./screens/InboxScreen').default;
-    return <InboxScreen activeOrder={activeOrder} onBack={() => setActiveTab('home')} />;
+    return <InboxScreen activeOrder={activeOrder} onBack={() => setShowInbox(false)} />;
   };
 
   const renderProfileScreen = () => {
     const ProfileScreen = require('./screens/ProfileScreen').default;
-    return <ProfileScreen onBack={() => setActiveTab('home')} />;
+    return <ProfileScreen onBack={() => setShowProfile(false)} />;
   };
 
   const renderHistoryScreen = () => {
@@ -291,87 +299,87 @@ export default function DriverApp() {
       return renderAnalyticsScreen();
     }
 
+    if (showProfile) {
+      return renderProfileScreen();
+    }
+
+    if (showInbox) {
+      return renderInboxScreen();
+    }
+
     return (
       <View style={styles.container}>
-        <View style={{ flex: 1 }}>
-          {activeTab === 'home' && renderHomeScreen()}
-          {activeTab === 'inbox' && renderInboxScreen()}
-          {activeTab === 'account' && renderProfileScreen()}
-        </View>
-
-        {/* Barra de navegación inferior */}
-        <BottomTabBar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-        />
+        {renderHomeScreen()}
 
         <DrawerMenu
           visible={drawerOpen}
           slideAnim={drawerAnim}
           driverAccount={driverAccount!}
           onClose={closeDrawer}
-          onNavigateHome={() => setActiveTab('home')}
-          onNavigateInbox={() => setActiveTab('inbox')}
-          onNavigateAccount={() => setActiveTab('account')}
+          onNavigateHome={() => { closeDrawer(); }}
+          onNavigateInbox={() => { closeDrawer(); setShowInbox(true); }}
+          onNavigateAccount={() => { closeDrawer(); setShowProfile(true); }}
           onNavigateEarnings={openHistory}
-          onNavigateAnalytics={() => setShowAnalytics(true)}
+          onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); }}
           onSignOut={handleSignOut}
         />
       </View>
     );
   };
 
+  const insets = useSafeAreaInsets();
+
   // ─── Root render ──────────────────────────────────────────────────────────
   // Mientras hydrata → pantalla negra (evita flash)
   if (authUser === undefined) {
     return (
-      <SafeAreaProvider style={{ flex: 1 }}>
-        <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
+      <>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <View style={styles.splashContainer} />
-      </SafeAreaProvider>
+      </>
     );
   }
 
   return (
     <ErrorBoundary>
-      <SafeAreaProvider style={{ flex: 1 }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
-        <StatusBar barStyle="light-content" backgroundColor="#0A0A0A" />
-        {/* US-71: Banner de modo offline — siempre montado, se muestra solo cuando hay corte */}
-        <OfflineBanner />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={false} />
+        <View style={{ flex: 1, backgroundColor: '#FFFFFF', paddingTop: insets.top, paddingBottom: insets.bottom }}>
+          <OfflineBanner />
 
-        {/* Sin sesión → pantalla de login */}
-        {!authUser && renderAuthScreen()}
+          {/* Sin sesión → pantalla de login */}
+          {!authUser && renderAuthScreen()}
 
-        {/* Con sesión, sin perfil → registro de conductor */}
-        {authUser && !driverAccount && renderRegistrationScreen()}
+          {/* Con sesión, sin perfil → registro de conductor */}
+          {authUser && !driverAccount && renderRegistrationScreen()}
 
-        {/* Con sesión + perfil, bloqueado por biometría */}
-        {authUser && driverAccount && !isUnlocked && (
-          <View style={styles.lockedWrap}>
-            <Text style={styles.lockedText}>{t('app.appLocked', 'Aplicación bloqueada')}</Text>
-            <TouchableOpacity style={styles.unlockButton} onPress={() => attemptBiometrics(true)}>
-              <Text style={styles.unlockButtonText}>{t('app.unlock', 'Desbloquear')}</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+          {/* Con sesión + perfil, bloqueado por biometría */}
+          {authUser && driverAccount && !isUnlocked && (
+            <View style={styles.lockedWrap}>
+              <Text style={styles.lockedText}>{t('app.appLocked', 'Aplicación bloqueada')}</Text>
+              <TouchableOpacity style={styles.unlockButton} onPress={() => attemptBiometrics(true)}>
+                <Text style={styles.unlockButtonText}>{t('app.unlock', 'Desbloquear')}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
-        {/* Con sesión + perfil + desbloqueado + aprobado → shell principal */}
-        {authUser && driverAccount && isUnlocked && (driverAccount.status === 'APPROVED' || __DEV__) && renderDriverShell()}
+          {/* Con sesión + perfil + desbloqueado + aprobado → shell principal */}
+          {authUser && driverAccount && isUnlocked && (driverAccount.status === 'APPROVED' || __DEV__) && renderDriverShell()}
 
-        {/* Con sesión + perfil en revisión */}
-        {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && !__DEV__ && (
-          <PendingVerificationScreen
-            onRefresh={() => {
-              setAlertConfig({
-                title: 'Estado de validación',
-                message: 'Tus documentos continúan bajo revisión por nuestro equipo administrativo. Te notificaremos cuando tu cuenta sea aprobada y puedas comenzar a conducir.',
-                confirmText: 'Entendido'
-              });
-            }}
-            onSignOut={handleSignOut}
-          />
-        )}
+          {/* Con sesión + perfil en revisión */}
+          {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && !__DEV__ && (
+            <PendingVerificationScreen
+              onRefresh={() => {
+                setAlertConfig({
+                  title: 'Estado de validación',
+                  message: 'Tus documentos continúan bajo revisión por nuestro equipo administrativo. Te notificaremos cuando tu cuenta sea aprobada y puedas comenzar a conducir.',
+                  confirmText: 'Entendido'
+                });
+              }}
+              onSignOut={handleSignOut}
+            />
+          )}
+        </View>
 
         {/* Custom Alert Modal */}
         <Modal visible={!!alertConfig} transparent animationType="fade">
@@ -419,7 +427,6 @@ export default function DriverApp() {
           </View>
         </Modal>
       </GestureHandlerRootView>
-    </SafeAreaProvider>
     </ErrorBoundary>
   );
 }
@@ -427,65 +434,65 @@ export default function DriverApp() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
   },
   splashContainer: {
     flex: 1,
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
   },
   lockedWrap: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0A0A0A',
+    backgroundColor: '#FFFFFF',
     gap: 20,
   },
   lockedText: {
-    color: '#FFFFFF',
+    color: '#1C1C1E',
     fontSize: 18,
     fontWeight: '600',
   },
   unlockButton: {
-    backgroundColor: '#F5C518',
+    backgroundColor: '#1C1C1E',
     paddingHorizontal: 28,
     paddingVertical: 14,
     borderRadius: 10,
   },
   unlockButtonText: {
-    color: '#0A0A0A',
+    color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '800',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
+    backgroundColor: 'rgba(0,0,0,0.4)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
   modalCard: {
     width: '100%',
-    backgroundColor: '#161616',
+    backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 24,
     borderWidth: 1,
-    borderColor: 'rgba(245, 197, 24, 0.15)',
+    borderColor: '#E5E5EA',
     alignItems: 'center',
-    shadowColor: '#F5C518',
+    shadowColor: '#000',
     shadowOpacity: 0.1,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
   modalTitle: {
-    color: '#FFFFFF',
+    color: '#1C1C1E',
     fontSize: 22,
     fontWeight: '700',
     marginBottom: 12,
     textAlign: 'center',
   },
   modalMessage: {
-    color: '#A0A0A0',
+    color: '#636366',
     fontSize: 15,
     textAlign: 'center',
     marginBottom: 26,
@@ -505,10 +512,12 @@ const styles = StyleSheet.create({
   },
   modalBtnCancel: {
     flex: 1,
-    backgroundColor: '#2A2A2A',
+    backgroundColor: '#F9F9F9',
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
   },
   modalBtnCancelText: {
-    color: '#FFFFFF',
+    color: '#1C1C1E',
     fontSize: 15,
     fontWeight: '600',
   },
@@ -516,21 +525,21 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalBtnPrimary: {
-    backgroundColor: '#F5C518',
+    backgroundColor: '#1C1C1E',
     width: '100%',
   },
   modalBtnPrimaryText: {
-    color: '#000000',
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
   },
   modalBtnDestructive: {
-    backgroundColor: 'rgba(239,68,68,0.10)',
+    backgroundColor: 'rgba(255,59,48,0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(239,68,68,0.3)',
+    borderColor: 'rgba(255,59,48,0.3)',
   },
   modalBtnDestructiveText: {
-    color: '#ef4444',
+    color: '#FF3B30',
     fontSize: 15,
     fontWeight: '700',
   },

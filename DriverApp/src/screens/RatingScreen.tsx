@@ -7,7 +7,9 @@ import {
     Animated,
     TextInput,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { T } from '../theme/typography';
+import { C } from '../theme/colors';
 
 interface Props {
     riderName?: string;
@@ -38,7 +40,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
 
                 {/* Avatar placeholder */}
                 <View style={styles.avatar}>
-                    <Icon name="account" size={40} color="#F5C518" />
+                    <Icon name="person-outline" size={40} color={C.textPrimary} />
                 </View>
 
                 <Text style={styles.title}>Califica a tu pasajero</Text>
@@ -52,7 +54,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                             <Icon
                                 name={i <= activeScore ? 'star' : 'star-outline'}
                                 size={44}
-                                color={i <= activeScore ? '#F5C518' : '#2A2A2A'}
+                                color={i <= activeScore ? C.textPrimary : C.border}
                             />
                         </TouchableOpacity>
                     ))}
@@ -66,7 +68,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                 <TextInput
                     style={styles.commentInput}
                     placeholder="Comentario opcional..."
-                    placeholderTextColor="#3A3A3A"
+                    placeholderTextColor="#8E8E93"
                     value={comment}
                     onChangeText={setComment}
                     multiline
@@ -80,7 +82,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                     disabled={score === 0}
                     activeOpacity={0.85}
                 >
-                    <Icon name="send" size={16} color="#111" />
+                    <Icon name="send-outline" size={16} color="#FFFFFF" />
                     <Text style={styles.btnPrimaryText}>Enviar calificación</Text>
                 </TouchableOpacity>
 
@@ -96,7 +98,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: '#FFFFFF',
         justifyContent: 'center',
         paddingHorizontal: 28,
     },
@@ -107,28 +109,25 @@ const styles = StyleSheet.create({
         width: 88,
         height: 88,
         borderRadius: 44,
-        backgroundColor: 'rgba(245,197,24,0.10)',
+        backgroundColor: 'rgba(28,28,30,0.05)',
         borderWidth: 1,
-        borderColor: 'rgba(245,197,24,0.25)',
+        borderColor: 'rgba(28,28,30,0.2)',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 20,
     },
     title: {
-        color: '#FFFFFF',
-        fontSize: 24,
-        fontWeight: '900',
-        letterSpacing: -0.5,
+        color: C.textPrimary,
+        ...T.h2,
         marginBottom: 6,
     },
     riderName: {
-        color: '#F5C518',
-        fontSize: 16,
-        fontWeight: '700',
+        color: C.textPrimary,
+        ...T.h3,
         marginBottom: 6,
     },
     subtitle: {
-        color: '#6B6B6B',
+        color: '#636366',
         fontSize: 14,
         marginBottom: 28,
     },
@@ -138,18 +137,18 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     scoreLabel: {
-        color: '#F5C518',
+        color: C.textPrimary,
+        ...T.label,
         fontSize: 15,
-        fontWeight: '700',
         marginBottom: 24,
     },
     commentInput: {
         width: '100%',
-        backgroundColor: '#111111',
+        backgroundColor: '#F9F9F9',
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: '#2A2A2A',
-        color: '#FFFFFF',
+        borderColor: '#E5E5EA',
+        color: '#1C1C1E',
         fontSize: 14,
         padding: 16,
         minHeight: 80,
@@ -159,7 +158,7 @@ const styles = StyleSheet.create({
     },
     btnPrimary: {
         width: '100%',
-        backgroundColor: '#F5C518',
+        backgroundColor: '#1C1C1E',
         borderRadius: 18,
         paddingVertical: 17,
         flexDirection: 'row',
@@ -169,18 +168,18 @@ const styles = StyleSheet.create({
         marginBottom: 12,
     },
     btnPrimaryText: {
-        color: '#111111',
+        color: '#FFFFFF',
         fontSize: 16,
         fontWeight: '900',
     },
     btnDisabled: {
-        opacity: 0.35,
+        backgroundColor: '#8E8E93',
     },
     skipBtn: {
         paddingVertical: 8,
     },
     skipText: {
-        color: '#4A4A4A',
+        color: '#8E8E93',
         fontSize: 13,
         fontWeight: '500',
     },
