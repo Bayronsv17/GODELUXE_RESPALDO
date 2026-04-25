@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -20,6 +20,7 @@ import ReactNativeBiometrics from 'react-native-biometrics';
 
 import { configureAmplify } from './services/amplifyConfig';
 import { restoreCurrentSession, closeSession } from './services/authService';
+import { getDriverDetail } from './services/goDeluxeApiService';
 import { initializePushNotifications, registerBackgroundMessageHandler } from './services/pushNotificationService';
 import { AuthSessionUser, DriverAccount } from './types';
 import './i18n';
@@ -118,6 +119,51 @@ function AppContent() {
         if (raw) {
           const parsed = JSON.parse(raw) as DriverAccount;
           setDriverAccount(parsed);
+        } else {
+          // 2b. No hay perfil local → consultar backend para verificar si ya está registrado
+          // Caso: conductor borró la app, nuevo dispositivo, o el registro previo no fue guardado
+          try {
+            const remoteDriver = await withTimeout(
+              getDriverDetail(session.userId),
+              STARTUP_HYDRATION_TIMEOUT_MS,
+            );
+            if (remoteDriver) {
+              // El conductor existe en el backend → reconstruir perfil mínimo en PENDING_APPROVAL
+              // (el admin lo aprobará y el status se actualizará)
+              const [firstName = '', ...lastParts] = (remoteDriver.name || '').split(' ');
+              const lastName = lastParts.join(' ');
+              const reconstructed: DriverAccount = {
+                userId: session.userId,
+                phone: '',
+                firstName,
+                lastName,
+                city: '',
+                curp: '',
+                serviceType: 'AUTO',
+                vehicleModel: remoteDriver.vehicle?.model || '',
+                vehiclePlate: remoteDriver.vehicle?.plate || '',
+                vehicleTier: 'DELUXE',
+                earningsMultiplier: 1.0,
+                documents: {
+                  profilePhotoUri: remoteDriver.photo_url || '',
+                  licensePhotoUri: '',
+                  circulationCardPhotoUri: '',
+                },
+                createdAt: new Date().toISOString(),
+                status: 'PENDING_APPROVAL',
+              };
+              setDriverAccount(reconstructed);
+              // Guardar en AsyncStorage para no volver a consultar
+              await AsyncStorage.setItem(
+                `${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`,
+                JSON.stringify(reconstructed),
+              ).catch(() => {});
+              console.log('[App] Perfil reconstruido desde backend — conductor ya registrado.');
+            }
+          } catch (remoteErr) {
+            console.warn('[App] No se pudo verificar conductor en backend:', remoteErr);
+            // Sin conexión → dejar pasar, el formulario de registro se mostrará
+          }
         }
 
         if (ENABLE_BIOMETRICS_LOCK) {
@@ -170,6 +216,14 @@ function AppContent() {
   }, [authUser?.userId]);
 
 
+
+  const activeRouteId = useMemo(() => {
+    if (showInbox) return 'inbox';
+    if (showProfile) return 'account';
+    if (showAnalytics) return 'analytics';
+    if (showHistory) return 'earnings';
+    return 'home';
+  }, [showInbox, showProfile, showAnalytics, showHistory]);
 
   const handleSignOut = () => {
     setAlertConfig({
@@ -315,12 +369,14 @@ function AppContent() {
           visible={drawerOpen}
           slideAnim={drawerAnim}
           driverAccount={driverAccount!}
+          activeRouteId={activeRouteId}
+          email={authUser?.email}
           onClose={closeDrawer}
-          onNavigateHome={() => { closeDrawer(); }}
-          onNavigateInbox={() => { closeDrawer(); setShowInbox(true); }}
-          onNavigateAccount={() => { closeDrawer(); setShowProfile(true); }}
-          onNavigateEarnings={openHistory}
-          onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); }}
+          onNavigateHome={() => { closeDrawer(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); }}
+          onNavigateInbox={() => { closeDrawer(); setShowInbox(true); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); }}
+          onNavigateAccount={() => { closeDrawer(); setShowProfile(true); setShowInbox(false); setShowAnalytics(false); setShowHistory(false); }}
+          onNavigateEarnings={() => { openHistory(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); }}
+          onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); setShowInbox(false); setShowProfile(false); setShowHistory(false); }}
           onSignOut={handleSignOut}
         />
       </View>
@@ -364,10 +420,10 @@ function AppContent() {
           )}
 
           {/* Con sesión + perfil + desbloqueado + aprobado → shell principal */}
-          {authUser && driverAccount && isUnlocked && (driverAccount.status === 'APPROVED' || __DEV__) && renderDriverShell()}
+          {authUser && driverAccount && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
 
-          {/* Con sesión + perfil en revisión */}
-          {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && !__DEV__ && (
+          {/* Con sesión + perfil en revisión → pantalla de espera */}
+          {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
             <PendingVerificationScreen
               onRefresh={() => {
                 setAlertConfig({

@@ -1,11 +1,3 @@
-/**
- * AnalyticsDashboardScreen.tsx — US-70
- * Dashboard de analítica del conductor:
- * - Ganancias de hoy (del store Zustand)
- * - Historial semanal desde AppSync
- * - Mejor día y hora pico
- * - Barras de ganancias diarias sin librería externa
- */
 import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
@@ -18,8 +10,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { client } from '../services/amplifyConfig';
-import { listCarsByUser, ordersByCarId } from '../graphql/queries';
+import { getDriverTripHistory } from '../services/goDeluxeApiService';
 import { estimateFareFromCoords } from '../utils/fareUtils';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
@@ -42,7 +33,7 @@ function buildWeekStats(orders: any[], multiplier: number): DayStats[] {
   for (const o of orders) {
     if (!o.createdAt) continue;
     const d = new Date(o.createdAt).getDay();
-    const fare = estimateFareFromCoords(o.originLat, o.originLng, o.destLat, o.destLng, multiplier);
+    const fare = o.fareTotal || estimateFareFromCoords(o.originLat, o.originLng, o.destLat, o.destLng, multiplier);
     stats[d].earnings += fare;
     stats[d].trips += 1;
   }
@@ -59,32 +50,38 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   const [totalTrips, setTotalTrips] = useState(0);
   const [totalWeekEarnings, setTotalWeekEarnings] = useState(0);
   const [peakHour, setPeakHour] = useState<string | null>(null);
+  const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(new Date().getDay());
 
   useEffect(() => {
     if (user?.userId) void fetchData();
   }, [user?.userId]);
 
   const fetchData = async () => {
-    if (!user) return;
+    setLoading(true);
+    let all: any[] = [];
+    
     try {
-      setLoading(true);
-      // 1. Obtener el Car del conductor
-      const carsRes: any = await client.graphql({
-        query: listCarsByUser,
-        variables: { userId: user.userId },
-      });
-      const car = carsRes?.data?.listCars?.items?.[0];
-      if (!car) return;
+      if (user?.userId) {
+        // 2. Obtener viajes completados reales desde RDS
+        const result = await getDriverTripHistory(user.userId);
+        if (result.trips && result.trips.length > 0) {
+            all = result.trips.filter((t) => t.status === 'completed').map(trip => ({
+                id: trip.id,
+                fareTotal: parseFloat(trip.price) || 0,
+                originLat: trip.origin_coords?.y ?? 0,
+                originLng: trip.origin_coords?.x ?? 0,
+                destLat: trip.destination_coords?.y ?? 0,
+                destLng: trip.destination_coords?.x ?? 0,
+                createdAt: trip.created_at,
+            }));
+            console.log(`[Analytics] REST: ${all.length} viajes completados cargados para analítica.`);
+        }
+      }
+    } catch (e) {
+      console.warn('[Analytics] Real data fetch failed:', e);
+    }
 
-      // 2. Últimas 50 órdenes completadas
-      const ordersRes: any = await client.graphql({
-        query: ordersByCarId,
-        variables: { carId: car.id, limit: 50 },
-      });
-      const all: any[] = (ordersRes?.data?.ordersByCarId?.items ?? []).filter(
-        (o: any) => o.status === 'COMPLETED',
-      );
-
+    try {
       // 3. Calcular estadísticas semanales (semana actual)
       const now = new Date();
       const weekStart = new Date(now);
@@ -93,6 +90,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
       const thisWeek = all.filter((o) => new Date(o.createdAt) >= weekStart);
       const stats = buildWeekStats(thisWeek, multiplier);
+      
       setWeekStats(stats);
       setTotalTrips(thisWeek.length);
       setTotalWeekEarnings(stats.reduce((s, d) => s + d.earnings, 0));
@@ -111,7 +109,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         setPeakHour(`${h12}:00 ${ampm}`);
       }
     } catch (e) {
-      console.warn('[Analytics] Error:', e);
+      console.error('[Analytics] Error processing stats:', e);
     } finally {
       setLoading(false);
     }
@@ -135,7 +133,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           accessibilityRole="button"
           accessibilityLabel="Cerrar analítica"
         >
-          <Icon name="chevron-back" size={24} color="#FFFFFF" />
+          <Icon name="chevron-back" size={24} color={C.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Analítica</Text>
         <View style={{ width: 44 }} />
@@ -143,7 +141,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
       {loading ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color="#FFFFFF" />
+          <ActivityIndicator size="large" color={C.textPrimary} />
           <Text style={styles.loadingText}>Calculando estadísticas...</Text>
         </View>
       ) : (
@@ -152,17 +150,17 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           {/* ─── KPI Cards ─── */}
           <View style={styles.kpiRow}>
             <View style={[styles.kpiCard, styles.kpiCardActive]}>
-              <Icon name="cash-outline" size={20} color="#FFFFFF" />
+              <Icon name="cash-outline" size={20} color={C.textPrimary} />
               <Text style={styles.kpiValue}>${todayEarnings.toFixed(2)}</Text>
               <Text style={styles.kpiLabel}>Hoy</Text>
             </View>
             <View style={styles.kpiCard}>
-              <Icon name="calendar-outline" size={20} color="#FFFFFF" />
+              <Icon name="calendar-outline" size={20} color={C.textPrimary} />
               <Text style={styles.kpiValue}>${totalWeekEarnings.toFixed(2)}</Text>
               <Text style={styles.kpiLabel}>Esta semana</Text>
             </View>
             <View style={styles.kpiCard}>
-              <Icon name="car-outline" size={20} color="#FFFFFF" />
+              <Icon name="car-outline" size={20} color={C.textPrimary} />
               <Text style={styles.kpiValue}>{totalTrips}</Text>
               <Text style={styles.kpiLabel}>Viajes</Text>
             </View>
@@ -170,7 +168,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           {/* ─── Multiplicador ─── */}
           <View style={styles.multiplierCard}>
-            <Icon name="trending-up-outline" size={18} color="#FFFFFF" />
+            <Icon name="trending-up-outline" size={18} color={C.textPrimary} />
             <Text style={styles.multiplierText}>
               Multiplicador activo:{' '}
               <Text style={styles.multiplierValue}>×{multiplier.toFixed(2)}</Text>
@@ -193,27 +191,33 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           <View style={styles.barsCard}>
             {weekStats.map((day, i) => {
               const isToday = i === today;
+              const isSelected = i === selectedDayIndex;
               const ratio = day.earnings / maxEarnings;
               return (
-                <View key={day.label} style={styles.barCol}>
-                  <Text style={styles.barAmount}>
-                    {day.earnings > 0 ? `$${day.earnings.toFixed(0)}` : ''}
+                <TouchableOpacity 
+                   key={day.label} 
+                   style={styles.barCol}
+                   onPress={() => setSelectedDayIndex(i)}
+                   activeOpacity={0.8}
+                >
+                  <Text style={[styles.barAmount, isSelected && styles.barAmountSelected]}>
+                    {isSelected ? `$${day.earnings.toFixed(0)}` : (day.earnings > 20 ? `$${day.earnings.toFixed(0)}` : '')}
                   </Text>
                   <View style={styles.barTrack}>
                     <View
                       style={[
                         styles.barFill,
-                        { height: `${Math.round(ratio * 100)}%` },
-                        isToday && styles.barFillToday,
+                        { height: `${Math.round(ratio * 92) + 8}%` },
+                        isSelected ? styles.barFillSelected : (isToday ? styles.barFillToday : styles.barFillDefault),
                         day.earnings === 0 && styles.barFillEmpty,
                       ]}
                     />
                   </View>
-                  <Text style={[styles.barLabel, isToday && styles.barLabelToday]}>
+                  <Text style={[styles.barLabel, (isSelected || isToday) && styles.barLabelActive]}>
                     {day.label}
                   </Text>
                   {isToday && <View style={styles.todayDot} />}
-                </View>
+                </TouchableOpacity>
               );
             })}
           </View>
@@ -221,25 +225,33 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           {/* ─── Trips por día ─── */}
           <Text style={styles.sectionTitle}>VIAJES POR DÍA</Text>
           <View style={styles.tripsCard}>
-            {weekStats.map((day, i) => (
-              <View key={day.label} style={styles.tripRow}>
-                <Text style={[styles.tripDay, i === today && styles.tripDayToday]}>
-                  {day.label}
-                </Text>
-                <View style={styles.tripBarTrack}>
-                  <View
-                    style={[
-                      styles.tripBarFill,
-                      {
-                        width: `${day.trips > 0 ? Math.min((day.trips / Math.max(...weekStats.map((d) => d.trips), 1)) * 100, 100) : 0}%`,
-                      },
-                      i === today && styles.tripBarFillToday,
-                    ]}
-                  />
-                </View>
-                <Text style={styles.tripCount}>{day.trips}</Text>
-              </View>
-            ))}
+            {weekStats.map((day, i) => {
+              const isSelected = i === selectedDayIndex;
+              return (
+                <TouchableOpacity 
+                  key={day.label} 
+                  style={[styles.tripRow, isSelected && styles.tripRowSelected]}
+                  onPress={() => setSelectedDayIndex(i)}
+                  activeOpacity={0.9}
+                >
+                  <Text style={[styles.tripDay, i === today && styles.tripDayToday, isSelected && styles.tripDaySelected]}>
+                    {day.label}
+                  </Text>
+                  <View style={styles.tripBarTrack}>
+                    <View
+                      style={[
+                        styles.tripBarFill,
+                        {
+                          width: `${day.trips > 0 ? Math.min((day.trips / Math.max(...weekStats.map((d) => d.trips), 1)) * 100, 100) : 1}%`,
+                        },
+                        isSelected ? styles.tripBarFillSelected : (i === today ? styles.tripBarFillToday : styles.tripBarFillDefault),
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.tripCount, isSelected && styles.tripCountSelected]}>{day.trips}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <View style={{ height: 32 }} />
@@ -250,7 +262,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000000' },
+  container: { flex: 1, backgroundColor: C.bgPrimary },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -258,34 +270,34 @@ const styles = StyleSheet.create({
     paddingTop: 52,
     paddingBottom: 16,
     paddingHorizontal: 16,
-    backgroundColor: '#111111',
+    backgroundColor: C.bgPrimary,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E1E1E',
+    borderBottomColor: C.border,
   },
   backBtn: {
     width: 36, height: 36, borderRadius: 18,
-    backgroundColor: '#1A1A1A', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: C.bgCardLight, alignItems: 'center', justifyContent: 'center',
   },
-  headerTitle: { color: '#FFFFFF', ...T.h3 },
+  headerTitle: { color: C.textPrimary, ...T.h3 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  loadingText: { color: '#6B6B6B', fontSize: 14 },
+  loadingText: { color: C.textSecond, fontSize: 14 },
   scroll: { padding: 20 },
   // KPI
   kpiRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
   kpiCard: {
-    flex: 1, backgroundColor: '#1C1C1E', borderRadius: 16, padding: 16,
+    flex: 1, backgroundColor: C.bgSecondary, borderRadius: 16, padding: 16,
     alignItems: 'center', gap: 6,
   },
-  kpiCardActive: { backgroundColor: '#2C2C2E' },
-  kpiValue: { color: '#FFFFFF', ...T.h3, fontSize: 18 },
-  kpiLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
+  kpiCardActive: { backgroundColor: C.bgCardLight },
+  kpiValue: { color: C.textPrimary, ...T.h3, fontSize: 18 },
+  kpiLabel: { color: C.textSecond, ...T.label, fontSize: 10 },
   // Multiplier
   multiplierCard: {
     flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#1C1C1E', borderRadius: 14, padding: 14, marginBottom: 12,
+    backgroundColor: C.bgSecondary, borderRadius: 14, padding: 14, marginBottom: 12,
   },
-  multiplierText: { color: '#AEAEB2', ...T.body, fontSize: 13 },
-  multiplierValue: { color: '#FFFFFF', ...T.h3, fontSize: 15 },
+  multiplierText: { color: C.textSecond, ...T.body, fontSize: 13 },
+  multiplierValue: { color: C.textPrimary, ...T.h3, fontSize: 15 },
   // Peak
   peakCard: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
@@ -296,40 +308,52 @@ const styles = StyleSheet.create({
   peakValue: { color: '#38bdf8', ...T.h2, fontSize: 18 },
   // Bars
   sectionTitle: {
-    color: '#3A3A3A', fontSize: 10, fontWeight: '700',
+    color: C.textSecond, fontSize: 10, fontWeight: '700',
     letterSpacing: 1.2, marginBottom: 12, marginLeft: 2,
   },
   barsCard: {
-    backgroundColor: '#111111', borderRadius: 18, borderWidth: 1,
-    borderColor: '#1E1E1E', padding: 16, flexDirection: 'row',
+    backgroundColor: C.bgSecondary, borderRadius: 18, borderWidth: 1,
+    borderColor: C.border, padding: 16, flexDirection: 'row',
     alignItems: 'flex-end', justifyContent: 'space-around',
-    height: 160, marginBottom: 20,
+    height: 180, marginBottom: 20,
   },
   barCol: { alignItems: 'center', flex: 1, height: '100%', justifyContent: 'flex-end', gap: 4 },
-  barAmount: { color: '#6B6B6B', fontSize: 8, fontWeight: '700' },
+  barAmount: { color: C.textSecond, fontSize: 8, fontWeight: '700', marginBottom: 2 },
+  barAmountSelected: { color: C.textPrimary, fontSize: 10, fontWeight: '800' },
   barTrack: {
-    width: 22, height: 90, backgroundColor: '#1A1A1A',
-    borderRadius: 4, overflow: 'hidden', justifyContent: 'flex-end',
+    width: 28, height: 100, backgroundColor: C.border,
+    borderRadius: 6, overflow: 'hidden', justifyContent: 'flex-end',
   },
-  barFill: { width: '100%', backgroundColor: '#2C2C2E', borderRadius: 4, minHeight: 4 },
-  barFillToday: { backgroundColor: '#FFFFFF' },
-  barFillEmpty: { backgroundColor: '#1C1C1E' },
-  barLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
-  barLabelToday: { color: '#FFFFFF' },
-  todayDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#FFFFFF' },
+  barFill: { width: '100%', borderRadius: 6, minHeight: 6 },
+  barFillDefault: { backgroundColor: C.textSecond },
+  barFillToday: { backgroundColor: C.textPrimary },
+  barFillSelected: { backgroundColor: C.gold },
+  barFillEmpty: { backgroundColor: 'transparent' },
+  barLabel: { color: C.textSecond, ...T.label, fontSize: 10, marginTop: 4 },
+  barLabelActive: { color: C.textPrimary, fontWeight: '800' },
+  todayDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: C.textPrimary, marginTop: 2 },
+  
   // Trips horizontal bars
   tripsCard: {
-    backgroundColor: '#111111', borderRadius: 18, borderWidth: 1,
-    borderColor: '#1E1E1E', padding: 16, gap: 10, marginBottom: 20,
+    backgroundColor: C.bgSecondary, borderRadius: 18, borderWidth: 1,
+    borderColor: C.border, padding: 12, gap: 4, marginBottom: 20,
   },
-  tripRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  tripDay: { color: '#6B6B6B', fontSize: 12, fontWeight: '600', width: 28 },
-  tripDayToday: { color: '#F5C518' },
+  tripRow: { 
+    flexDirection: 'row', alignItems: 'center', gap: 10, 
+    paddingVertical: 8, paddingHorizontal: 8, borderRadius: 10 
+  },
+  tripRowSelected: { backgroundColor: C.bgCardLight },
+  tripDay: { color: C.textSecond, fontSize: 12, fontWeight: '600', width: 32 },
+  tripDayToday: { color: C.textPrimary },
+  tripDaySelected: { color: '#38bdf8', fontWeight: '800' },
   tripBarTrack: {
-    flex: 1, height: 8, backgroundColor: '#1A1A1A',
-    borderRadius: 4, overflow: 'hidden',
+    flex: 1, height: 6, backgroundColor: C.border,
+    borderRadius: 3, overflow: 'hidden',
   },
-  tripBarFill: { height: '100%', backgroundColor: '#2A3A5A', borderRadius: 4, minWidth: 4 },
-  tripBarFillToday: { backgroundColor: '#38bdf8' },
-  tripCount: { color: '#6B6B6B', fontSize: 12, fontWeight: '700', width: 22, textAlign: 'right' },
+  tripBarFill: { height: '100%', borderRadius: 3, minWidth: 4 },
+  tripBarFillDefault: { backgroundColor: C.textSecond },
+  tripBarFillToday: { backgroundColor: C.textPrimary },
+  tripBarFillSelected: { backgroundColor: '#38bdf8' },
+  tripCount: { color: C.textSecond, fontSize: 12, fontWeight: '700', width: 22, textAlign: 'right' },
+  tripCountSelected: { color: C.textPrimary },
 });

@@ -181,7 +181,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         accessible={false}
                         importantForAccessibility="no"
                     >
-                        <Icon name="person" size={14} color="#FFFFFF" />
+                        <Icon name="person" size={14} color={C.textMuted} />
                     </View>
                 )}
                 <View
@@ -215,7 +215,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     accessibilityLabel="Cerrar chat"
                     accessibilityHint="Regresa a la pantalla anterior"
                 >
-                    <Icon name="chevron-back" size={24} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={24} color={C.textPrimary} />
                 </TouchableOpacity>
                 <View style={styles.headerCenter} accessible accessibilityRole="header">
                     <Text style={styles.headerTitle}>Chat del Viaje</Text>
@@ -224,7 +224,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         accessible
                         accessibilityLabel="Cifrado extremo a extremo AES-256"
                     >
-                        <Icon name="lock-closed" size={10} color="#FFFFFF" importantForAccessibility="no" />
+                        <Icon name="lock-closed" size={10} color={C.success} importantForAccessibility="no" />
                         <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
                     </View>
                 </View>
@@ -238,7 +238,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                     accessibilityHint="Activa o desactiva la traducción de mensajes del pasajero"
                     accessibilityState={{ checked: translationEnabled }}
                 >
-                    <Icon name="language" size={18} color={translationEnabled ? '#1C1C1E' : '#FFFFFF'} />
+                    <Icon name="language" size={18} color={translationEnabled ? C.textOnGold : C.textPrimary} />
                 </TouchableOpacity>
             </View>
 
@@ -267,7 +267,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                             accessibilityLabel="Sin mensajes aún. Los mensajes están cifrados extremo a extremo y solo tú y el pasajero pueden leerlos."
                         >
                             <View style={styles.emptyIcon} importantForAccessibility="no">
-                                <Icon name="chatbubbles-outline" size={36} color="#FFFFFF" />
+                                <Icon name="chatbubbles-outline" size={36} color={C.textMuted} />
                             </View>
                             <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
                             <Text style={styles.emptySubtitle}>
@@ -310,11 +310,11 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         {sending ? (
                             <ActivityIndicator
                                 size="small"
-                                color="#FFFFFF"
+                                color={C.textOnGold}
                                 accessibilityLabel="Enviando mensaje"
                             />
                         ) : (
-                            <Icon name="send" size={20} color="#111111" importantForAccessibility="no" />
+                            <Icon name="send" size={20} color={(!inputText.trim() || sending) ? C.textMuted : C.textOnGold} importantForAccessibility="no" />
                         )}
                     </TouchableOpacity>
                 </View>
@@ -326,15 +326,15 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: C.bgSecondary,
     },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#111111',
+        backgroundColor: C.bgPrimary,
         borderBottomWidth: 1,
-        borderBottomColor: '#1E1E1E',
+        borderBottomColor: C.border,
         paddingTop: 52,
         paddingBottom: 16,
         paddingHorizontal: 16,
@@ -343,7 +343,7 @@ const styles = StyleSheet.create({
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCardLight,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     headerTitle: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.h3,
         marginBottom: 4,
     },
@@ -359,13 +359,13 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        backgroundColor: 'rgba(255,255,255,0.05)',
+        backgroundColor: 'rgba(52,199,89,0.1)',
         paddingHorizontal: 8,
         paddingVertical: 3,
         borderRadius: 8,
     },
     encryptedBadgeText: {
-        color: '#AEAEB2',
+        color: C.success,
         ...T.label,
         fontSize: 10,
         letterSpacing: 0.5,
@@ -392,19 +392,19 @@ const styles = StyleSheet.create({
         width: 72,
         height: 72,
         borderRadius: 36,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCardLight,
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 16,
     },
     emptyTitle: {
-        color: '#1C1C1E',
+        color: C.textPrimary,
         fontSize: 18,
         fontWeight: '700',
         marginBottom: 8,
     },
     emptySubtitle: {
-        color: '#636366',
+        color: C.textSecond,
         fontSize: 13,
         textAlign: 'center',
         lineHeight: 20,
@@ -425,7 +425,7 @@ const styles = StyleSheet.create({
         width: 28,
         height: 28,
         borderRadius: 14,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCardLight,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -436,26 +436,28 @@ const styles = StyleSheet.create({
         borderRadius: 18,
     },
     bubbleMine: {
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.gold,
         borderBottomRightRadius: 4,
     },
     bubbleTheirs: {
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgPrimary,
         borderBottomLeftRadius: 4,
+        borderWidth: 1,
+        borderColor: C.border,
     },
     bubbleTextMine: {
-        color: '#FFFFFF',
+        color: C.textOnGold,
         fontSize: 15,
         fontWeight: '500',
         lineHeight: 21,
     },
     bubbleTextTheirs: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.body,
         lineHeight: 21,
     },
     bubbleTime: {
-        color: 'rgba(255,255,255,0.4)',
+        color: C.textMuted,
         fontSize: 10,
         fontWeight: '600',
         marginTop: 4,
@@ -467,31 +469,31 @@ const styles = StyleSheet.create({
         gap: 12,
         paddingHorizontal: 16,
         paddingVertical: 12,
-        backgroundColor: '#111111',
+        backgroundColor: C.bgPrimary,
         borderTopWidth: 1,
-        borderTopColor: '#1E1E1E',
+        borderTopColor: C.border,
     },
     input: {
         flex: 1,
         minHeight: 44,
         maxHeight: 120,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCardLight,
         borderRadius: 22,
         paddingHorizontal: 18,
         paddingVertical: 12,
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.body,
     },
     sendBtn: {
         width: 44,
         height: 44,
         borderRadius: 22,
-        backgroundColor: '#FFFFFF',
+        backgroundColor: C.gold,
         alignItems: 'center',
         justifyContent: 'center',
     },
     sendBtnDisabled: {
-        backgroundColor: '#E5E5EA',
+        backgroundColor: C.bgCardLight,
         shadowOpacity: 0,
         elevation: 0,
     },
@@ -500,12 +502,12 @@ const styles = StyleSheet.create({
         width: 40,
         height: 40,
         borderRadius: 20,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCardLight,
         alignItems: 'center',
         justifyContent: 'center',
     },
     translateBtnActive: {
-        backgroundColor: '#FFFFFF',
+        backgroundColor: C.gold,
     },
     translatedText: {
         color: '#636366',

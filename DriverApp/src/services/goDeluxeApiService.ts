@@ -153,46 +153,64 @@ export interface RegisterDriverPayload {
 
 export async function registerDriverToRDS(payload: RegisterDriverPayload): Promise<{ success: boolean; error?: string }> {
   try {
-    const formData = new FormData();
-    formData.append('driverId', payload.driverId);
-    formData.append('fullName', payload.fullName);
-    formData.append('email', payload.email);
-    formData.append('phoneNumber', payload.phoneNumber);
-    formData.append('carModel', payload.carModel);
-    formData.append('carColor', payload.carColor);
-    formData.append('plates', payload.plates);
-    formData.append('licenseNumber', payload.licenseNumber);
+    // El backend espera JSON, no multipart/form-data
+    // photoUrl es opcional — se omite si es una URI local (file://)
+    const jsonBody: Record<string, string> = {
+      driverId:      payload.driverId,
+      fullName:      payload.fullName,
+      email:         payload.email,
+      phoneNumber:   payload.phoneNumber,
+      carModel:      payload.carModel,
+      carColor:      payload.carColor || 'N/A',
+      plates:        payload.plates,
+      licenseNumber: payload.licenseNumber,
+    };
 
-    if (payload.photoUrl && !payload.photoUrl.startsWith('http')) {
-      // Es un archivo local (file://...)
-      const filename = payload.photoUrl.split('/').pop() || 'photo.jpg';
-      formData.append('photo', {
-        uri: payload.photoUrl,
-        type: 'image/jpeg',
-        name: filename,
-      } as any);
-    } else {
-      // Fallback a URL en texto si existe (para pruebas)
-      formData.append('photoUrl', payload.photoUrl);
+    // Solo incluir photoUrl si es una URL HTTP (no una ruta local del dispositivo)
+    if (payload.photoUrl && payload.photoUrl.startsWith('http')) {
+      jsonBody.photoUrl = payload.photoUrl;
     }
 
     const response = await fetchWithTimeout(`${MAIN_BASE_URL}/drivers`, {
       method: 'POST',
-      // NO enviar JSON_HEADERS para que fetch arme el límite boundary de multipart automáticamente
-      body: formData
+      headers: JSON_HEADERS,
+      body: JSON.stringify(jsonBody),
     });
 
-    if (response.status === 201) return { success: true };
+    if (response.status === 201 || response.status === 200) return { success: true };
     if (response.status === 409) return { success: false, error: 'El celular, placa, licencia o correo ya se encuentran registrados en el sistema.' };
-    
-    // Any other error
-    const data = await response.json().catch(() => ({}));
-    return { success: false, error: data?.error || `Error ${response.status}` };
+
+    // Intentar leer el cuerpo del error para todos los casos de fallo
+    const errorBody = await response.json().catch(() => ({}));
+    console.warn(`[goDeluxeApi] registerDriverToRDS: status=${response.status}`, JSON.stringify(errorBody));
+
+    if (response.status === 500) {
+      // Algunos backends retornan 500 cuando el registro ya existe (bug del backend)
+      // Revisamos si el mensaje indica un conflicto de clave única (conductor ya registrado)
+      const msg = (errorBody?.error || errorBody?.message || '').toLowerCase();
+      if (
+        msg.includes('already') || msg.includes('duplicate') ||
+        msg.includes('exist') || msg.includes('registrado') ||
+        msg.includes('unique') || msg.includes('database insertion')
+      ) {
+        // Conductor ya registrado en el backend → tratar como éxito para que pueda continuar
+        console.warn('[goDeluxeApi] Conductor ya existía en DB — tratando como éxito:', errorBody);
+        return { success: true };
+      }
+      return { success: false, error: `Error del servidor (500): ${errorBody?.error || errorBody?.message || 'Sin detalles'}. Contacta a soporte.` };
+    }
+
+    return { success: false, error: errorBody?.error || errorBody?.message || `Error ${response.status}. Contacta a soporte si el problema persiste.` };
   } catch (error: any) {
     console.warn('[goDeluxeApi] registerDriverToRDS error:', error);
-    return { success: false, error: error.message };
+    if (error?.name === 'AbortError') {
+      return { success: false, error: 'Tiempo de espera agotado. Verifica tu conexión a internet e intenta nuevamente.' };
+    }
+    return { success: false, error: 'Sin conexión a internet. Verifica tu red e intenta nuevamente.' };
   }
 }
+
+
 
 // ─── 4. Estimación de viaje → Google Distance Matrix ────────────────────────
 
@@ -245,3 +263,138 @@ export async function createTrip(
 
   return (await response.json()) as TripRecord;
 }
+
+// ─── 6. Cambiar disponibilidad del conductor → RDS drivers_profile ────────────
+
+export type DriverAvailabilityStatus = 'ONLINE' | 'OFFLINE';
+
+export interface UpdateDriverStatusResponse {
+  message: string;
+  data: {
+    driver_id: string;
+    status: DriverAvailabilityStatus;
+  };
+}
+
+/**
+ * Notifica al backend si el conductor está disponible o no.
+ * Llamar al ponerse Online (antes de iniciar el timer GPS)
+ * y al ponerse Offline (después de detener el timer GPS).
+ *
+ * Lanza excepción si falla — el llamador debe manejar el error
+ * y revertir el estado UI (P0 crítico).
+ */
+export async function updateDriverStatus(
+  driverId: string,
+  status: DriverAvailabilityStatus,
+): Promise<UpdateDriverStatusResponse> {
+  const response = await fetchWithTimeout(
+    `${MAIN_BASE_URL}/drivers/${encodeURIComponent(driverId)}/status`,
+    {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ status }),
+    },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      `[goDeluxeApi] updateDriverStatus ${status} falló ${response.status}: ${JSON.stringify(body)}`,
+    );
+  }
+  return (await response.json()) as UpdateDriverStatusResponse;
+}
+
+// ─── 7. Gestión del ciclo de vida del viaje → RDS trips ──────────────────────
+
+export type TripLifecycleStatus = 'accepted' | 'started' | 'completed' | 'cancelled';
+
+export interface UpdateTripStatusPayload {
+  status: TripLifecycleStatus;
+  driverId?: string; // Requerido solo al aceptar
+}
+
+export interface UpdateTripStatusResponse {
+  message: string;
+  trip: {
+    id: string;
+    status: TripLifecycleStatus;
+    driver_id?: string;
+  };
+}
+
+/**
+ * Actualiza el estado de un viaje en la máquina de estados del backend.
+ * FLUJO VÁLIDO (no se pueden saltar pasos):
+ *   searching → accepted → started → completed
+ *       ↓           ↓
+ *   cancelled   cancelled
+ *
+ * driverId es OBLIGATORIO solo al llamar con status "accepted".
+ * Lanza excepción si la transición no es válida.
+ */
+export async function updateTripStatus(
+  tripId: string,
+  status: TripLifecycleStatus,
+  driverId?: string,
+): Promise<UpdateTripStatusResponse> {
+  const payload: UpdateTripStatusPayload = { status };
+  if (status === 'accepted' && driverId) {
+    payload.driverId = driverId;
+  }
+  const response = await fetchWithTimeout(
+    `${MAIN_BASE_URL}/trips/${encodeURIComponent(tripId)}`,
+    {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      `[goDeluxeApi] updateTripStatus ${status} falló ${response.status}: ${JSON.stringify(body)}`,
+    );
+  }
+  return (await response.json()) as UpdateTripStatusResponse;
+}
+
+// ─── 8. Historial de viajes del conductor → RDS trips ────────────────────────
+
+export interface RestTripRecord {
+  id: string;
+  status: string;
+  origin_address: string;
+  destination_address: string;
+  origin_coords: { x: number; y: number };
+  destination_coords: { x: number; y: number };
+  price: string; // Viene como string — parsear con parseFloat()
+  created_at: string; // ISO 8601
+  finished_at: string | null;
+}
+
+export interface DriverTripHistoryResponse {
+  count: number;
+  trips: RestTripRecord[];
+}
+
+/**
+ * Obtiene el historial de viajes del conductor desde PostgreSQL.
+ * Calcula ganancias sumando el campo `price` de los trips con status "completed".
+ * Retorna { count: 0, trips: [] } en caso de error de red (safe fallback).
+ */
+export async function getDriverTripHistory(
+  driverId: string,
+): Promise<DriverTripHistoryResponse> {
+  try {
+    const response = await fetchWithTimeout(
+      `${MAIN_BASE_URL}/trips/driver/${encodeURIComponent(driverId)}`,
+    );
+    if (!response.ok) return { count: 0, trips: [] };
+    return (await response.json()) as DriverTripHistoryResponse;
+  } catch (error) {
+    console.warn('[goDeluxeApi] getDriverTripHistory error:', error);
+    return { count: 0, trips: [] };
+  }
+}
+

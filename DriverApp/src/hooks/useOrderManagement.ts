@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import { Alert } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
@@ -9,6 +9,11 @@ import {
   getOrder,
 } from '../services/restOrderService';
 import { registerTripInRDS } from '../services/restOrderService';
+import {
+  reportDriverLocation,
+  updateDriverStatus,
+  updateTripStatus,
+} from '../services/goDeluxeApiService';
 import { client } from '../services/amplifyConfig';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
@@ -16,6 +21,7 @@ import { Car, Order } from '../types';
 import { useOrderStore } from '../store/useOrderStore';
 import { isSimulatedOrder, maybeInjectSimulatedOrder } from './orderSimulationUtils';
 import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
+import { APP_CONFIG } from '../config/appConfig';
 
 /** Radio máximo en km — el conductor solo ve órdenes dentro de este radio.
  *  20 km cubre cualquier ciudad de México sin captar viajes de otra ciudad.
@@ -36,9 +42,11 @@ interface UseOrderManagementProps {
     clearTravelInfo: () => void;
     /** Ubicación actual del conductor — usada para el filtro geográfico */
     driverLocation?: DriverPosition | null;
+    /** UUID de Cognito (driverId) — usado para llamadas REST al backend */
+    driverId?: string;
 }
 
-export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfoDistance, clearTravelInfo, driverLocation }: UseOrderManagementProps) {
+export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfoDistance, clearTravelInfo, driverLocation, driverId }: UseOrderManagementProps) {
     const {
         driverStatus,
         setDriverStatus,
@@ -54,9 +62,41 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         isTogglingAvailability,
         setIsTogglingAvailability,
         setRestTripId,
+        restTripId,
     } = useOrderStore();
 
     const isOnline = driverStatus !== 'OFFLINE';
+
+    // ── Timer GPS (30 segundos) ─────────────────────────────────────────────────
+    const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const driverLocationRef = useRef(driverLocation);
+    driverLocationRef.current = driverLocation;
+
+    const startGpsTimer = useCallback(() => {
+        if (gpsIntervalRef.current) return; // ya corriendo
+        gpsIntervalRef.current = setInterval(() => {
+            if (!driverId || !driverLocationRef.current) return;
+            void reportDriverLocation(
+                driverId,
+                driverLocationRef.current.latitude,
+                driverLocationRef.current.longitude,
+            );
+        }, APP_CONFIG.REST_API.LOCATION_REPORT_INTERVAL_MS);
+        console.log('[useOrderManagement] Timer GPS iniciado (30s)');
+    }, [driverId]);
+
+    const stopGpsTimer = useCallback(() => {
+        if (gpsIntervalRef.current) {
+            clearInterval(gpsIntervalRef.current);
+            gpsIntervalRef.current = null;
+            console.log('[useOrderManagement] Timer GPS detenido');
+        }
+    }, []);
+
+    // Limpiar el timer al desmontar el componente
+    useEffect(() => {
+        return () => stopGpsTimer();
+    }, [stopGpsTimer]);
 
     // ── Estado de red para forzar reconexiones ─────────────────────────────────
     const [isNetworkConnected, setIsNetworkConnected] = useState<boolean>(true);
@@ -149,18 +189,35 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         }
 
         try {
+            // ─── 1. Notificar disponibilidad al backend REST ───────────────────
+            if (driverId) {
+                try {
+                    await updateDriverStatus(driverId, nextActive ? 'ONLINE' : 'OFFLINE');
+                    console.log(`[useOrderManagement] Backend REST: conductor ${nextActive ? 'ONLINE' : 'OFFLINE'}`);
+                } catch (restErr) {
+                    // Non-blocking: Amplify maneja el estado igualmente
+                    console.warn('[useOrderManagement] updateDriverStatus REST falló (continuando con Amplify):', restErr);
+                }
+            }
+
+            // ─── 2. Actualizar Amplify (compatibilidad) ───────────────────────
             const updatedCar = await updateDriverCar({ id: car.id, isAvailable: nextActive });
             if (updatedCar) setCar(updatedCar);
 
+            // ─── 3. Gestionar timer GPS ───────────────────────────────────────
             if (nextActive) {
+                startGpsTimer();
                 await fetchNewOrders();
             } else {
+                stopGpsTimer();
                 setActiveOrder(null);
             }
         } catch (error) {
             console.warn('Error toggling availability', error);
             setCar(previousCar);
             setDriverStatus(previousStatus);
+            // Asegurar que el timer no quede huérfano
+            if (!nextActive) stopGpsTimer();
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -179,8 +236,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 const acceptedOrder = { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
                 setActiveOrder(acceptedOrder as any);
                 clearTravelInfo();
-                setOrdersQueue([]);  // limpiar toda la cola: conductor ocupado
-                void enterDrivingMode(); // 🔕 activar modo conducción
+                setOrdersQueue([]);
+                void enterDrivingMode();
                 setDriverStatus('PICKING_UP_CLIENT');
                 return;
             }
@@ -199,14 +256,22 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             const acceptedOrder = accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
             setActiveOrder(acceptedOrder);
 
-            // ── Registrar viaje en RDS (nueva infra) y guardar UUID ──────────────
+            // ── Registrar viaje en RDS y guardar UUID ──────────────────────────
             registerTripInRDS(acceptedOrder as Order).then((trip) => {
-                if (trip?.tripId) setRestTripId(trip.tripId);
-            }).catch(() => {/* fallo silencioso — Amplify capta el estado */});
+                if (trip?.tripId) {
+                    setRestTripId(trip.tripId);
+                    // ── Notificar aceptación al backend REST ───────────────────
+                    if (driverId) {
+                        void updateTripStatus(trip.tripId, 'accepted', driverId)
+                            .then(() => console.log('[handleAccept] REST: viaje accepted', trip.tripId))
+                            .catch((e) => console.warn('[handleAccept] REST updateTripStatus failed:', e));
+                    }
+                }
+            }).catch(() => {/* fallo silencioso */});
 
             clearTravelInfo();
-            setOrdersQueue([]);  // limpiar toda la cola: conductor ya no disponible
-            void enterDrivingMode(); // 🔕 activar modo conducción
+            setOrdersQueue([]);
+            void enterDrivingMode();
             setDriverStatus('PICKING_UP_CLIENT');
         } catch (error) {
             console.warn('Error accepting order', error);
@@ -220,9 +285,13 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     const markOrderStarted = async () => {
         if (!activeOrder) return;
         try {
-            // El backend actual no tiene 'STARTED', seguimos en 'ACCEPTED'
-            // pero podríamos manejar un sub-estado local si fuera necesario.
-            setDriverStatus('STARTED'); 
+            setDriverStatus('STARTED');
+            // ── Notificar al backend REST ──────────────────────────────────────
+            if (restTripId) {
+                void updateTripStatus(restTripId, 'started')
+                    .then(() => console.log('[markOrderStarted] REST: viaje started', restTripId))
+                    .catch((e) => console.warn('[markOrderStarted] REST failed:', e));
+            }
         } catch (error) {
             console.warn('Error marking started', error);
         }
@@ -243,21 +312,30 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 setTotalEarnings((prev) => prev + completedFare);
                 setCompletedOrder({ ...finishedOrder, fareTotal: completedFare } as any);
                 setActiveOrder(null);
-                void exitDrivingMode(); // 🔔 restaurar notificaciones
-                setDriverStatus('OFFLINE'); 
+                void exitDrivingMode();
+                setDriverStatus('OFFLINE');
                 clearTravelInfo();
                 return;
+            }
+
+            // ── Notificar completado al backend REST (primero, antes del UI) ──
+            if (restTripId) {
+                try {
+                    await updateTripStatus(restTripId, 'completed');
+                    console.log('[markOrderCompleted] REST: viaje completed', restTripId);
+                } catch (e) {
+                    console.warn('[markOrderCompleted] REST failed (continuando con Amplify):', e);
+                }
             }
 
             const finishedOrder = await updateOrderData({ id: activeOrder.id, status: 'COMPLETED' });
             await updateDriverCar({ id: car.id, orderID: null });
             
             setTotalEarnings((prev) => prev + completedFare);
-
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
             setActiveOrder(null);
-            setRestTripId(null); // limpiar UUID de RDS al completar
-            void exitDrivingMode(); // 🔔 restaurar notificaciones
+            setRestTripId(null);
+            void exitDrivingMode();
             setDriverStatus('OFFLINE');
             clearTravelInfo();
         } catch (error) {
@@ -276,19 +354,29 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         try {
             if (isSimulatedOrder(activeOrder.id)) {
                 setActiveOrder(null);
-                void exitDrivingMode(); // 🔔 restaurar notificaciones
+                void exitDrivingMode();
                 setDriverStatus('ONLINE');
                 clearTravelInfo();
                 void fetchNewOrders();
                 return;
             }
 
+            // ── Notificar cancelación al backend REST ──────────────────────────
+            if (restTripId) {
+                try {
+                    await updateTripStatus(restTripId, 'cancelled');
+                    console.log('[handleCancelTrip] REST: viaje cancelled', restTripId);
+                } catch (e) {
+                    console.warn('[handleCancelTrip] REST failed (continuando con Amplify):', e);
+                }
+            }
+
             await updateOrderData({ id: activeOrder.id, status: 'CANCELLED' });
             await updateDriverCar({ id: car.id, orderID: null });
             
             setActiveOrder(null);
-            setRestTripId(null); // limpiar UUID de RDS al cancelar
-            void exitDrivingMode(); // 🔔 restaurar notificaciones
+            setRestTripId(null);
+            void exitDrivingMode();
             setDriverStatus('ONLINE');
             clearTravelInfo();
             void fetchNewOrders();

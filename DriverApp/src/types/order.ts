@@ -39,6 +39,9 @@ export interface Order {
   originLng: number;
   destLat: number;
   destLng: number;
+  /** Direcciones legibles opcionales */
+  originAddress?: string | null;
+  destAddress?: string | null;
   /** Preferencias del pasajero — opcional para compatibilidad con órdenes antiguas */
   preferences?: PassengerPreference[] | null;
   /** Idioma preferido del pasajero para traducción de chat */

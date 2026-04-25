@@ -11,6 +11,7 @@ import { DriverAccount, Order } from '../types';
 import ChatScreen from './ChatScreen';
 
 import { useDriverStore } from '../store/useDriverStore';
+import { C } from '../theme/colors';
 
 interface Props {
     activeOrder?: Order | null;
@@ -28,7 +29,7 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
             <View style={styles.header}>
                 {onBack && (
                     <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Icon name="arrow-left" size={22} color="#FFFFFF" />
+                        <Icon name="arrow-left" size={22} color={C.textPrimary} />
                     </TouchableOpacity>
                 )}
                 <Text style={styles.title}>Mensajes</Text>
@@ -95,12 +96,12 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#0A0A0A',
+        backgroundColor: C.bgPrimary,
     },
     header: {
-        backgroundColor: '#111111',
+        backgroundColor: C.bgPrimary,
         borderBottomWidth: 1,
-        borderBottomColor: '#2A2A2A',
+        borderBottomColor: C.border,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -112,7 +113,7 @@ const styles = StyleSheet.create({
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: C.bgCardLight,
         alignItems: 'center',
         justifyContent: 'center',
     },
@@ -120,13 +121,13 @@ const styles = StyleSheet.create({
         width: 36,
     },
     title: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         fontSize: 18,
         fontWeight: '800',
     },
     activeCard: {
         margin: 16,
-        backgroundColor: '#111111',
+        backgroundColor: C.bgSecondary,
         borderRadius: 18,
         padding: 16,
         flexDirection: 'row',
@@ -157,13 +158,13 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
     },
     activeCardTitle: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         fontSize: 15,
         fontWeight: '700',
         marginBottom: 4,
     },
     activeCardSub: {
-        color: '#6B6B6B',
+        color: C.textSecond,
         fontSize: 13,
     },
     activeCardRight: {
@@ -195,13 +196,13 @@ const styles = StyleSheet.create({
         marginBottom: 20,
     },
     emptyTitle: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         fontSize: 20,
         fontWeight: '800',
         marginBottom: 10,
     },
     emptySubtitle: {
-        color: '#6B6B6B',
+        color: C.textSecond,
         fontSize: 14,
         textAlign: 'center',
         lineHeight: 22,

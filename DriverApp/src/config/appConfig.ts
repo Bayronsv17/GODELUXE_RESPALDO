@@ -16,8 +16,8 @@ export const APP_CONFIG = {
     },
     LOCATION: {
         DEFAULT_REGION: {
-            latitude: 37.7749,
-            longitude: -122.4194,
+            latitude: 21.5039,
+            longitude: -104.8947,
             latitudeDelta: 0.04,
             longitudeDelta: 0.04,
         },
@@ -38,6 +38,6 @@ export const APP_CONFIG = {
     ORDERS: {
         ALLOW_MANUAL_COMPLETE_WHEN_STARTED: true,
         // Keep disabled in production; enables fake trips only for local demos.
-        ALLOW_SIMULATED_ORDERS: false,
+        ALLOW_SIMULATED_ORDERS: true,
     },
 };

@@ -12,6 +12,7 @@ import {
   Easing,
   Alert,
   Linking,
+  Modal,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +20,7 @@ import MapView, { Marker, Polygon, PROVIDER_GOOGLE, Region } from 'react-native-
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
+import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
@@ -26,18 +28,27 @@ import { client } from '../services/amplifyConfig';
 import { getOrderById, listCarsByUser, listNewOrders, listUnfulfilledOrders } from '../graphql/queries';
 import { createCar, updateCar, updateOrder } from '../graphql/mutations';
 import { calculateFare, BASE_FARE, RATE_PER_KM } from '../utils/fareUtils';
-import NewOrderPopup from '../components/NewOrderPopup';
 import CancelTripModal from '../components/CancelTripModal';
 import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
 import { HomeMenuSheet } from '../components/HomeMenuSheet';
 import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
+import ChatScreen from './ChatScreen';
 import { Car, DriverAccount, DriverStatus, Order } from '../types';
 import { haversineDistanceKm, EARTH_RADIUS_KM } from '../utils/locationUtils';
 import { useDriverLocation, DriverLocation } from '../hooks/useDriverLocation';
 import { useOrderManagement } from '../hooks/useOrderManagement';
 import { APP_CONFIG } from '../config/appConfig';
 import { getDemandZones, DemandZone, DEMAND_COLORS } from '../utils/demandZonesService';
+import { L } from '../theme/layout';
+
+// Nuevos componentes de estado
+import { HomeStateOffline } from '../components/home/HomeStateOffline';
+import { HomeStateOnline } from '../components/home/HomeStateOnline';
+import { HomeStateRequest } from '../components/home/HomeStateRequest';
+import { HomeStateTrip } from '../components/home/HomeStateTrip';
+
+type HomeUIState = 'OFFLINE' | 'ONLINE' | 'REQUEST' | 'TRIP';
 
 interface Props {
   user?: DriverAccount;
@@ -115,25 +126,75 @@ const getInstructionIconName = (maneuver?: string) => {
  * Driver Marker memoizado para evitar ghosting en Android.
  * tracksViewChanges={false} es clave para el rendimiento.
  */
-const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: number, longitude: number, heading?: number }) => (
+import AnimatedReanimated, { 
+  useSharedValue, 
+  useAnimatedStyle, 
+  withRepeat, 
+  withTiming, 
+  interpolate 
+} from 'react-native-reanimated';
+
+const PulseMarker = ({ isOnline }: { isOnline: boolean }) => {
+  const pulse = useSharedValue(0);
+
+  useEffect(() => {
+    if (isOnline) {
+      pulse.value = withRepeat(
+        withTiming(1, { duration: 2000 }),
+        -1,
+        false
+      );
+    } else {
+      pulse.value = 0;
+    }
+  }, [isOnline]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    return {
+      transform: [{ scale: interpolate(pulse.value, [0, 1], [1, 2.5]) }],
+      opacity: interpolate(pulse.value, [0, 0.5, 1], [0.4, 0.2, 0]),
+    };
+  });
+
+  if (!isOnline) return null;
+
+  return (
+    <AnimatedReanimated.View
+      style={[
+        {
+          position: 'absolute',
+          width: 40,
+          height: 40,
+          borderRadius: 20,
+          backgroundColor: '#34C759',
+        },
+        animatedStyle,
+      ]}
+    />
+  );
+};
+
+const DriverCarMarker = memo(({ latitude, longitude, heading, isOnline }: { latitude: number, longitude: number, heading?: number, isOnline: boolean }) => (
   <Marker
     coordinate={{ latitude, longitude }}
     anchor={{ x: 0.5, y: 0.5 }}
     flat
     rotation={heading ?? 0}
-    tracksViewChanges={false}
+    tracksViewChanges={true} // Cambiado a true para soportar la animación interna
   >
-    <View style={localStyles.driverCarMarker}>
-      <Icon name="car" size={18} color="#ffffff" />
+    <View style={{ alignItems: 'center', justifyContent: 'center', width: 100, height: 100 }}>
+      <View style={localStyles.driverCarMarker}>
+        <Icon name="car" size={18} color="#ffffff" />
+      </View>
     </View>
   </Marker>
 ), (prev, next) => (
   prev.latitude === next.latitude && 
   prev.longitude === next.longitude && 
-  prev.heading === next.heading
+  prev.heading === next.heading &&
+  prev.isOnline === next.isOnline
 ));
 
-import { L } from '../theme/layout';
 
 const localStyles = StyleSheet.create({
   driverCarMarker: {
@@ -149,7 +210,6 @@ const localStyles = StyleSheet.create({
     elevation: 8,
   },
 });
-
 
 import { useDriverStore } from '../store/useDriverStore';
 
@@ -171,6 +231,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const [loadingCar, setLoadingCar] = useState(true);
   const [menuVisible, setMenuVisible] = useState(false);
   const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
+  const [isChatVisible, setIsChatVisible] = useState(false);
   const [showRatingScreen, setShowRatingScreen] = useState(false);
   const earningsMultiplier = user?.earningsMultiplier ?? 1;
 
@@ -203,6 +264,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     travelInfoDistance: travelInfo.distance,
     clearTravelInfo: () => setTravelInfo({}),
     driverLocation: currentLocation ?? null,
+    driverId: user?.userId,           // UUID de Cognito = driverId del backend REST
   });
 
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
@@ -254,6 +316,13 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     return APP_CONFIG.LOCATION.DEFAULT_REGION;
   }, [effectiveCurrentLocation]);
 
+  const uiState = useMemo<HomeUIState>(() => {
+    if (activeOrder) return 'TRIP';
+    if (showPopup) return 'REQUEST';
+    if (isOnline) return 'ONLINE';
+    return 'OFFLINE';
+  }, [activeOrder, showPopup, isOnline]);
+
   const ensureCar = useCallback(async (userId: string) => {
     try {
       const { data: cars, errors } = await (client as any).models.Car.list({
@@ -294,6 +363,8 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 
   useEffect(() => {
     if (!user?.userId) return;
+    if (car) return; // Ya se aseguró el coche, no volver a disparar el bootstrap con cada cambio de currentLocation
+
     (async () => {
       try {
         const resolvedCar = await ensureCar(user.userId);
@@ -304,7 +375,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         setLoadingCar(false);
       }
     })();
-  }, [ensureCar, user?.userId]);
+  }, [ensureCar, user?.userId, car]);
 
   // Cargar zonas de demanda al ponerse online (caché TTL 5min → casi sin costo)
   useEffect(() => {
@@ -319,33 +390,55 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     }
   }, [activeOrder?.id, driverStatus]);
 
+  // Sincronizar animaciones del botón GO con el estado online
+  useEffect(() => {
+    Animated.timing(goPowerAnim, {
+      toValue: isOnline ? 1 : 0,
+      duration: 350,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: false, // El color de fondo y borde no soportan native driver
+    }).start();
+  }, [isOnline, goPowerAnim]);
+
   // Location permission is handled inside useDriverLocation hook
 
   const destinationLocation = useMemo(() => {
     if (!activeOrder) return null;
     if (driverStatus === 'PICKING_UP_CLIENT' && effectiveCurrentLocation) {
       return {
-        latitude: activeOrder.originLat,
-        longitude: activeOrder.originLng,
+        latitude: Number(activeOrder.originLat.toFixed(4)),
+        longitude: Number(activeOrder.originLng.toFixed(4)),
       };
     }
     return {
-      latitude: activeOrder.destLat,
-      longitude: activeOrder.destLng,
+      latitude: Number(activeOrder.destLat.toFixed(4)),
+      longitude: Number(activeOrder.destLng.toFixed(4)),
     };
   }, [activeOrder, driverStatus, effectiveCurrentLocation]);
 
-  const originLocation = effectiveCurrentLocation
-    ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude }
-    : (activeOrder ? { latitude: activeOrder.originLat, longitude: activeOrder.originLng } : null);
+  const originLocation = useMemo(() => {
+    if (effectiveCurrentLocation) {
+      return { 
+        latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)), 
+        longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)) 
+      };
+    }
+    if (activeOrder) {
+      return { 
+        latitude: Number(activeOrder.originLat.toFixed(4)), 
+        longitude: Number(activeOrder.originLng.toFixed(4)) 
+      };
+    }
+    return null;
+  }, [effectiveCurrentLocation, activeOrder]);
 
   const previewOriginLocation = useMemo(
     () =>
       effectiveCurrentLocation
         ? {
-          latitude: effectiveCurrentLocation.latitude,
-          longitude: effectiveCurrentLocation.longitude,
-        }
+            latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
+            longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)),
+          }
         : null,
     [effectiveCurrentLocation],
   );
@@ -505,7 +598,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   });
   const goFabBorderColor = goPowerAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['#e2e8f0', '#dcfce7'],
+    outputRange: ['#e2e8f0', '#22c55e'],
   });
   const goFabTextColor = goPowerAnim.interpolate({
     inputRange: [0, 1],
@@ -580,58 +673,96 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             latitude={effectiveCurrentLocation.latitude}
             longitude={effectiveCurrentLocation.longitude}
             heading={effectiveCurrentLocation.heading ?? 0}
+            isOnline={isOnline}
           />
         )}
 
         {/* ── Zonas de alta demanda (heatmap) ─────────────────────────────── */}
-        {!activeOrder && demandZones.map(zone => (
-          <Polygon
-            key={zone.id}
-            coordinates={zone.coordinates}
-            fillColor={DEMAND_COLORS[zone.level].fill}
-            strokeColor={DEMAND_COLORS[zone.level].stroke}
-            strokeWidth={1.5}
-            tappable={false}
-          />
-        ))}
+        {/* Zonas de demanda desactivadas por diseño */}
 
         {canRenderDirections && (
-          <MapViewDirections
-            origin={originLocation!}
-            destination={destinationLocation!}
-            apikey={GOOGLE_MAPS_API_KEY}
-            language={mapDirectionsLanguage}
-            strokeWidth={6}
-            strokeColor="#111827"
-            onReady={onDirectionReady}
-            onError={(errorMessage) => console.warn('Active route directions error', errorMessage)}
-          />
+          <>
+            <MapViewDirections
+              origin={originLocation!}
+              destination={destinationLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={9}
+              strokeColor="rgba(0, 0, 0, 0.2)"
+              lineCap="round"
+              lineJoin="round"
+              resetOnChange={false}
+            />
+            <MapViewDirections
+              origin={originLocation!}
+              destination={destinationLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={5}
+              strokeColor="#1C1C1E"
+              lineCap="round"
+              lineJoin="round"
+              resetOnChange={false}
+              onReady={onDirectionReady}
+              onError={(errorMessage) => console.warn('Active route directions error', errorMessage)}
+            />
+          </>
         )}
 
         {canPreviewToPickup && (
-          <MapViewDirections
-            origin={previewOriginLocation!}
-            destination={previewPickupLocation!}
-            apikey={GOOGLE_MAPS_API_KEY}
-            language={mapDirectionsLanguage}
-            strokeWidth={4}
-            strokeColor="#2563eb"
-            lineDashPattern={[12, 8]}
-            onError={(errorMessage) => console.warn('Preview to pickup directions error', errorMessage)}
-          />
+          <>
+            <MapViewDirections
+              origin={previewOriginLocation!}
+              destination={previewPickupLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={8}
+              strokeColor="rgba(255, 255, 255, 0.8)"
+              lineCap="round"
+              lineJoin="round"
+              resetOnChange={false}
+            />
+            <MapViewDirections
+              origin={previewOriginLocation!}
+              destination={previewPickupLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={4}
+              strokeColor="#38bdf8"
+              lineDashPattern={[12, 10]}
+              lineCap="round"
+              lineJoin="round"
+              resetOnChange={false}
+              onError={(errorMessage) => console.warn('Preview to pickup directions error', errorMessage)}
+            />
+          </>
         )}
 
         {canPreviewTrip && (
-          <MapViewDirections
-            origin={previewPickupLocation!}
-            destination={previewDestinationLocation!}
-            apikey={GOOGLE_MAPS_API_KEY}
-            language={mapDirectionsLanguage}
-            strokeWidth={4}
-            strokeColor="#9ca3af"
-            lineDashPattern={[6, 6]}
-            onError={(errorMessage) => console.warn('Preview destination directions error', errorMessage)}
-          />
+          <>
+            <MapViewDirections
+              origin={previewPickupLocation!}
+              destination={previewDestinationLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={7}
+              strokeColor="rgba(255, 255, 255, 0.6)"
+              lineCap="round"
+              lineJoin="round"
+            />
+            <MapViewDirections
+              origin={previewPickupLocation!}
+              destination={previewDestinationLocation!}
+              apikey={GOOGLE_MAPS_API_KEY}
+              language={mapDirectionsLanguage}
+              strokeWidth={3}
+              strokeColor="#8E8E93"
+              lineDashPattern={[8, 8]}
+              lineCap="round"
+              lineJoin="round"
+              onError={(errorMessage) => console.warn('Preview destination directions error', errorMessage)}
+            />
+          </>
         )}
 
         {activeOrder && (
@@ -686,270 +817,69 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
       )}
 
       <View style={styles.overlay} pointerEvents="box-none">
-        {showPopup && (
-          <TouchableOpacity
-            style={[styles.declineChip, { top: 68 }]}
-            onPress={handleDecline}
-            accessibilityRole="button"
-            accessibilityLabel={t('home.decline')}
-            accessibilityHint="Rechaza la solicitud de viaje actual"
-          >
-            <MaterialIcon name="close" size={14} color="#fff" importantForAccessibility="no" />
-            <Text style={styles.declineChipText}>{t('home.decline')}</Text>
-          </TouchableOpacity>
+        {/* Capa de oscurecimiento del mapa para el estado REQUEST */}
+        {uiState === 'REQUEST' && (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} pointerEvents="none" />
         )}
 
+        {/* Header persistente (Botón Menú) */}
         <View style={styles.topRow}>
           <TouchableOpacity
             style={styles.circleButton}
             onPress={openMainMenu}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel="Abrir menú principal"
-            accessibilityHint="Muestra opciones de cuenta y configuración"
           >
             <Text style={styles.hamburgerIcon}>☰</Text>
           </TouchableOpacity>
         </View>
 
-        <View
-          style={styles.sessionBanner}
-          accessible
-          accessibilityRole="text"
-          accessibilityLabel={`Estado: ${isOnline ? 'En línea' : 'Desconectado'}. Conductor: ${
-            user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : t('home.clientFallback')
-          }. Ganancias de sesión: ${formatCurrency(totalEarnings)}`}
-        >
-          <View style={[styles.sessionBadge, isOnline ? styles.sessionBadgeOnline : styles.sessionBadgeOffline]} importantForAccessibility="no">
-            <Text style={styles.sessionBadgeText}>{isOnline ? 'ONLINE' : 'OFFLINE'}</Text>
-          </View>
-          <Text style={styles.sessionName} numberOfLines={1} importantForAccessibility="no">
-            {user?.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : t('home.clientFallback')}
-          </Text>
-          <Text style={styles.sessionEarnings} importantForAccessibility="no">{formatCurrency(totalEarnings)}</Text>
-        </View>
-
-        {showRidePhaseUi && (
-          <View
-            style={styles.pickupNavCard}
-            accessible
-            accessibilityRole="text"
-            accessibilityLabel={`Navegación: ${instructionTitle}. En ${instructionDistance}. ${ridePhaseLabel}`}
-            accessibilityLiveRegion="polite"
-          >
-            <View style={styles.pickupNavTop} importantForAccessibility="no">
-              <Icon name={instructionIcon} size={20} color="#fff" importantForAccessibility="no" />
-              <View style={styles.pickupNavTextWrap}>
-                <Text style={styles.pickupNavDistance}>{instructionDistance}</Text>
-                <Text style={styles.pickupNavTitle}>{instructionTitle}</Text>
-              </View>
-            </View>
-            <View style={styles.pickupNavSubRow} importantForAccessibility="no">
-              <Icon name="location-outline" size={13} color="#d1d5db" importantForAccessibility="no" />
-              <Text style={styles.pickupNavSubtext}>{ridePhaseLabel}</Text>
-            </View>
-          </View>
-        )}
-
-        <View style={[styles.goFabWrap, { bottom: 124 }]}>
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.goFabGlow,
-              {
-                opacity: goGlowOpacity,
-                transform: [{ scale: goGlowScale }],
-              },
-            ]}
+        {/* Renderizado condicional basado en el estado (UI State Machine) */}
+        {uiState === 'OFFLINE' && (
+          <HomeStateOffline 
+            onConnect={toggleAvailability} 
+            loading={isTogglingAvailability} 
           />
-          <Animated.View
-            style={[
-              styles.goFab,
-              {
-                backgroundColor: goFabBackground,
-                borderColor: goFabBorderColor,
-                transform: [{ scale: goFabScale }],
-              },
-            ]}
-          >
-            <TouchableOpacity
-              style={styles.goFabPressable}
-              disabled={isGoDisabled}
-              onPress={() => {
-                if (isGoDisabled) return;
-                if (activeOrder) {
-                  if (driverStatus === 'PICKING_UP_CLIENT') {
-                    markOrderStarted();
-                    return;
-                  }
-                  if (driverStatus === 'STARTED') {
-                    return;
-                  }
-                }
-                toggleAvailability();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={
-                activeOrder
-                  ? driverStatus === 'PICKING_UP_CLIENT'
-                    ? 'Iniciar viaje — el pasajero ya está a bordo'
-                    : 'Viaje en curso'
-                  : isOnline
-                  ? 'Desconectarse — dejar de recibir viajes'
-                  : 'Conectarse — empezar a recibir viajes'
-              }
-              accessibilityState={{ disabled: isGoDisabled, busy: isTogglingAvailability }}
-            >
-              <Animated.Text style={[styles.goFabText, { color: goFabTextColor }]}>GO</Animated.Text>
-            </TouchableOpacity>
-          </Animated.View>
-        </View>
-
-        {/* Controles Flotantes Izquierdos — Escudo / SOS */}
-        {!showRidePhaseUi && !showCompleteRidePanel && (
-          <View style={[styles.floatingControlsLeft, { bottom: 140 + insets.bottom }]}>
-            <TouchableOpacity
-              style={styles.shieldFloatingButton}
-              activeOpacity={0.8}
-              onPress={() => {
-                Alert.alert(
-                  '🆘 Emergencia',
-                  '¿Necesitas ayuda? Selecciona una opción:',
-                  [
-                    {
-                      text: 'Llamar al 911',
-                      style: 'destructive',
-                      onPress: () => Linking.openURL('tel:911'),
-                    },
-                    {
-                      text: 'Llamar a soporte GoDeluxe',
-                      onPress: () => Linking.openURL('tel:+525500000000'),
-                    },
-                    { text: 'Cancelar', style: 'cancel' },
-                  ],
-                );
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Seguridad y emergencia"
-              accessibilityHint="Abre opciones de seguridad: llamar al 911 o a soporte GoDeluxe"
-            >
-              <Icon name="shield-half-full" size={24} color="#3b82f6" importantForAccessibility="no" />
-            </TouchableOpacity>
-          </View>
         )}
 
-        {/* ── Leyenda Heatmap — visible siempre que no hay viaje activo ── */}
-        {!activeOrder && demandZones.length > 0 && (
-          <View style={[styles.heatmapLegend, { bottom: 230 + insets.bottom }]} pointerEvents="none">
-            <View style={styles.heatmapLegendRow}>
-              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(239,68,68,0.75)' }]} />
-              <Text style={styles.heatmapLegendText}>Alta demanda</Text>
-            </View>
-            <View style={styles.heatmapLegendRow}>
-              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(234,179,8,0.75)' }]} />
-              <Text style={styles.heatmapLegendText}>Demanda media</Text>
-            </View>
-            <View style={styles.heatmapLegendRow}>
-              <View style={[styles.heatmapDot, { backgroundColor: 'rgba(34,197,94,0.75)' }]} />
-              <Text style={styles.heatmapLegendText}>Baja demanda</Text>
-            </View>
-          </View>
+        {uiState === 'ONLINE' && (
+          <HomeStateOnline 
+            onDisconnect={toggleAvailability} 
+            loading={isTogglingAvailability} 
+          />
         )}
 
-        <View style={[styles.bottomStatus, { bottom: 18 + insets.bottom }, showCompleteRidePanel && { bottom: 118 + insets.bottom }]}>
-          {showRidePhaseUi ? (
-            <View style={styles.pickupProgressCard}>
-              <TouchableOpacity style={styles.bottomIconButton}>
-                <Icon name="tune-vertical" size={18} color="#111827" />
-              </TouchableOpacity>
+        {uiState === 'REQUEST' && popupMetrics && (
+          <HomeStateRequest
+            order={ordersQueue[0]}
+            distanceKm={popupMetrics.distanceKm}
+            etaMinutes={popupMetrics.etaMinutes}
+            onAccept={handleAccept}
+            onDecline={handleDecline}
+          />
+        )}
 
-              <View style={styles.pickupProgressCenter}>
-                <Text style={styles.pickupProgressMain}>
-                  {t('popup.minutesShort', { value: travelInfo.duration?.toFixed(0) ?? '--' })} • {t('popup.distanceShort', {
-                    value: travelInfo.distance?.toFixed(1) ?? '--',
-                  })}
-                </Text>
-                <Text style={styles.pickupProgressSub}>{ridePhaseLabel}</Text>
-              </View>
-
-              <TouchableOpacity style={styles.bottomIconButton}>
-                <Icon name="format-list-bulleted" size={18} color="#111827" />
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.statusPillRow}>
-              <TouchableOpacity style={styles.bottomIconButton} activeOpacity={0.7}>
-                <Icon name="tune-variant" size={22} color="#111827" />
-              </TouchableOpacity>
-              
-              <Text style={styles.statusLabel}>
-                {isOnline ? t('home.online') : t('home.offline')}
-              </Text>
-
-            </View>
-          )}
-        </View>
-
-        {showCompleteRidePanel && (
-          <View style={[styles.completeRidePanel, { paddingBottom: 14 + insets.bottom }]}>
-            <View style={styles.completeRideTopRow}>
-              <TouchableOpacity
-                style={styles.completeRideIconButton}
-                accessibilityRole="button"
-                accessibilityLabel={`Llamar a ${activeRiderLabel}`}
-              >
-                <Icon name="phone" size={18} color="#111827" importantForAccessibility="no" />
-              </TouchableOpacity>
-
-              <Text
-                style={styles.completeRideRider}
-                accessible
-                accessibilityRole="text"
-                accessibilityLabel={`Pasajero: ${activeRiderLabel}`}
-              >{activeRiderLabel}</Text>
-
-              <TouchableOpacity
-                style={styles.completeRideIconButton}
-                accessibilityRole="button"
-                accessibilityLabel={`Ver perfil de ${activeRiderLabel}`}
-              >
-                <Icon name="account" size={18} color="#111827" importantForAccessibility="no" />
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.completeRideAction, !canCompleteRide && styles.completeRideActionDisabled]}
-              onPress={markOrderCompleted}
-              disabled={!canCompleteRide}
-              accessibilityRole="button"
-              accessibilityLabel={completeRideLabel}
-              accessibilityHint={canCompleteRide ? 'Finaliza el viaje actual' : 'Acércate más al destino para poder finalizar'}
-              accessibilityState={{ disabled: !canCompleteRide }}
-            >
-              <Icon name="arrow-right-bold" size={16} color="#fff" importantForAccessibility="no" />
-              <Text style={styles.completeRideActionText}>{completeRideLabel}</Text>
-            </TouchableOpacity>
-          </View>
+        {uiState === 'TRIP' && activeOrder && (
+          <HomeStateTrip 
+            order={activeOrder}
+            instructionTitle={instructionTitle}
+            instructionDistance={instructionDistance}
+            instructionIcon={instructionIcon}
+            onComplete={markOrderCompleted}
+            onContact={() => setIsChatVisible(true)}
+            onCancel={handleOpenCancelModal}
+            onNavigate={() => {
+              const lat = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLat : activeOrder.destLat;
+              const lng = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLng : activeOrder.destLng;
+              const url = Platform.select({
+                ios: `maps:0,0?q=${lat},${lng}`,
+                android: `geo:0,0?q=${lat},${lng}`,
+              });
+              if (url) Linking.openURL(url);
+            }}
+          />
         )}
       </View>
 
-      {showPopup && ordersQueue[0] && popupMetrics && (
-        <NewOrderPopup
-          order={ordersQueue[0]}
-          distanceKm={popupMetrics.distanceKm}
-          durationMin={popupMetrics.etaMinutes}
-          fareTotal={fareBreakdown.total}
-          fareBase={fareBreakdown.base}
-          fareDistance={fareBreakdown.distance}
-          tipAmount={fareBreakdown.tip}
-          driverName={user?.userId}
-          googleMapsApiKey={GOOGLE_MAPS_API_KEY}
-          originLocation={effectiveCurrentLocation ? { latitude: effectiveCurrentLocation.latitude, longitude: effectiveCurrentLocation.longitude } : null}
-          pickupLocation={nextOrder ? { latitude: nextOrder.originLat, longitude: nextOrder.originLng } : null}
-          onAccept={handleAccept}
-          onDecline={handleDecline}
-        />
-      )}
 
       <HomeMenuSheet
         visible={menuVisible}
@@ -965,6 +895,21 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         onConfirm={handleConfirmCancel}
         onDismiss={() => setIsCancelModalVisible(false)}
       />
+
+      <Modal
+        visible={isChatVisible}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setIsChatVisible(false)}
+      >
+        {activeOrder && user && (
+          <ChatScreen
+            orderId={activeOrder.id}
+            driver={user}
+            onClose={() => setIsChatVisible(false)}
+          />
+        )}
+      </Modal>
     </GestureHandlerRootView>
   );
 }
@@ -1099,7 +1044,7 @@ const styles = StyleSheet.create({
   },
   sessionName: {
     ...T.label,
-    color: C.textPrimary,
+    color: '#ffffff',
     flex: 1,
   },
   sessionEarnings: {
@@ -1182,15 +1127,15 @@ const styles = StyleSheet.create({
   },
   goFabGlow: {
     position: 'absolute',
-    width: 120,
-    height: 120,
-    borderRadius: 60,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
     backgroundColor: '#1C1C1E',
   },
   goFab: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     borderWidth: 3,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1203,12 +1148,12 @@ const styles = StyleSheet.create({
   goFabPressable: {
     width: '100%',
     height: '100%',
-    borderRadius: 52,
+    borderRadius: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
   goFabText: {
-    fontSize: 22,
+    fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -1228,19 +1173,7 @@ const styles = StyleSheet.create({
     left: 16,
     zIndex: 10,
   },
-  circleButton: {
-    backgroundColor: '#fff',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
+
   hamburgerIcon: {
     fontSize: 24,
     color: C.textPrimary,

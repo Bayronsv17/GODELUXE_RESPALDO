@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Vibration } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
 import { Order } from '../types';
@@ -9,7 +9,6 @@ interface Props {
   distanceKm?: number;
   durationMin?: number;
   fareTotal?: number;
-  fareBase?: number;
   fareDistance?: number;
   tipAmount?: number;
   driverName?: string;
@@ -36,12 +35,13 @@ export function NewOrderPopup({
   onDecline,
 }: Props) {
   const { t } = useTranslation();
-
   // Animations
   const slideAnim = useRef(new Animated.Value(300)).current; // Starts below screen
   const glowAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
+  const countdownAnim = useRef(new Animated.Value(1)).current;  useEffect(() => {
+    // 0. VIBRACIÓN NATIVA PARA SIMULAR PUSH (Hacer ruido/vibrar)
+    Vibration.vibrate([0, 500, 200, 500, 200, 1000]); // Patrón de vibración largo
+    
     // 1. Bounce in from bottom
     Animated.spring(slideAnim, {
       toValue: 0,
@@ -67,7 +67,20 @@ export function NewOrderPopup({
         }),
       ])
     ).start();
-  }, [slideAnim, glowAnim]);
+
+    // 3. 10s countdown bar
+    Animated.timing(countdownAnim, {
+      toValue: 0,
+      duration: 10000,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    }).start();
+  }, [slideAnim, glowAnim, countdownAnim]);
+
+  const progressWidth = countdownAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%']
+  });
 
   const etaMin = useMemo(() => {
     if (typeof durationMin !== 'number') return '--';
@@ -86,7 +99,13 @@ export function NewOrderPopup({
   });
 
   return (
-    <Animated.View style={[styles.container, { transform: [{ translateY: slideAnim }], borderColor }]}>
+    <Animated.View
+      style={[styles.container, { transform: [{ translateY: slideAnim }], borderColor }]}
+      accessible={true}
+      accessibilityRole="alert"
+      accessibilityViewIsModal={true}
+      accessibilityLabel={`Nuevo viaje disponible de ${riderLabel}. Tarifa: ${formatMoney(fareTotal)}. Distancia al pasajero: ${formatNumber(distanceKm)} kilómetros, aproximadamente ${etaMin} minutos.`}
+    >
 
       {/* HEADER: Tipo de viaje y Usuario */}
       <View style={styles.headerRow}>
@@ -97,36 +116,54 @@ export function NewOrderPopup({
         <Text style={styles.riderName} numberOfLines={1}>{riderLabel}</Text>
       </View>
 
-      {/* BODY: Información Gigante (Tiempo y Distancia) */}
-      <View style={styles.bodyWrap}>
-        <View style={styles.metricBlock}>
-          <Text style={styles.metricValue}>{etaMin}</Text>
-          <Text style={styles.metricLabel}>MIN</Text>
+      {/* INFO DEL VIAJE TIPO LISTA (Origen / Destino y Tiempos) */}
+      <View style={styles.tripInfoWrap}>
+        <View style={styles.infoRow}>
+          <View style={[styles.dotWrapper, { backgroundColor: 'rgba(28, 28, 30, 0.1)' }]}>
+            <Icon name="arrow-up" size={12} color="#1C1C1E" />
+          </View>
+          <Text style={styles.infoText} numberOfLines={2}>
+            <Text style={styles.infoBold}>({etaMin} min • {formatNumber(distanceKm)} km) </Text>
+            Recogida
+          </Text>
         </View>
 
-        <View style={styles.divider} />
+        <View style={styles.routeLine} />
 
-        <View style={styles.metricBlock}>
-          <Text style={styles.metricValue}>{formatNumber(distanceKm)}</Text>
-          <Text style={styles.metricLabel}>KM</Text>
+        <View style={styles.infoRow}>
+          <View style={[styles.dotWrapper, { backgroundColor: 'rgba(28, 28, 30, 1)' }]}>
+            <Icon name="arrow-down" size={12} color="#FFFFFF" />
+          </View>
+          <Text style={styles.infoText} numberOfLines={2}>
+            <Text style={styles.infoBold}>({order.fareDistance ? formatNumber(order.fareDistance) + ' km' : 'Destino'}) </Text>
+            Punto de entrega
+          </Text>
         </View>
-      </View>
-
-      {/* GANANCIA EST. */}
-      <View style={styles.earningsWrap}>
-        <Text style={styles.earningsLabel}>Ganancia Estimada</Text>
-        <Text style={styles.earningsValue}>{formatMoney(fareTotal)}</Text>
       </View>
 
       {/* ACTIONS */}
       <View style={styles.actionsRow}>
-        <TouchableOpacity style={styles.declineBtn} onPress={onDecline} activeOpacity={0.7}>
-          <Icon name="close" size={26} color="#A0A0A0" />
+        <TouchableOpacity
+          style={styles.declineBtn}
+          onPress={onDecline}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Rechazar viaje"
+          accessibilityHint="Descarta esta solicitud y espera el siguiente viaje disponible"
+        >
+          <Icon name="close" size={26} color="#A0A0A0" accessible={false} />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.acceptBtn} onPress={onAccept} activeOpacity={0.8}>
-          <Text style={styles.acceptBtnText}>Aceptar Viaje</Text>
-          <Icon name="chevron-double-right" size={24} color="#000000" />
+        <TouchableOpacity
+          style={styles.acceptBtn}
+          onPress={onAccept}
+          activeOpacity={0.9}
+          accessibilityRole="button"
+          accessibilityLabel={`Aceptar viaje, ${formatMoney(fareTotal)}`}
+          accessibilityHint="Acepta el viaje y comienza la navegación hacia el pasajero"
+        >
+          <Animated.View style={[styles.acceptProgress, { width: progressWidth }]} accessible={false} />
+          <Text style={styles.acceptBtnText} accessible={false}>Aceptar {formatMoney(fareTotal)}</Text>
         </TouchableOpacity>
       </View>
 
@@ -180,58 +217,45 @@ const styles = StyleSheet.create({
     maxWidth: '50%',
     textAlign: 'right',
   },
-  bodyWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  tripInfoWrap: {
     marginBottom: 24,
-  },
-  metricBlock: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  metricValue: {
-    color: '#1C1C1E',
-    fontSize: 54,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-    letterSpacing: -1,
-  },
-  metricLabel: {
-    color: '#8E8E93',
-    fontSize: 15,
-    fontWeight: '800',
-    marginTop: -2,
-    letterSpacing: 1.5,
-  },
-  divider: {
-    width: 2,
-    height: 60,
-    backgroundColor: '#E5E5EA',
-    marginHorizontal: 16,
-    borderRadius: 1,
-  },
-  earningsWrap: {
-    alignItems: 'center',
+    paddingHorizontal: 4,
     backgroundColor: '#F9F9F9',
     borderRadius: 14,
-    paddingVertical: 14,
-    marginBottom: 24,
+    padding: 14,
     borderWidth: 1,
     borderColor: '#E5E5EA',
   },
-  earningsLabel: {
-    color: '#636366',
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: 4,
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
   },
-  earningsValue: {
-    color: '#1C1C1E', // Dinero en oscuro
-    fontSize: 26,
+  dotWrapper: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    marginTop: 2,
+  },
+  infoText: {
+    flex: 1,
+    color: '#636366',
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
+  },
+  infoBold: {
+    color: '#1C1C1E',
     fontWeight: '800',
+  },
+  routeLine: {
+    width: 2,
+    height: 18,
+    backgroundColor: '#E5E5EA',
+    marginLeft: 10,
+    marginVertical: 4,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -251,7 +275,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 64,
     borderRadius: 16,
-    backgroundColor: '#1C1C1E',
+    backgroundColor: '#404040', // Faded background for depleted area
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -262,13 +286,18 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 12,
     elevation: 8,
+    overflow: 'hidden',
+  },
+  acceptProgress: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#1C1C1E',
   },
   acceptBtnText: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
     letterSpacing: 0.5,
-    textTransform: 'uppercase',
+    zIndex: 1, // Stay on top of progress
   },
 });
 

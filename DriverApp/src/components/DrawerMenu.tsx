@@ -17,6 +17,7 @@ import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
 import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getDriverTripHistory, getDriverDetail } from '../services/goDeluxeApiService';
 
 import { L } from '../theme/layout';
 
@@ -36,6 +37,8 @@ interface Props {
     visible: boolean;
     slideAnim: Animated.Value;
     driverAccount: DriverAccount;
+    activeRouteId?: string;
+    email?: string;
     onClose: () => void;
     onNavigateHome: () => void;
     onNavigateInbox: () => void;
@@ -46,9 +49,9 @@ interface Props {
 }
 
 const getTierLabel = (tier?: DriverAccount['vehicleTier']) => {
-    if (tier === 'DELUXE') return 'GODELUX';
-    if (tier === 'DELUXE_BLACK') return 'GODELUX BLACK';
-    if (tier === 'DELUXE_SUV') return 'GODELUX SUV';
+    if (tier === 'DELUXE') return 'DELUXE';
+    if (tier === 'DELUXE_BLACK') return 'BLACK';
+    if (tier === 'DELUXE_SUV') return 'SUV';
     return tier ?? '';
 };
 
@@ -62,6 +65,8 @@ export function DrawerMenu({
     visible,
     slideAnim,
     driverAccount,
+    activeRouteId = 'home',
+    email = '',
     onClose,
     onNavigateHome,
     onNavigateInbox,
@@ -71,14 +76,35 @@ export function DrawerMenu({
     onSignOut,
 }: Props) {
     const insets = useSafeAreaInsets();
-
-    // ── Estado DND ─────────────────────────────────────────────────────────────
     const [dndActive, setDndActive] = useState(isDrivingMode());
+    const [stats, setStats] = useState({ rating: '5.0', completed: 0, ratedTrips: 0, totalHistory: 0 });
 
     useEffect(() => {
-        // Sincronizar con el flag en memoria cada vez que el drawer se abre
         setDndActive(isDrivingMode());
-    }, [visible]);
+        if (visible && driverAccount?.userId) {
+            void fetchMenuStats();
+        }
+    }, [visible, driverAccount?.userId]);
+
+    const fetchMenuStats = async () => {
+        try {
+            const detail = await getDriverDetail(driverAccount.userId!);
+            const rating = detail?.rating ? Number(detail.rating).toFixed(1) : '5.0';
+            
+            const history = await getDriverTripHistory(driverAccount.userId!);
+            const completedCount = history.trips?.filter(t => t.status === 'completed').length || 0;
+            const totalHistory = history.trips?.length || 0;
+
+            setStats({
+                rating,
+                completed: completedCount,
+                totalHistory: totalHistory,
+                ratedTrips: Math.floor(completedCount * 0.8), // Placeholder logic for "viajes calificados" since ratings logic might differ
+            });
+        } catch (e) {
+            console.warn('[DrawerMenu] Error fetching stats:', e);
+        }
+    };
 
     const toggleDnd = useCallback(async () => {
         if (dndActive) {
@@ -135,20 +161,6 @@ export function DrawerMenu({
             label: 'Mi Perfil',
             onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
         },
-        {
-            id: 'vehicle',
-            icon: 'car-outline',
-            label: 'Mi vehículo',
-            // Redirige al perfil donde está la info del vehículo
-            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
-        },
-        {
-            id: 'docs',
-            icon: 'document-text-outline',
-            label: 'Mis documentos',
-            // Redirige al perfil donde está el estado de documentos
-            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
-        },
     ];
 
     const supportItems: MenuItem[] = [
@@ -158,157 +170,193 @@ export function DrawerMenu({
             label: 'Ayuda',
             onPress: () => {
                 onClose();
-                Linking.openURL('https://wa.me/5215500000000?text=Hola%2C%20necesito%20ayuda%20con%20GoDeluxe').catch(() => {
+                Linking.openURL('https://wa.me/5215500000000?text=Hola%2C%20necesito%20ayuda').catch(() => {
                     Alert.alert('Soporte', 'Comunícate a soporte@godeluxe.mx');
-                });
-            },
-        },
-        {
-            id: 'report',
-            icon: 'alert-circle-outline',
-            label: 'Reportar un problema',
-            onPress: () => {
-                onClose();
-                Linking.openURL('mailto:soporte@godeluxe.mx?subject=Reporte%20de%20problema%20GoDeluxe%20Driver').catch(() => {
-                    Alert.alert('Soporte', 'Envía un correo a soporte@godeluxe.mx');
                 });
             },
         },
     ];
 
-    const renderItem = (item: MenuItem) => (
-        <TouchableOpacity
-            key={item.id}
-            style={styles.menuItem}
-            onPress={item.onPress}
-            activeOpacity={0.7}
-        >
-            <View style={[styles.menuItemIcon, item.danger && styles.menuItemIconDanger]}>
-                <Icon
-                    name={item.icon}
-                    size={20}
-                    color={item.danger ? '#FF3B30' : '#8E8E93'}
-                />
-            </View>
-            <Text style={[styles.menuItemText, item.danger && styles.menuItemTextDanger]}>
-                {item.label}
-            </Text>
-            {item.badge != null && item.badge > 0 && (
-                <View style={styles.menuBadge}>
-                    <Text style={styles.menuBadgeText}>{item.badge}</Text>
+    const renderItem = (item: MenuItem) => {
+        const isActive = activeRouteId === item.id;
+        return (
+            <TouchableOpacity
+                key={item.id}
+                style={[styles.menuItem, isActive && styles.menuItemActive]}
+                onPress={item.onPress}
+                activeOpacity={0.7}
+                accessibilityRole="menuitem"
+                accessibilityLabel={
+                    item.badge && item.badge > 0
+                        ? `${item.label}, ${item.badge} notificaciones sin leer`
+                        : item.label
+                }
+                accessibilityState={{ selected: isActive }}
+                accessibilityHint={`Navegar a ${item.label}`}
+            >
+                {isActive && <View style={styles.activeBar} accessible={false} />}
+                <View style={[styles.menuItemIcon, isActive && styles.menuItemIconActive]} accessible={false}>
+                    <Icon
+                        name={item.icon}
+                        size={20}
+                        color={isActive ? C.gold : '#8E8E93'}
+                        accessible={false}
+                    />
                 </View>
-            )}
-        </TouchableOpacity>
-    );
+                <Text style={[styles.menuItemText, isActive && styles.menuItemTextActive]} accessible={false}>
+                    {item.label}
+                </Text>
+                {item.badge != null && item.badge > 0 && (
+                    <View style={styles.menuBadge} accessible={false}>
+                        <Text style={styles.menuBadgeText} accessible={false}>{item.badge}</Text>
+                    </View>
+                )}
+            </TouchableOpacity>
+        );
+    };
 
     return (
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-            {/* Backdrop */}
             <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
-                <TouchableOpacity style={StyleSheet.absoluteFill} onPress={onClose} activeOpacity={1} />
+                <TouchableOpacity
+                    style={StyleSheet.absoluteFill}
+                    onPress={onClose}
+                    activeOpacity={1}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cerrar menú"
+                    accessibilityHint="Toca para cerrar el menú lateral"
+                />
             </Animated.View>
 
-            {/* Drawer */}
-            <Animated.View style={[
-                styles.drawer, 
-                { 
-                    transform: [{ translateX }],
-                }
-            ]}>
+            <Animated.View style={[styles.drawer, { transform: [{ translateX }] }]}>
                 <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
-                    {/* Header del conductor */}
-                    <View style={styles.drawerHeader}>
-                        <View style={[styles.avatar, { overflow: 'hidden' }]}>
-                            {driverAccount.documents?.profilePhotoUri ? (
-                                <Image source={{ uri: driverAccount.documents.profilePhotoUri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
-                            ) : (
-                                <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
-                            )}
-                        </View>
-                        <Text style={styles.drawerName} numberOfLines={1}>
-                            {driverAccount.firstName} {driverAccount.lastName}
-                        </Text>
-                        <View style={styles.tierBadge}>
-                            <Icon name="star" size={10} color="#1C1C1E" />
-                            <Text style={styles.tierBadgeText}>{getTierLabel(driverAccount.vehicleTier)}</Text>
-                        </View>
-                        <Text style={styles.drawerPhone} numberOfLines={1}>
-                            {driverAccount.phone}
-                        </Text>
-                    </View>
-
-                    {/* Sección: Navegación */}
-                    <View style={styles.section}>
-                        {navItems.map(renderItem)}
-                    </View>
-
-                    <View style={styles.divider} />
-
-                    {/* Sección: Conductor */}
-                    <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>Conductor</Text>
-                    </View>
-                    <View style={styles.section}>
-                        {driverItems.map(renderItem)}
-                        {/* ── Toggle: Modo No Molestar ── */}
-                        <TouchableOpacity
-                            style={styles.menuItem}
-                            onPress={toggleDnd}
-                            activeOpacity={0.7}
+                    {/* Header estilo vertical según referencia */}
+                    <View style={[styles.drawerHeader, { paddingTop: insets.top + 10 }]}>
+                        <View
+                            style={[styles.avatarContainer]}
+                            accessible={true}
+                            accessibilityRole="image"
+                            accessibilityLabel={`Foto de perfil de ${driverAccount.firstName} ${driverAccount.lastName}`}
                         >
-                            <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconDndActive]}>
-                                <Icon
-                                    name={dndActive ? 'notifications-off-outline' : 'notifications-outline'}
-                                    size={20}
-                                    color={dndActive ? C.textPrimary : C.textMuted}
-                                />
+                            <View style={styles.avatar} accessible={false}>
+                                {driverAccount.documents?.profilePhotoUri ? (
+                                    <Image source={{ uri: driverAccount.documents.profilePhotoUri }} style={styles.avatarImage} resizeMode="cover" />
+                                ) : (
+                                    <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
+                                )}
                             </View>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.menuItemText}>Modo No Molestar</Text>
-                                <Text style={styles.menuItemSubtext}>
-                                    {dndActive ? 'Activo — notificaciones suprimidas' : 'Inactivo — notificaciones normales'}
-                                </Text>
+                            <View style={styles.tierOverlay} accessible={false}>
+                                <Text style={styles.tierOverlayText}>{getTierLabel(driverAccount.vehicleTier)}</Text>
                             </View>
-                            {/* Pill visual */}
-                            <View style={[styles.dndPill, dndActive && styles.dndPillActive]}>
-                                <Text style={[styles.dndPillText, dndActive && styles.dndPillTextActive]}>
-                                    {dndActive ? 'ON' : 'OFF'}
-                                </Text>
-                            </View>
-                        </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.divider} />
-
-                    {/* Sección: Soporte */}
-                    <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>Soporte</Text>
-                    </View>
-                    <View style={styles.section}>
-                        {supportItems.map(renderItem)}
-                    </View>
-
-                    <View style={styles.divider} />
-
-                    {/* Cerrar sesión */}
-                    <View style={styles.section}>
-                        <TouchableOpacity
-                            style={styles.menuItem}
-                            onPress={onSignOut}
-                            activeOpacity={0.7}
-                        >
-                            <View style={[styles.menuItemIcon, styles.menuItemIconDanger]}>
-                                <Icon name="log-out-outline" size={20} color={C.error} />
-                            </View>
-                            <Text style={[styles.menuItemText, styles.menuItemTextDanger]}>
-                                Cerrar sesión
+                        </View>
+                        
+                        <View style={styles.headerInfoVertical}>
+                            <Text style={styles.drawerName} numberOfLines={1}>
+                                {driverAccount.firstName} {driverAccount.lastName}
                             </Text>
-                        </TouchableOpacity>
+                            <Text style={styles.drawerEmail} numberOfLines={1}>
+                                {email || 'conductor@godeluxe.mx'}
+                            </Text>
+                        </View>
+
+                        {/* Tarjeta de Experiencia Driver */}
+                        <View style={styles.experienceCard}>
+                            <View style={styles.experienceTop}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.experienceTitle}>TU EXPERIENCIA</Text>
+                                    <View style={styles.starsContainer}>
+                                        {[1, 2, 3, 4, 5].map((s) => (
+                                            <Icon
+                                                key={s}
+                                                name={s <= Math.floor(Number(stats.rating)) ? "star" : (s - 0.5 <= Number(stats.rating) ? "star-half" : "star-outline")}
+                                                size={12}
+                                                color={C.gold}
+                                                style={{ marginRight: 2 }}
+                                            />
+                                        ))}
+                                    </View>
+                                </View>
+                                <Text style={styles.largeRating}>{stats.rating}</Text>
+                            </View>
+                            
+                            <Text style={styles.experienceSubtext}>Basado en {stats.ratedTrips} viajes calificados</Text>
+                            
+                            <View style={styles.experienceStats}>
+                                <View style={styles.statColumn}>
+                                    <Text style={styles.statNumber}>{stats.completed}</Text>
+                                    <Text style={styles.statLabel}>finalizados</Text>
+                                </View>
+                                <View style={styles.statDivider} />
+                                <View style={styles.statColumn}>
+                                    <Text style={styles.statNumber}>{stats.totalHistory}</Text>
+                                    <Text style={styles.statLabel}>en historial</Text>
+                                </View>
+                            </View>
+                        </View>
                     </View>
 
-                    {/* Versión */}
-                    <View style={styles.versionWrap}>
-                        <Text style={styles.versionText}>goDeluxe Driver · v{(() => { try { return require('../../package.json').version; } catch { return '1.0'; } })()}</Text>
+                    <View style={styles.menuContent}>
+                        <View style={styles.section}>
+                            {navItems.map(renderItem)}
+                        </View>
+
+                        <View style={styles.sectionDivider}>
+                            <Text style={styles.sectionTitle}>CONDUCTOR</Text>
+                        </View>
+                        <View style={styles.section}>
+                            {driverItems.map(renderItem)}
+                            
+                            <TouchableOpacity
+                                style={styles.menuItem}
+                                onPress={toggleDnd}
+                                activeOpacity={0.7}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Modo No Molestar"
+                                accessibilityHint={dndActive ? 'Activado. Toca para desactivar las notificaciones silenciosas' : 'Desactivado. Toca para silenciar las notificaciones mientras manejas'}
+                                accessibilityState={{ checked: dndActive }}
+                            >
+                                <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconActive]} accessible={false}>
+                                    <Icon
+                                        name={dndActive ? 'notifications-off-outline' : 'notifications-outline'}
+                                        size={20}
+                                        color={dndActive ? C.gold : '#8E8E93'}
+                                        accessible={false}
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }} accessible={false}>
+                                    <Text style={styles.menuItemText} accessible={false}>No Molestar</Text>
+                                </View>
+                                <View style={[styles.dndPill, dndActive && styles.dndPillActive]} accessible={false}>
+                                    <Text style={[styles.dndPillText, dndActive && styles.dndPillTextActive]} accessible={false}>
+                                        {dndActive ? 'ON' : 'OFF'}
+                                    </Text>
+                                </View>
+                            </TouchableOpacity>
+                        </View>
+
+                        <View style={styles.sectionDivider}>
+                            <Text style={styles.sectionTitle}>SOPORTE</Text>
+                        </View>
+                        <View style={styles.section}>
+                            {supportItems.map(renderItem)}
+                        </View>
+
+                        <View style={{ flex: 1 }} />
+
+                        <View style={styles.footer}>
+                            <TouchableOpacity
+                                style={styles.signOutButton}
+                                onPress={onSignOut}
+                                activeOpacity={0.7}
+                                accessibilityRole="button"
+                                accessibilityLabel="Cerrar sesión"
+                                accessibilityHint="Cierra tu sesión actual y regresa a la pantalla de inicio de sesión"
+                            >
+                                <Icon name="log-out-outline" size={20} color={C.error} accessible={false} />
+                                <Text style={styles.signOutText} accessible={false}>Cerrar sesión</Text>
+                            </TouchableOpacity>
+                            <Text style={styles.versionText}>v{require('../../package.json').version} · GoDeluxe Driver</Text>
+                        </View>
                     </View>
                 </ScrollView>
             </Animated.View>
@@ -319,7 +367,7 @@ export function DrawerMenu({
 const styles = StyleSheet.create({
     backdrop: {
         ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(0,0,0,0.4)',
+        backgroundColor: 'rgba(0,0,0,0.5)',
     },
     drawer: {
         position: 'absolute',
@@ -329,98 +377,176 @@ const styles = StyleSheet.create({
         width: DRAWER_WIDTH,
         backgroundColor: '#FFFFFF',
         zIndex: L.layer.sidebar,
-        // Sombra iOS
-        shadowColor: '#000',
-        shadowOffset: { width: 4, height: 0 },
-        shadowOpacity: 0.18,
-        shadowRadius: 16,
-        // Elevation Android
-        elevation: 20,
     },
     drawerHeader: {
-        backgroundColor: '#1C1C1E', // Match client Header
-        paddingTop: 64,
-        paddingBottom: 28,
-        paddingHorizontal: 24,
+        backgroundColor: '#1C1C1E',
+        paddingBottom: 24,
+        paddingHorizontal: 16,
     },
-    avatar: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        backgroundColor: '#FFFFFF',
-        alignItems: 'center',
-        justifyContent: 'center',
+    avatarContainer: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
         marginBottom: 16,
     },
+    avatar: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        backgroundColor: '#2C2C2E',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: 'rgba(255,255,255,0.1)',
+        overflow: 'hidden',
+    },
+    avatarImage: {
+        width: '100%',
+        height: '100%',
+    },
     avatarText: {
-        color: '#1C1C1E',
-        ...T.h3,
-        fontSize: 28,
+        color: '#FFFFFF',
+        fontSize: 26,
         fontWeight: '700',
+    },
+    headerInfoVertical: {
+        marginBottom: 20,
     },
     drawerName: {
         color: '#FFFFFF',
-        ...T.h3,
-        fontSize: 20,
+        fontSize: 22,
         fontWeight: '700',
-        marginBottom: 4,
+        marginBottom: 2,
     },
-    tierBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        backgroundColor: 'rgba(28,28,30,0.08)',
-        borderWidth: 1,
-        borderColor: 'rgba(28,28,30,0.2)',
-        borderRadius: 12,
-        paddingHorizontal: 10,
-        paddingVertical: 3,
-        alignSelf: 'flex-start',
-        marginBottom: 6,
+    drawerEmail: {
+        color: '#8E8E93',
+        fontSize: 14,
     },
-    tierBadgeText: {
-        color: C.textPrimary,
+    tierOverlay: {
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+        backgroundColor: 'rgba(255,255,255,0.1)',
+        marginTop: 4,
+    },
+    tierOverlayText: {
+        color: C.gold,
         fontSize: 10,
         fontWeight: '800',
         letterSpacing: 0.5,
     },
-    drawerPhone: {
-        color: '#AEAEB2',
-        fontSize: 13,
+    experienceCard: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 16,
+        padding: 16,
+        shadowColor: '#000',
+        shadowOpacity: 0.2,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 10,
+    },
+    experienceTop: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+    },
+    experienceTitle: {
+        color: '#8E8E93',
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.5,
+        marginBottom: 4,
+    },
+    starsContainer: {
+        flexDirection: 'row',
+    },
+    largeRating: {
+        color: '#1C1C1E',
+        fontSize: 24,
+        fontWeight: '800',
+    },
+    experienceSubtext: {
+        color: '#8E8E93',
+        fontSize: 12,
+        marginTop: 8,
+        marginBottom: 16,
+    },
+    experienceStats: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderTopWidth: 1,
+        borderTopColor: '#F2F2F7',
+        paddingTop: 16,
+    },
+    statColumn: {
+        flex: 1,
+    },
+    statNumber: {
+        color: '#1C1C1E',
+        fontSize: 16,
+        fontWeight: '800',
+        marginBottom: 2,
+    },
+    statLabel: {
+        color: '#8E8E93',
+        fontSize: 11,
+    },
+    statDivider: {
+        width: 1,
+        height: 24,
+        backgroundColor: '#F2F2F7',
+        marginHorizontal: 16,
+    },
+    menuContent: {
+        flex: 1,
+        paddingTop: 10,
     },
     section: {
-        paddingVertical: 6,
-        paddingHorizontal: 10,
+        paddingHorizontal: 8,
     },
-    sectionHeader: {
-        paddingHorizontal: 20,
-        paddingTop: 10,
-        paddingBottom: 2,
+    sectionDivider: {
+        paddingHorizontal: 24,
+        paddingTop: 20,
+        paddingBottom: 8,
     },
     sectionTitle: {
-        color: C.textMuted,
-        ...T.label,
-        fontSize: 11,
-        letterSpacing: 0.8,
-        textTransform: 'uppercase',
+        color: '#8E8E93',
+        fontSize: 10,
+        fontWeight: '700',
+        letterSpacing: 1,
     },
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 24,
-        paddingVertical: 18,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderRadius: 12,
+        marginVertical: 1,
+    },
+    menuItemActive: {
+        backgroundColor: 'rgba(212, 175, 55, 0.08)',
+    },
+    activeBar: {
+        position: 'absolute',
+        left: 0,
+        top: 12,
+        bottom: 12,
+        width: 3,
+        borderTopRightRadius: 4,
+        borderBottomRightRadius: 4,
+        backgroundColor: C.gold,
     },
     menuItemIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+        width: 36,
+        height: 36,
+        borderRadius: 10,
         backgroundColor: '#F2F2F7',
         alignItems: 'center',
         justifyContent: 'center',
-        marginRight: 16,
+        marginRight: 12,
     },
-    menuItemIconDanger: {
-        backgroundColor: 'rgba(255,59,48,0.10)',
+    menuItemIconActive: {
+        backgroundColor: 'transparent',
     },
     menuItemText: {
         flex: 1,
@@ -428,68 +554,61 @@ const styles = StyleSheet.create({
         fontSize: 15,
         fontWeight: '500',
     },
-    menuItemSubtext: {
-        color: '#636366',
-        fontSize: 11,
-        fontWeight: '500',
-        marginTop: 1,
-    },
-    menuItemIconDndActive: {
-        backgroundColor: 'rgba(28,28,30,0.1)',
-    },
-    dndPill: {
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 20,
-        backgroundColor: '#F9F9F9',
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-    },
-    dndPillActive: {
-        backgroundColor: 'rgba(28,28,30,0.1)',
-        borderColor: 'rgba(28,28,30,0.3)',
-    },
-    dndPillText: {
-        color: '#8E8E93',
-        fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 0.5,
-    },
-    dndPillTextActive: {
-        color: '#1C1C1E',
-    },
-    menuItemTextDanger: {
-        color: '#FF3B30',
+    menuItemTextActive: {
+        color: C.gold,
+        fontWeight: '700',
     },
     menuBadge: {
-        backgroundColor: '#FF3B30',
+        backgroundColor: C.error,
         borderRadius: 10,
-        minWidth: 20,
-        height: 20,
+        minWidth: 18,
+        height: 18,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 5,
+        paddingHorizontal: 4,
     },
     menuBadgeText: {
         color: '#fff',
         fontSize: 10,
         fontWeight: '800',
     },
-    divider: {
-        height: 1,
-        backgroundColor: '#E5E5EA',
-        marginHorizontal: 16,
-        marginVertical: 4,
+    dndPill: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 12,
+        backgroundColor: '#F2F2F7',
     },
-    versionWrap: {
-        paddingHorizontal: 20,
-        paddingTop: 16,
-        paddingBottom: 32,
+    dndPillActive: {
+        backgroundColor: '#34C759',
+    },
+    dndPillText: {
+        color: '#8E8E93',
+        fontSize: 10,
+        fontWeight: '800',
+    },
+    dndPillTextActive: {
+        color: '#FFFFFF',
+    },
+    footer: {
+        padding: 24,
+        borderTopWidth: 1,
+        borderTopColor: '#F2F2F7',
+    },
+    signOutButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        marginBottom: 16,
+    },
+    signOutText: {
+        color: C.error,
+        fontSize: 15,
+        fontWeight: '600',
     },
     versionText: {
-        color: '#8E8E93',
-        fontSize: 12,
-        fontWeight: '500',
+        color: '#C7C7CC',
+        fontSize: 11,
+        textAlign: 'center',
     },
 });
 

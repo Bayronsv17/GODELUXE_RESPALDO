@@ -27,13 +27,18 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                 style={styles.tab}
                 onPress={() => onTabChange('home')}
                 activeOpacity={0.7}
+                accessibilityRole="tab"
+                accessibilityLabel="Inicio"
+                accessibilityHint="Ir a la pantalla principal del mapa"
+                accessibilityState={{ selected: activeTab === 'home' }}
             >
                 <Icon
                     name={activeTab === 'home' ? 'home' : 'home-outline'}
                     size={24}
                     color={activeTab === 'home' ? '#F5C518' : '#6B6B6B'}
+                    accessible={false}
                 />
-                <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]}>
+                <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]} accessible={false}>
                     Inicio
                 </Text>
             </TouchableOpacity>
@@ -45,13 +50,18 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                 style={styles.tab}
                 onPress={() => onTabChange('account')}
                 activeOpacity={0.7}
+                accessibilityRole="tab"
+                accessibilityLabel="Perfil"
+                accessibilityHint="Ir a la pantalla de mi perfil y cuenta"
+                accessibilityState={{ selected: activeTab === 'account' }}
             >
                 <Icon
                     name={activeTab === 'account' ? 'account-circle' : 'account-circle-outline'}
                     size={24}
                     color={activeTab === 'account' ? '#F5C518' : '#6B6B6B'}
+                    accessible={false}
                 />
-                <Text style={[styles.tabLabel, activeTab === 'account' && styles.tabLabelActive]}>
+                <Text style={[styles.tabLabel, activeTab === 'account' && styles.tabLabelActive]} accessible={false}>
                     Perfil
                 </Text>
             </TouchableOpacity>

@@ -8,6 +8,7 @@ import {
   Platform,
   ScrollView,
   TextInput,
+  Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -19,9 +20,9 @@ import { registerDriverToRDS } from '../services/goDeluxeApiService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
 
 const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; }> = {
-  X: { label: 'Go X (Estándar)', desc: 'Viajes económicos' },
-  BLACK: { label: 'Go Black', desc: 'Autos de lujo' },
-  SUV: { label: 'Go SUV', desc: 'Vehículos espaciosos' }
+  DELUXE: { label: 'Go Deluxe', desc: 'Viajes premium' },
+  DELUXE_BLACK: { label: 'Go Black', desc: 'Autos de lujo' },
+  DELUXE_SUV: { label: 'Go SUV', desc: 'Vehículos espaciosos' }
 };
 
 export default function DriverRegistrationScreen() {
@@ -128,7 +129,7 @@ export default function DriverRegistrationScreen() {
         driverId: authUser.userId,
         fullName: `${firstName} ${lastName}`.trim(),
         email: authUser.email || '',
-        phoneNumber: `+52${cellphone}`,
+        phoneNumber: cellphone,           // 10 dígitos sin prefijo +52 (según spec del backend)
         carModel: mockPayload.vehicleModel,
         carColor: autoColor.trim() || 'N/A',
         plates: vehiclePlate.trim(),
@@ -139,13 +140,19 @@ export default function DriverRegistrationScreen() {
       const result = await registerDriverToRDS(restPayload);
 
       if (result.success) {
-        setDriverAccount({ ...mockPayload, status: 'OFFLINE' });
+        // Conductor registrado → queda en revisión hasta que admin apruebe
+        const finalPayload = { ...mockPayload, status: 'PENDING_APPROVAL' } as DriverAccount;
+        setDriverAccount(finalPayload);
+        // Guardar sesión para que persista tras reiniciar la app
+        import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) => {
+          AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload)).catch(() => {});
+        });
       } else {
-        alert(result.error || 'Error de conexión con el banco central operativo.');
+        Alert.alert('Error', result.error || 'Error de conexión con el banco central operativo.');
       }
     } catch (e: any) {
       console.warn('Registro REST API Error:', e);
-      alert(e.message || 'Error en el proceso de registro.');
+      Alert.alert('Error', e.message || 'Error en el proceso de registro.');
     } finally {
       setIsSubmitting(false);
     }

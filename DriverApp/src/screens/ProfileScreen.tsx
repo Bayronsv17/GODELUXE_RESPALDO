@@ -55,7 +55,7 @@ export default function ProfileScreen({ onBack }: Props) {
             {/* Header */}
             <View style={styles.header}>
                 <TouchableOpacity onPress={onBack} style={styles.backBtn}>
-                    <Icon name="chevron-back" size={24} color="#FFFFFF" />
+                    <Icon name="chevron-back" size={24} color={C.textPrimary} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Mi Perfil</Text>
                 <View style={{ width: 36 }} />
@@ -69,7 +69,7 @@ export default function ProfileScreen({ onBack }: Props) {
                         {user.documents?.profilePhotoUri ? (
                             <Image source={{ uri: user.documents.profilePhotoUri }} style={styles.avatarImg} />
                         ) : (
-                            <Icon name="person" size={44} color="#FFFFFF" />
+                            <Icon name="person" size={44} color={C.textPrimary} />
                         )}
                     </View>
                     <Text style={styles.fullName}>{fullName}</Text>
@@ -83,7 +83,7 @@ export default function ProfileScreen({ onBack }: Props) {
 
                 {/* Earnings multiplier */}
                 <View style={styles.multiplierCard}>
-                    <Icon name="trending-up" size={20} color="#FFFFFF" />
+                    <Icon name="trending-up" size={20} color={C.textPrimary} />
                     <View style={{ flex: 1 }}>
                         <Text style={styles.multiplierLabel}>Multiplicador de ganancias</Text>
                         <Text style={styles.multiplierValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
@@ -95,7 +95,7 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {infoRows.map((row, i) => (
                         <View key={row.label} style={[styles.row, i < infoRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={row.icon} size={18} color="#FFFFFF" />
+                            <Icon name={row.icon} size={18} color={C.textPrimary} />
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.rowLabel}>{row.label}</Text>
                                 <Text style={styles.rowValue}>{row.value || '—'}</Text>
@@ -109,7 +109,7 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {vehicleRows.map((row, i) => (
                         <View key={row.label} style={[styles.row, i < vehicleRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={row.icon} size={18} color="#FFFFFF" />
+                            <Icon name={row.icon} size={18} color={C.textPrimary} />
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.rowLabel}>{row.label}</Text>
                                 <Text style={styles.rowValue}>{row.value || '—'}</Text>
@@ -123,10 +123,10 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.card}>
                     {docRows.map((doc, i) => (
                         <View key={doc.label} style={[styles.row, i < docRows.length - 1 && styles.rowDivider]}>
-                            <Icon name={doc.icon} size={18} color="#FFFFFF" />
+                            <Icon name={doc.icon} size={18} color={C.textPrimary} />
                             <Text style={styles.rowValue}>{doc.label}</Text>
                             <View style={[styles.docStatus, doc.uri ? styles.docOk : styles.docMissing]}>
-                                <Icon name={doc.uri ? 'checkmark-circle' : 'alert-circle'} size={12} color="#fff" />
+                                <Icon name={doc.uri ? 'checkmark-circle' : 'alert-circle'} size={12} color={C.textPrimary} />
                                 <Text style={styles.docStatusText}>{doc.uri ? 'Subido' : 'Falta'}</Text>
                             </View>
                         </View>
@@ -135,7 +135,7 @@ export default function ProfileScreen({ onBack }: Props) {
 
                 {/* Note */}
                 <View style={styles.noteBox}>
-                    <Icon name="information-outline" size={15} color="#6B6B6B" />
+                    <Icon name="information-outline" size={15} color={C.textSecond} />
                     <Text style={styles.noteText}>
                         Para actualizar tus documentos o datos del vehículo, contacta a soporte. Los cambios requieren re-validación.
                     </Text>
@@ -150,12 +150,12 @@ export default function ProfileScreen({ onBack }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#000000',
+        backgroundColor: C.bgPrimary,
     },
     header: {
-        backgroundColor: '#111111',
+        backgroundColor: C.bgPrimary,
         borderBottomWidth: 1,
-        borderBottomColor: '#1E1E1E',
+        borderBottomColor: C.border,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -167,12 +167,12 @@ const styles = StyleSheet.create({
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: '#1A1A1A',
+        backgroundColor: C.bgSecondary,
         alignItems: 'center',
         justifyContent: 'center',
     },
     headerTitle: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.h3,
     },
     scroll: {
@@ -187,9 +187,9 @@ const styles = StyleSheet.create({
         width: 88,
         height: 88,
         borderRadius: 44,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgSecondary,
         borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.1)',
+        borderColor: C.border,
         alignItems: 'center',
         justifyContent: 'center',
         overflow: 'hidden',
@@ -201,7 +201,7 @@ const styles = StyleSheet.create({
         borderRadius: 44,
     },
     fullName: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.h2,
         marginBottom: 6,
     },
@@ -231,21 +231,21 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 14,
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgSecondary,
         borderRadius: 18,
         padding: 16,
         marginBottom: 24,
     },
     multiplierLabel: {
-        color: '#6B6B6B',
+        color: C.textSecond,
         fontSize: 12,
     },
     multiplierValue: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.h2,
     },
     sectionTitle: {
-        color: '#AEAEB2',
+        color: C.textSecond,
         ...T.label,
         textTransform: 'uppercase',
         letterSpacing: 1.2,
@@ -253,10 +253,12 @@ const styles = StyleSheet.create({
         marginLeft: 4,
     },
     card: {
-        backgroundColor: '#1C1C1E',
+        backgroundColor: C.bgCard,
         borderRadius: 18,
         marginBottom: 20,
         overflow: 'hidden',
+        borderWidth: 1,
+        borderColor: C.border,
     },
     row: {
         flexDirection: 'row',
@@ -267,15 +269,15 @@ const styles = StyleSheet.create({
     },
     rowDivider: {
         borderBottomWidth: 1,
-        borderBottomColor: '#1A1A1A',
+        borderBottomColor: C.border,
     },
     rowLabel: {
-        color: '#5A5A5A',
+        color: C.textSecond,
         fontSize: 11,
         marginBottom: 2,
     },
     rowValue: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         ...T.body,
         fontWeight: '600',
         flex: 1,
@@ -288,17 +290,17 @@ const styles = StyleSheet.create({
         paddingVertical: 4,
         borderRadius: 8,
     },
-    docOk: { backgroundColor: 'rgba(34,197,94,0.2)' },
-    docMissing: { backgroundColor: 'rgba(239,68,68,0.2)' },
+    docOk: { backgroundColor: 'rgba(34,197,94,0.1)' },
+    docMissing: { backgroundColor: 'rgba(239,68,68,0.1)' },
     docStatusText: {
-        color: '#FFFFFF',
+        color: C.textPrimary,
         fontSize: 10,
         fontWeight: '700',
     },
     noteBox: {
         flexDirection: 'row',
         gap: 10,
-        backgroundColor: '#111111',
+        backgroundColor: C.bgSecondary,
         borderRadius: 14,
         padding: 14,
         borderWidth: 1,

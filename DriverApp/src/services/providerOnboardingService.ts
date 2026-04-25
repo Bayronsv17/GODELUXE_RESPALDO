@@ -1,4 +1,5 @@
 import { client } from './amplifyConfig';
+import { APP_CONFIG } from '../config/appConfig';
 import { createAdminNotification, createProvider, createUser, updateProvider } from '../graphql/mutations';
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
@@ -118,6 +119,9 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     },
   });
 
+  // Sincronizar en segundo plano con la nueva base de datos RDS PostgreSQL
+  void syncDriverProfileToRDS(sessionUser, accountWithUploadedDocuments);
+
   return {
     providerId,
     account: accountWithUploadedDocuments,
@@ -143,10 +147,29 @@ export async function syncDriverProfileToRDS(
       console.log('[providerOnboarding] Perfil ya registrado en RDS:', sessionUser.userId);
       return;
     }
-    console.log('[providerOnboarding] Perfil de conductor listo para RDS (requiere endpoint POST /drivers en API Gateway)');
-    // TODO: cuando el equipo de backend cree el endpoint POST /drivers,
-    // llamar aquí para insertar en drivers_profile:
-    // await fetch(`${MAIN_BASE_URL}/drivers`, { method: 'POST', body: JSON.stringify({ ... }) })
+    console.log('[providerOnboarding] Perfil de conductor listo para RDS. Enviando a POST /drivers');
+    const response = await fetch(`${APP_CONFIG.REST_API.MAIN_BASE_URL}/drivers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        driverId: sessionUser.userId,
+        fullName: `${account.firstName} ${account.lastName}`.trim(),
+        carModel: account.vehicleModel,
+        carColor: 'No especificado',
+        plates: account.vehiclePlate,
+        photoUrl: account.documents.profilePhotoUri || null,
+        email: sessionUser.email || '',
+        phoneNumber: account.phone || '',
+        licenseNumber: account.curp || '',
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.warn('[providerOnboarding] Error al guardar en RDS:', errorText);
+    } else {
+      console.log('[providerOnboarding] Conductor registrado exitosamente en RDS');
+    }
   } catch (error) {
     console.warn('[providerOnboarding] syncDriverProfileToRDS falló (no bloquea onboarding):', error);
   }

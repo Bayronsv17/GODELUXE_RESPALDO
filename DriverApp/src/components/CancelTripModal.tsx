@@ -44,6 +44,7 @@ export default function CancelTripModal({ visible, onConfirm, onDismiss }: Props
             transparent
             animationType="fade"
             onRequestClose={handleDismiss}
+            accessibilityViewIsModal={true}
         >
             <View style={styles.overlay}>
                 <View style={styles.sheet}>
@@ -64,11 +65,14 @@ export default function CancelTripModal({ visible, onConfirm, onDismiss }: Props
                                 style={[styles.reasonRow, selected === reason && styles.reasonRowSelected]}
                                 onPress={() => setSelected(reason)}
                                 activeOpacity={0.75}
+                                accessibilityRole="radio"
+                                accessibilityLabel={reason}
+                                accessibilityState={{ checked: selected === reason }}
                             >
-                                <View style={[styles.radio, selected === reason && styles.radioSelected]}>
+                                <View style={[styles.radio, selected === reason && styles.radioSelected]} accessible={false}>
                                     {selected === reason && <View style={styles.radioDot} />}
                                 </View>
-                                <Text style={[styles.reasonText, selected === reason && styles.reasonTextSelected]}>
+                                <Text style={[styles.reasonText, selected === reason && styles.reasonTextSelected]} accessible={false}>
                                     {reason}
                                 </Text>
                             </TouchableOpacity>
@@ -77,17 +81,28 @@ export default function CancelTripModal({ visible, onConfirm, onDismiss }: Props
 
                     {/* Actions */}
                     <View style={styles.actions}>
-                        <TouchableOpacity style={styles.btnSecondary} onPress={handleDismiss} activeOpacity={0.8}>
-                            <Text style={styles.btnSecondaryText}>Volver</Text>
+                        <TouchableOpacity
+                            style={styles.btnSecondary}
+                            onPress={handleDismiss}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Volver"
+                            accessibilityHint="Cierra este diálogo y regresa a la pantalla del viaje"
+                        >
+                            <Text style={styles.btnSecondaryText} accessible={false}>Volver</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={[styles.btnDanger, !selected && styles.btnDisabled]}
                             onPress={handleConfirm}
                             disabled={!selected}
                             activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel="Confirmar cancelación"
+                            accessibilityHint={selected ? `Cancelar el viaje con el motivo: ${selected}` : 'Selecciona un motivo antes de continuar'}
+                            accessibilityState={{ disabled: !selected }}
                         >
-                            <Icon name="close-circle" size={16} color="#fff" />
-                            <Text style={styles.btnDangerText}>Cancelar viaje</Text>
+                            <Icon name="close-circle" size={16} color="#fff" accessible={false} />
+                            <Text style={styles.btnDangerText} accessible={false}>Cancelar viaje</Text>
                         </TouchableOpacity>
                     </View>
                 </View>

@@ -59,11 +59,11 @@ export default function PassengerPreferencesCard({
   autoDismissMs = 6000,
   onDismiss,
 }: PassengerPreferencesCardProps) {
-  const slideAnim = useRef(new Animated.Value(-120)).current;
+  const slideAnim = useRef(new Animated.Value(60)).current; // Inicia abajo
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    // Entrada: deslizar desde arriba
+    // Entrada: deslizar desde abajo hacia arriba
     Animated.parallel([
       Animated.spring(slideAnim, {
         toValue: 0,
@@ -86,7 +86,7 @@ export default function PassengerPreferencesCard({
   const dismiss = () => {
     Animated.parallel([
       Animated.timing(slideAnim, {
-        toValue: -120,
+        toValue: 60, // Regresa hacia abajo
         duration: 200,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
@@ -148,7 +148,7 @@ export default function PassengerPreferencesCard({
 const styles = StyleSheet.create({
   card: {
     position: 'absolute',
-    top: 110,
+    bottom: 270, // Posicionado justo arriba de la tarjeta del pasajero
     left: 16,
     right: 16,
     backgroundColor: '#FFFFFF',
