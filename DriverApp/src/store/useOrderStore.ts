@@ -51,6 +51,9 @@ interface OrderState {
   setIsTogglingAvailability: (isToggling: boolean) => void;
   /** Guarda el tripId de RDS al aceptar un viaje */
   setRestTripId: (tripId: string | null) => void;
+  /** Mapa de ID de orden -> timestamp (ms) de cuando fue rechazada */
+  declinedOrderTimestamps: Record<string, number>;
+  declineOrder: (orderId: string) => void;
   /** SCRUM-140: Limpia todo el estado de órdenes al cerrar sesión */
   resetOrderState: () => void;
 }
@@ -63,16 +66,31 @@ export const useOrderStore = create<OrderState>((set) => ({
   totalEarnings: 0,
   isTogglingAvailability: false,
   restTripId: null,
+  declinedOrderTimestamps: {},
 
   setDriverStatus: (status) => set({ driverStatus: status }),
   setActiveOrder: (order) => set({ activeOrder: order }),
   setOrdersQueue: (orders) => set({ ordersQueue: orders }),
   addOrderToQueue: (order) => set((state) => {
     if (state.ordersQueue.some(o => o.id === order.id)) return state;
+    
+    // Si fue rechazada hace menos de 2 minutos (120,000 ms), ignorar
+    const declinedAt = state.declinedOrderTimestamps[order.id];
+    if (declinedAt && Date.now() - declinedAt < 120000) {
+      return state;
+    }
+    
     return { ordersQueue: [...state.ordersQueue, order] };
   }),
   removeOrderFromQueue: (orderId) => set((state) => ({
     ordersQueue: state.ordersQueue.filter(o => o.id !== orderId)
+  })),
+  declineOrder: (orderId) => set((state) => ({
+    declinedOrderTimestamps: {
+      ...state.declinedOrderTimestamps,
+      [orderId]: Date.now(),
+    },
+    ordersQueue: state.ordersQueue.filter(o => o.id !== orderId),
   })),
   setCompletedOrder: (order) => set({ completedOrder: order }),
   setTotalEarnings: (earnings) => set((state) => {
@@ -90,5 +108,6 @@ export const useOrderStore = create<OrderState>((set) => ({
     completedOrder: null,
     isTogglingAvailability: false,
     restTripId: null,
+    declinedOrderTimestamps: {},
   }),
 }));

@@ -20,7 +20,7 @@ import ReactNativeBiometrics from 'react-native-biometrics';
 
 import { configureAmplify } from './services/amplifyConfig';
 import { restoreCurrentSession, closeSession } from './services/authService';
-import { getDriverDetail } from './services/goDeluxeApiService';
+import { fetchProviderStatus } from './services/providerOnboardingService';
 import { initializePushNotifications, registerBackgroundMessageHandler } from './services/pushNotificationService';
 import { AuthSessionUser, DriverAccount } from './types';
 import './i18n';
@@ -120,49 +120,44 @@ function AppContent() {
           const parsed = JSON.parse(raw) as DriverAccount;
           setDriverAccount(parsed);
         } else {
-          // 2b. No hay perfil local → consultar backend para verificar si ya está registrado
+          // 2b. No hay perfil local → consultar AppSync para verificar si ya está registrado
           // Caso: conductor borró la app, nuevo dispositivo, o el registro previo no fue guardado
           try {
-            const remoteDriver = await withTimeout(
-              getDriverDetail(session.userId),
+            const remoteStatus = await withTimeout(
+              fetchProviderStatus(session.userId),
               STARTUP_HYDRATION_TIMEOUT_MS,
             );
-            if (remoteDriver) {
-              // El conductor existe en el backend → reconstruir perfil mínimo en PENDING_APPROVAL
-              // (el admin lo aprobará y el status se actualizará)
-              const [firstName = '', ...lastParts] = (remoteDriver.name || '').split(' ');
-              const lastName = lastParts.join(' ');
+            if (remoteStatus) {
+              // El conductor existe en AppSync → reconstruir perfil mínimo
               const reconstructed: DriverAccount = {
                 userId: session.userId,
                 phone: '',
-                firstName,
-                lastName,
+                firstName: '',
+                lastName: '',
                 city: '',
                 curp: '',
                 serviceType: 'AUTO',
-                vehicleModel: remoteDriver.vehicle?.model || '',
-                vehiclePlate: remoteDriver.vehicle?.plate || '',
+                vehicleModel: '',
+                vehiclePlate: '',
                 vehicleTier: 'DELUXE',
                 earningsMultiplier: 1.0,
                 documents: {
-                  profilePhotoUri: remoteDriver.photo_url || '',
+                  profilePhotoUri: '',
                   licensePhotoUri: '',
                   circulationCardPhotoUri: '',
                 },
                 createdAt: new Date().toISOString(),
-                status: 'PENDING_APPROVAL',
+                status: remoteStatus,
               };
               setDriverAccount(reconstructed);
-              // Guardar en AsyncStorage para no volver a consultar
               await AsyncStorage.setItem(
                 `${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`,
                 JSON.stringify(reconstructed),
               ).catch(() => {});
-              console.log('[App] Perfil reconstruido desde backend — conductor ya registrado.');
+              console.log('[App] Perfil reconstruido desde AppSync — status:', remoteStatus);
             }
           } catch (remoteErr) {
-            console.warn('[App] No se pudo verificar conductor en backend:', remoteErr);
-            // Sin conexión → dejar pasar, el formulario de registro se mostrará
+            console.warn('[App] No se pudo verificar conductor en AppSync:', remoteErr);
           }
         }
 

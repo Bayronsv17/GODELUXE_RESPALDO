@@ -16,7 +16,7 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
-import { registerDriverToRDS } from '../services/goDeluxeApiService';
+import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
 
 const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; }> = {
@@ -104,7 +104,7 @@ export default function DriverRegistrationScreen() {
     if (!authUser || !isStep4Valid) return;
     setIsSubmitting(true);
     try {
-      const mockPayload: DriverAccount = {
+      const account: DriverAccount = {
         userId: authUser.userId,
         phone: `+52${cellphone}`,
         firstName: firstName.trim(),
@@ -124,34 +124,19 @@ export default function DriverRegistrationScreen() {
         createdAt: new Date().toISOString(),
         status: 'PENDING_APPROVAL',
       };
-      
-      const restPayload = {
-        driverId: authUser.userId,
-        fullName: `${firstName} ${lastName}`.trim(),
-        email: authUser.email || '',
-        phoneNumber: cellphone,           // 10 dígitos sin prefijo +52 (según spec del backend)
-        carModel: mockPayload.vehicleModel,
-        carColor: autoColor.trim() || 'N/A',
-        plates: vehiclePlate.trim(),
-        licenseNumber: licenseNumberText.trim(),
-        photoUrl: profilePhotoUri
-      };
 
-      const result = await registerDriverToRDS(restPayload);
+      // Registrar en AppSync (godeluxe-dev) — crea User + Provider + AdminNotification
+      await submitProviderOnboarding(authUser, account);
 
-      if (result.success) {
-        // Conductor registrado → queda en revisión hasta que admin apruebe
-        const finalPayload = { ...mockPayload, status: 'PENDING_APPROVAL' } as DriverAccount;
-        setDriverAccount(finalPayload);
-        // Guardar sesión para que persista tras reiniciar la app
-        import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) => {
-          AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload)).catch(() => {});
-        });
-      } else {
-        Alert.alert('Error', result.error || 'Error de conexión con el banco central operativo.');
-      }
+      // Conductor registrado → queda en revisión hasta que admin apruebe
+      const finalPayload = { ...account, status: 'PENDING_APPROVAL' } as DriverAccount;
+      setDriverAccount(finalPayload);
+      // Guardar sesión para que persista tras reiniciar la app
+      import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) => {
+        AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload)).catch(() => {});
+      });
     } catch (e: any) {
-      console.warn('Registro REST API Error:', e);
+      console.warn('Registro AppSync Error:', e);
       Alert.alert('Error', e.message || 'Error en el proceso de registro.');
     } finally {
       setIsSubmitting(false);

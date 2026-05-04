@@ -1,11 +1,22 @@
+/**
+ * Tipos alineados con el schema AppSync godeluxe-dev.
+ *
+ * Campos clave del schema:
+ *   Car:   id, type, latitude, longitude, heading, isActive, userId, orderID
+ *   Order: id, type, status, originLatitude, originLongitude, destLatitude,
+ *          destLongitude, userId, carId, createdAt
+ */
+
 export interface Car {
   id: string;
   type: string;
   latitude?: number | null;
   longitude?: number | null;
   heading?: number | null;
-  isAvailable: boolean;
-  driverUsername: string;
+  /** isActive — campo real del schema godeluxe-dev */
+  isActive: boolean;
+  /** userId — identificador del conductor (Cognito sub) */
+  userId: string;
   orderID?: string | null;
 }
 
@@ -24,28 +35,25 @@ export type PassengerPreference =
 
 export interface Order {
   id: string;
+  type: string;
+  /** status — String en el schema godeluxe-dev */
   status?: 'PENDING' | 'ACCEPTED' | 'COMPLETED' | 'CANCELLED' | null;
-  type?: string | null;
-  fareTotal?: number | null;
-  fareBase?: number | null;
-  fareDistance?: number | null;
-  tipAmount?: number | null;
-  /** Nombre de usuario del pasajero — nombre real en AppSync schema */
-  passengerUsername: string;
+  /** userId — identificador del pasajero */
+  userId: string;
+  /** Coordenadas — nombres reales en el schema godeluxe-dev */
+  originLatitude: number;
+  originLongitude: number;
+  destLatitude: number;
+  destLongitude: number;
   carId?: string | null;
   createdAt?: string | null;
-  /** Coordenadas — nombres reales en AppSync schema (amplify_outputs.json) */
-  originLat: number;
-  originLng: number;
-  destLat: number;
-  destLng: number;
+  /** Campos de tarifa — calculados localmente */
+  fareTotal?: number | null;
   /** Direcciones legibles opcionales */
   originAddress?: string | null;
   destAddress?: string | null;
-  /** Preferencias del pasajero — opcional para compatibilidad con órdenes antiguas */
+  /** Preferencias del pasajero */
   preferences?: PassengerPreference[] | null;
   /** Idioma preferido del pasajero para traducción de chat */
   passengerLocale?: string | null;
 }
-
-

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { getDriverDetail } from '../services/goDeluxeApiService';
+import { fetchProviderStatus } from '../services/providerOnboardingService';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -33,29 +33,21 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
         if (!authUser?.userId || !driverAccount) return;
         if (manual) setChecking(true);
         try {
-            // Buscamos si el ID de este conductor ya aparece en la bóveda de "Aprobados"
-            const url = `https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com/drivers?status=APPROVED`;
-            const response = await fetch(url);
-            
-            if (response.ok) {
-                const data = await response.json();
-                const approvedDrivers = data.drivers || [];
-                const isApproved = approvedDrivers.some((d: any) => d.driver_id === authUser.userId);
+            // Consultar el status del Provider en AppSync (godeluxe-dev)
+            const status = await fetchProviderStatus(authUser.userId);
 
-                if (isApproved && driverAccount.status !== 'APPROVED') {
-                    const updatedAccount = { ...driverAccount, status: 'APPROVED' as const };
-                    setDriverAccount(updatedAccount);
-                    // Persistir el nuevo estado para que sobreviva reinicios
-                    await AsyncStorage.setItem(
-                        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
-                        JSON.stringify(updatedAccount),
-                    ).catch(() => {});
-                    console.log('[PendingVerification] ¡Conductor APROBADO! Activando shell...');
-                }
+            if (status === 'APPROVED' && driverAccount.status !== 'APPROVED') {
+                const updatedAccount = { ...driverAccount, status: 'APPROVED' as const };
+                setDriverAccount(updatedAccount);
+                await AsyncStorage.setItem(
+                    `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+                    JSON.stringify(updatedAccount),
+                ).catch(() => {});
+                console.log('[PendingVerification] ¡Conductor APROBADO vía AppSync! Activando shell...');
             }
             setLastChecked(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         } catch (err) {
-            console.warn('[PendingVerification] Error al verificar estado REST:', err);
+            console.warn('[PendingVerification] Error al verificar estado AppSync:', err);
         } finally {
             if (manual) setChecking(false);
         }

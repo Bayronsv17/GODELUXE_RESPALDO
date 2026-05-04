@@ -2,7 +2,6 @@ import { useState, useRef, useEffect, RefObject } from 'react';
 import { Platform, PermissionsAndroid, Linking } from 'react-native';
 import MapView from 'react-native-maps';
 import { updateDriverCar } from '../services/amplifyDataService';
-import { reportDriverLocation } from '../services/goDeluxeApiService';
 import { Car } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
 
@@ -42,7 +41,7 @@ export function openLocationSettings(): void {
     Linking.openSettings();
 }
 
-export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.SetStateAction<Car | null>>, mapRef: RefObject<MapView | null>, driverId?: string) {
+export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.SetStateAction<Car | null>>, mapRef: RefObject<MapView | null>, _driverId?: string) {
     const [currentLocation, setCurrentLocation] = useState<DriverLocation | null>(null);
     const [hasLocationPermission, setHasLocationPermission] = useState(Platform.OS !== 'android');
     // SCRUM-141: true cuando el conductor denegó el permiso con "No preguntar más"
@@ -51,8 +50,6 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
     const hasCenteredOnGpsRef = useRef(false);
     const lastSyncRef = useRef<number>(0);
     const lastSyncedLocationRef = useRef<DriverLocation | null>(null);
-    /** Timestamp del último reporte exitoso a Redis (intervalo independiente de DynamoDB) */
-    const lastRedisReportRef = useRef<number>(0);
 
     useEffect(() => {
         (async () => {
@@ -112,17 +109,7 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
                 lastSyncedLocationRef.current = nextLocation;
             }
         } catch (error) {
-            console.warn('Error updating car location (Amplify)', error);
-        }
-
-        // ── Reporte a Redis (nueva infra) — fire & forget, sin bloquear UI ──────
-        // Intervalo independiente: 30s (documentación oficial GoDeluxe)
-        if (driverId) {
-            const timeSinceRedis = now - lastRedisReportRef.current;
-            if (timeSinceRedis >= APP_CONFIG.REST_API.LOCATION_REPORT_INTERVAL_MS) {
-                lastRedisReportRef.current = now;
-                void reportDriverLocation(driverId, latitude, longitude);
-            }
+            console.warn('Error updating car location (AppSync)', error);
         }
     };
 

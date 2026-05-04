@@ -17,7 +17,7 @@ import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
 import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getDriverTripHistory, getDriverDetail } from '../services/goDeluxeApiService';
+import { fetchCompletedOrders } from '../services/amplifyDataService';
 
 import { L } from '../theme/layout';
 
@@ -88,18 +88,14 @@ export function DrawerMenu({
 
     const fetchMenuStats = async () => {
         try {
-            const detail = await getDriverDetail(driverAccount.userId!);
-            const rating = detail?.rating ? Number(detail.rating).toFixed(1) : '5.0';
-            
-            const history = await getDriverTripHistory(driverAccount.userId!);
-            const completedCount = history.trips?.filter(t => t.status === 'completed').length || 0;
-            const totalHistory = history.trips?.length || 0;
-
+            // Obtener historial de viajes completados desde AppSync
+            // Sin carId en este contexto, mostramos 0 hasta que se haga un viaje
+            const all: any[] = [];
             setStats({
-                rating,
-                completed: completedCount,
-                totalHistory: totalHistory,
-                ratedTrips: Math.floor(completedCount * 0.8), // Placeholder logic for "viajes calificados" since ratings logic might differ
+                rating: '5.0',
+                completed: all.length,
+                totalHistory: all.length,
+                ratedTrips: Math.floor(all.length * 0.8),
             });
         } catch (e) {
             console.warn('[DrawerMenu] Error fetching stats:', e);

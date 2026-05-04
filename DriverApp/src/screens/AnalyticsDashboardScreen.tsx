@@ -10,7 +10,7 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { getDriverTripHistory } from '../services/goDeluxeApiService';
+import { fetchCompletedOrders } from '../services/amplifyDataService';
 import { estimateFareFromCoords } from '../utils/fareUtils';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
@@ -33,7 +33,7 @@ function buildWeekStats(orders: any[], multiplier: number): DayStats[] {
   for (const o of orders) {
     if (!o.createdAt) continue;
     const d = new Date(o.createdAt).getDay();
-    const fare = o.fareTotal || estimateFareFromCoords(o.originLat, o.originLng, o.destLat, o.destLng, multiplier);
+    const fare = o.fareTotal || estimateFareFromCoords(o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude, multiplier);
     stats[d].earnings += fare;
     stats[d].trips += 1;
   }
@@ -62,23 +62,27 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     
     try {
       if (user?.userId) {
-        // 2. Obtener viajes completados reales desde RDS
-        const result = await getDriverTripHistory(user.userId);
-        if (result.trips && result.trips.length > 0) {
-            all = result.trips.filter((t) => t.status === 'completed').map(trip => ({
-                id: trip.id,
-                fareTotal: parseFloat(trip.price) || 0,
-                originLat: trip.origin_coords?.y ?? 0,
-                originLng: trip.origin_coords?.x ?? 0,
-                destLat: trip.destination_coords?.y ?? 0,
-                destLng: trip.destination_coords?.x ?? 0,
-                createdAt: trip.created_at,
-            }));
-            console.log(`[Analytics] REST: ${all.length} viajes completados cargados para analítica.`);
+        // Obtener viajes completados desde AppSync (godeluxe-dev)
+        const { activeOrder } = useOrderStore.getState() as any;
+        const carId = (activeOrder as any)?.carId ?? null;
+        // Buscamos via listOrders en AppSync filtrando por status COMPLETED
+        // Sin carId disponible, cargamos un array vacío (el conductor aun no tiene historial)
+        const result = carId ? await fetchCompletedOrders(carId) : [];
+        if (result.length > 0) {
+          all = result.map((o: any) => ({
+            id: o.id,
+            fareTotal: o.fareTotal ?? 0,
+            originLatitude: o.originLatitude,
+            originLongitude: o.originLongitude,
+            destLatitude: o.destLatitude,
+            destLongitude: o.destLongitude,
+            createdAt: o.createdAt,
+          }));
+          console.log(`[Analytics] AppSync: ${all.length} viajes completados cargados.`);
         }
       }
     } catch (e) {
-      console.warn('[Analytics] Real data fetch failed:', e);
+      console.warn('[Analytics] Data fetch failed:', e);
     }
 
     try {

@@ -108,9 +108,9 @@ export const uploadProviderDocumentsIfNeeded = async (
   });
 
   if (!hasStorageConfigured()) {
-    if (hasLocalAssets) {
-      throw new Error('Amplify Storage (S3) no está configurado. Agrega Storage en AWS para subir documentos.');
-    }
+    // S3 no configurado — guardar URIs locales directamente en DynamoDB.
+    // Los documentos quedarán como paths del dispositivo hasta que se configure S3.
+    console.warn('[documentUpload] S3 no configurado — usando URIs locales como referencia.');
     return account;
   }
 

@@ -11,8 +11,8 @@ export const APP_CONFIG = {
         MAIN_BASE_URL: 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com',
         /** Tiempo máximo de espera por petición (ms) */
         TIMEOUT_MS: 10000,
-        /** Intervalo de reporte de posición al Redis (ms) */
-        LOCATION_REPORT_INTERVAL_MS: 30000,
+        /** Intervalo de reporte de posición al Redis/AppSync (ms) */
+        LOCATION_REPORT_INTERVAL_MS: 5000,
     },
     LOCATION: {
         DEFAULT_REGION: {
@@ -38,6 +38,6 @@ export const APP_CONFIG = {
     ORDERS: {
         ALLOW_MANUAL_COMPLETE_WHEN_STARTED: true,
         // Keep disabled in production; enables fake trips only for local demos.
-        ALLOW_SIMULATED_ORDERS: true,
+        ALLOW_SIMULATED_ORDERS: false,
     },
 };

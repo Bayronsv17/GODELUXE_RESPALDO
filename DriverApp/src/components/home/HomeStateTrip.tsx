@@ -12,9 +12,12 @@ interface Props {
   instructionDistance: string;
   instructionIcon: string;
   onComplete: () => void;
+  onArrived: () => void;
+  onStart: () => void;
   onContact: () => void;
   onCancel: () => void;
   onNavigate: () => void;
+  status: string;
 }
 
 export const HomeStateTrip: React.FC<Props> = ({
@@ -23,10 +26,53 @@ export const HomeStateTrip: React.FC<Props> = ({
   instructionDistance,
   instructionIcon,
   onComplete,
+  onArrived,
+  onStart,
   onContact,
   onCancel,
   onNavigate,
+  status,
 }) => {
+  const renderMainButton = () => {
+    switch (status) {
+      case 'PICKING_UP_CLIENT':
+      case 'ACCEPTED':
+        return (
+          <TouchableOpacity
+            style={[styles.mainButton, styles.arrivedButton]}
+            onPress={onArrived}
+            accessibilityRole="button"
+            accessibilityLabel="Marcar llegada"
+          >
+            <Text style={[T.h3, styles.buttonText]}>YA LLEGUÉ</Text>
+          </TouchableOpacity>
+        );
+      case 'ARRIVED':
+        return (
+          <TouchableOpacity
+            style={[styles.mainButton, styles.startButton]}
+            onPress={onStart}
+            accessibilityRole="button"
+            accessibilityLabel="Iniciar viaje"
+          >
+            <Text style={[T.h3, styles.buttonText]}>INICIAR VIAJE</Text>
+          </TouchableOpacity>
+        );
+      case 'STARTED':
+      default:
+        return (
+          <TouchableOpacity
+            style={[styles.mainButton, styles.completeButton]}
+            onPress={onComplete}
+            accessibilityRole="button"
+            accessibilityLabel="Finalizar viaje"
+          >
+            <Text style={[T.h3, styles.buttonText]}>FINALIZAR</Text>
+          </TouchableOpacity>
+        );
+    }
+  };
+
   return (
     <View style={styles.container}>
       {/* Navigation Card (Top) */}
@@ -80,15 +126,7 @@ export const HomeStateTrip: React.FC<Props> = ({
             <Text style={styles.navActionText} accessible={false}>NAVEGAR</Text>
           </TouchableOpacity>
           
-          <TouchableOpacity
-            style={styles.completeButton}
-            onPress={onComplete}
-            accessibilityRole="button"
-            accessibilityLabel="Finalizar viaje"
-            accessibilityHint="Marca el viaje como completado y muestra el resumen de ganancias"
-          >
-            <Text style={[T.h3, styles.completeText]} accessible={false}>FINALIZAR</Text>
-          </TouchableOpacity>
+          {renderMainButton()}
         </View>
       </View>
     </View>
@@ -207,20 +245,30 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontSize: 14,
   },
-  completeButton: {
+  mainButton: {
     flex: 1.2,
     height: 56,
     borderRadius: 16,
-    backgroundColor: C.error,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: C.error,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 4,
   },
-  completeText: {
+  arrivedButton: {
+    backgroundColor: C.gold,
+    shadowColor: C.gold,
+  },
+  startButton: {
+    backgroundColor: '#34C759', // Green for starting
+    shadowColor: '#34C759',
+  },
+  completeButton: {
+    backgroundColor: C.error,
+    shadowColor: C.error,
+  },
+  buttonText: {
     color: 'white',
     fontWeight: '800',
   },

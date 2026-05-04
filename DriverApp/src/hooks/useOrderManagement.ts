@@ -7,14 +7,11 @@ import {
   fetchNewOrders as apiFetchNewOrders,
   fetchUnfulfilledOrders as apiFetchUnfulfilledOrders,
   getOrder,
-} from '../services/restOrderService';
-import { registerTripInRDS } from '../services/restOrderService';
-import {
-  reportDriverLocation,
-  updateDriverStatus,
-  updateTripStatus,
-} from '../services/goDeluxeApiService';
-import { client } from '../services/amplifyConfig';
+  updateDriverLocation,
+  subscribeToNewOrders,
+  subscribeToOrderUpdates,
+  subscribeToCarUpdates,
+} from '../services/amplifyDataService';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { Car, Order } from '../types';
@@ -23,10 +20,7 @@ import { isSimulatedOrder, maybeInjectSimulatedOrder } from './orderSimulationUt
 import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { APP_CONFIG } from '../config/appConfig';
 
-/** Radio máximo en km — el conductor solo ve órdenes dentro de este radio.
- *  20 km cubre cualquier ciudad de México sin captar viajes de otra ciudad.
- *  Configurable: aumentar para zonas rurales, reducir en ciudades densas.
- */
+/** Radio máximo en km — el conductor solo ve órdenes dentro de este radio. */
 const GEOFENCE_RADIUS_KM = 20;
 
 interface DriverPosition {
@@ -40,9 +34,9 @@ interface UseOrderManagementProps {
     earningsMultiplier: number;
     travelInfoDistance?: number;
     clearTravelInfo: () => void;
-    /** Ubicación actual del conductor — usada para el filtro geográfico */
+    /** Ubicación actual del conductor — usada para el filtro geográfico y GPS */
     driverLocation?: DriverPosition | null;
-    /** UUID de Cognito (driverId) — usado para llamadas REST al backend */
+    /** UUID de Cognito (driverId) — mantenido por compatibilidad */
     driverId?: string;
 }
 
@@ -61,29 +55,29 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         setTotalEarnings,
         isTogglingAvailability,
         setIsTogglingAvailability,
-        setRestTripId,
-        restTripId,
+        declineOrder,
+        declinedOrderTimestamps,
     } = useOrderStore();
 
     const isOnline = driverStatus !== 'OFFLINE';
 
-    // ── Timer GPS (30 segundos) ─────────────────────────────────────────────────
+    // ── Timer GPS (30 segundos) — actualiza posición vía AppSync ──────────────
     const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const driverLocationRef = useRef(driverLocation);
     driverLocationRef.current = driverLocation;
 
     const startGpsTimer = useCallback(() => {
-        if (gpsIntervalRef.current) return; // ya corriendo
+        if (gpsIntervalRef.current) return;
         gpsIntervalRef.current = setInterval(() => {
-            if (!driverId || !driverLocationRef.current) return;
-            void reportDriverLocation(
-                driverId,
+            if (!car?.id || !driverLocationRef.current) return;
+            void updateDriverLocation(
+                car.id,
                 driverLocationRef.current.latitude,
                 driverLocationRef.current.longitude,
             );
         }, APP_CONFIG.REST_API.LOCATION_REPORT_INTERVAL_MS);
-        console.log('[useOrderManagement] Timer GPS iniciado (30s)');
-    }, [driverId]);
+        console.log('[useOrderManagement] Timer GPS iniciado (AppSync)');
+    }, [car?.id]);
 
     const stopGpsTimer = useCallback(() => {
         if (gpsIntervalRef.current) {
@@ -93,12 +87,11 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         }
     }, []);
 
-    // Limpiar el timer al desmontar el componente
     useEffect(() => {
         return () => stopGpsTimer();
     }, [stopGpsTimer]);
 
-    // ── Estado de red para forzar reconexiones ─────────────────────────────────
+    // ── Estado de red ──────────────────────────────────────────────────────────
     const [isNetworkConnected, setIsNetworkConnected] = useState<boolean>(true);
 
     useEffect(() => {
@@ -106,29 +99,24 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             const connected = !!state.isConnected && !!state.isInternetReachable;
             setIsNetworkConnected(connected);
             if (connected && isOnline) {
-                console.log('[useOrderManagement] Red recuperada — reconectando y fetcheando nuevas órdenes...');
+                console.log('[useOrderManagement] Red recuperada — refetcheando órdenes...');
                 void fetchNewOrders();
             }
         });
         return () => unsubscribe();
-    }, [isOnline]); // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOnline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    /**
-     * Filtra una orden por radio geográfico respecto a la ubicación del conductor.
-     * Usa originLat/originLng de la orden para calcular la distancia.
-     * Si no hay ubicación del conductor disponible → deja pasar todas las órdenes
-     * (fallback seguro para evitar que el conductor no vea nada).
-     */
+    /** Filtra una orden por radio geográfico. */
     const isWithinRadius = useCallback((order: Order): boolean => {
-        if (!driverLocation) return true; // Sin GPS todavía → no filtrar
-        const originLat = order.originLat;
-        const originLng = order.originLng;
-        if (originLat == null || originLng == null) return true;
+        if (!driverLocation) return true;
+        const lat = order.originLatitude;
+        const lng = order.originLongitude;
+        if (lat == null || lng == null) return true;
         const distKm = haversineDistanceKm(
             driverLocation.latitude,
             driverLocation.longitude,
-            originLat,
-            originLng,
+            lat,
+            lng,
         );
         return distKm <= GEOFENCE_RADIUS_KM;
     }, [driverLocation]);
@@ -136,32 +124,38 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     const fetchNewOrders = useCallback(async () => {
         try {
             const items = await apiFetchNewOrders();
-            // Filtrar por radio geográfico del conductor
-            const nearby = items.filter(isWithinRadius);
+            const now = Date.now();
+            const nearby = items.filter((o) => {
+                const declinedAt = declinedOrderTimestamps[o.id];
+                const isRecentlyDeclined = declinedAt && now - declinedAt < 120000;
+                return isWithinRadius(o) && !isRecentlyDeclined;
+            });
             const finalQueue = maybeInjectSimulatedOrder(nearby, Boolean(driverLocation));
             setOrdersQueue(finalQueue);
         } catch (error) {
             console.warn('Error fetching new orders', error);
         }
-    }, [setOrdersQueue, isWithinRadius, driverLocation]);
+    }, [setOrdersQueue, isWithinRadius, driverLocation, declinedOrderTimestamps]);
 
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
         try {
             const openOrders = await apiFetchUnfulfilledOrders(resolvedCar.id);
-
-            const assignedActiveOrder = openOrders.find(
-                (order) =>
-                    order.carId === resolvedCar.id &&
-                    (order.status === 'ACCEPTED'),
+            
+            // Buscar si hay algún viaje que no esté completado ni cancelado
+            const active = openOrders.find((order) => 
+                order.status === 'ACCEPTED' || 
+                order.status === 'ARRIVED' || 
+                order.status === 'IN_PROGRESS'
             );
 
-            if (assignedActiveOrder) {
-                setActiveOrder(assignedActiveOrder);
-                setDriverStatus('ACCEPTED');
-            } else if (resolvedCar.orderID) {
-                const order = await getOrder(resolvedCar.orderID);
-                if (order && order.status !== 'COMPLETED' && order.status !== 'CANCELLED') {
-                    setActiveOrder(order);
+            if (active) {
+                setActiveOrder(active);
+                // Mapear el status del backend al status local del DriverApp
+                if (active.status === 'IN_PROGRESS') {
+                    setDriverStatus('STARTED');
+                } else if (active.status === 'ARRIVED') {
+                    setDriverStatus('ARRIVED');
+                } else {
                     setDriverStatus('ACCEPTED');
                 }
             }
@@ -182,29 +176,19 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
 
         setIsTogglingAvailability(true);
         setDriverStatus(nextActive ? 'ONLINE' : 'OFFLINE');
-        setCar((prev) => (prev ? { ...prev, isAvailable: nextActive } : prev));
+        setCar((prev) => (prev ? { ...prev, isActive: nextActive } : prev));
 
-        if (!nextActive) {
-            setOrdersQueue([]);
-        }
+        if (!nextActive) setOrdersQueue([]);
 
         try {
-            // ─── 1. Notificar disponibilidad al backend REST ───────────────────
-            if (driverId) {
-                try {
-                    await updateDriverStatus(driverId, nextActive ? 'ONLINE' : 'OFFLINE');
-                    console.log(`[useOrderManagement] Backend REST: conductor ${nextActive ? 'ONLINE' : 'OFFLINE'}`);
-                } catch (restErr) {
-                    // Non-blocking: Amplify maneja el estado igualmente
-                    console.warn('[useOrderManagement] updateDriverStatus REST falló (continuando con Amplify):', restErr);
-                }
-            }
-
-            // ─── 2. Actualizar Amplify (compatibilidad) ───────────────────────
-            const updatedCar = await updateDriverCar({ id: car.id, isAvailable: nextActive });
+            // Actualizar disponibilidad en AppSync (isActive) y asegurar vinculación de usuario
+            const updatedCar = await updateDriverCar({ 
+                id: car.id, 
+                isActive: nextActive,
+                userId: driverId // Asegura que el cliente pueda encontrar nuestro nombre
+            });
             if (updatedCar) setCar(updatedCar);
 
-            // ─── 3. Gestionar timer GPS ───────────────────────────────────────
             if (nextActive) {
                 startGpsTimer();
                 await fetchNewOrders();
@@ -216,7 +200,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
             console.warn('Error toggling availability', error);
             setCar(previousCar);
             setDriverStatus(previousStatus);
-            // Asegurar que el timer no quede huérfano
             if (!nextActive) stopGpsTimer();
         } finally {
             setIsTogglingAvailability(false);
@@ -224,13 +207,13 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     };
 
     const handleAccept = async () => {
-        // ── Guard: conductor ya tiene viaje activo ─────────────────────────────
         if (activeOrder) {
             console.warn('[handleAccept] Bloqueado: conductor ya tiene un viaje activo.');
             return;
         }
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
+
         try {
             if (isSimulatedOrder(selectedOrder.id)) {
                 const acceptedOrder = { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
@@ -242,33 +225,20 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 return;
             }
 
-            // Concurrency Check — verifica estado actual antes de escribir
+            // Concurrency check — verificar estado actual antes de escribir
             const currentOrder = await getOrder(selectedOrder.id);
             if (!currentOrder || currentOrder.status !== 'PENDING' || currentOrder.carId) {
-                setOrdersQueue(ordersQueue.filter((order) => order.id !== selectedOrder.id));
+                setOrdersQueue(ordersQueue.filter((o) => o.id !== selectedOrder.id));
                 Alert.alert('Viaje no disponible', 'Lo sentimos, este viaje ya fue aceptado por otro conductor o fue cancelado.');
                 return;
             }
 
+            // Actualizar orden y vehículo en AppSync
             const accepted = await updateOrderData({ id: selectedOrder.id, status: 'ACCEPTED', carId: car.id });
             await updateDriverCar({ id: car.id, orderID: selectedOrder.id });
 
             const acceptedOrder = accepted ?? { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
             setActiveOrder(acceptedOrder);
-
-            // ── Registrar viaje en RDS y guardar UUID ──────────────────────────
-            registerTripInRDS(acceptedOrder as Order).then((trip) => {
-                if (trip?.tripId) {
-                    setRestTripId(trip.tripId);
-                    // ── Notificar aceptación al backend REST ───────────────────
-                    if (driverId) {
-                        void updateTripStatus(trip.tripId, 'accepted', driverId)
-                            .then(() => console.log('[handleAccept] REST: viaje accepted', trip.tripId))
-                            .catch((e) => console.warn('[handleAccept] REST updateTripStatus failed:', e));
-                    }
-                }
-            }).catch(() => {/* fallo silencioso */});
-
             clearTravelInfo();
             setOrdersQueue([]);
             void enterDrivingMode();
@@ -279,19 +249,30 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
     };
 
     const handleDecline = () => {
-        setOrdersQueue(ordersQueue.slice(1));
+        if (ordersQueue.length > 0) {
+            declineOrder(ordersQueue[0].id);
+        }
+    };
+
+    const markOrderArrived = async () => {
+        if (!activeOrder) return;
+        try {
+            const updated = await updateOrderData({ id: activeOrder.id, status: 'ARRIVED' });
+            if (updated) setActiveOrder(updated);
+            setDriverStatus('ARRIVED');
+            console.log('[useOrderManagement] Orden marcada como ARRIVED');
+        } catch (error) {
+            console.warn('Error marking arrived', error);
+        }
     };
 
     const markOrderStarted = async () => {
         if (!activeOrder) return;
         try {
+            const updated = await updateOrderData({ id: activeOrder.id, status: 'IN_PROGRESS' });
+            if (updated) setActiveOrder(updated);
             setDriverStatus('STARTED');
-            // ── Notificar al backend REST ──────────────────────────────────────
-            if (restTripId) {
-                void updateTripStatus(restTripId, 'started')
-                    .then(() => console.log('[markOrderStarted] REST: viaje started', restTripId))
-                    .catch((e) => console.warn('[markOrderStarted] REST failed:', e));
-            }
+            console.log('[useOrderManagement] Orden marcada como IN_PROGRESS');
         } catch (error) {
             console.warn('Error marking started', error);
         }
@@ -318,23 +299,13 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 return;
             }
 
-            // ── Notificar completado al backend REST (primero, antes del UI) ──
-            if (restTripId) {
-                try {
-                    await updateTripStatus(restTripId, 'completed');
-                    console.log('[markOrderCompleted] REST: viaje completed', restTripId);
-                } catch (e) {
-                    console.warn('[markOrderCompleted] REST failed (continuando con Amplify):', e);
-                }
-            }
-
+            // Actualizar orden y vehículo en AppSync
             const finishedOrder = await updateOrderData({ id: activeOrder.id, status: 'COMPLETED' });
             await updateDriverCar({ id: car.id, orderID: null });
-            
+
             setTotalEarnings((prev) => prev + completedFare);
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
             setActiveOrder(null);
-            setRestTripId(null);
             void exitDrivingMode();
             setDriverStatus('OFFLINE');
             clearTravelInfo();
@@ -361,21 +332,11 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
                 return;
             }
 
-            // ── Notificar cancelación al backend REST ──────────────────────────
-            if (restTripId) {
-                try {
-                    await updateTripStatus(restTripId, 'cancelled');
-                    console.log('[handleCancelTrip] REST: viaje cancelled', restTripId);
-                } catch (e) {
-                    console.warn('[handleCancelTrip] REST failed (continuando con Amplify):', e);
-                }
-            }
-
+            // Cancelar en AppSync
             await updateOrderData({ id: activeOrder.id, status: 'CANCELLED' });
             await updateDriverCar({ id: car.id, orderID: null });
-            
+
             setActiveOrder(null);
-            setRestTripId(null);
             void exitDrivingMode();
             setDriverStatus('ONLINE');
             clearTravelInfo();
@@ -385,61 +346,67 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         }
     };
 
+    // ── Suscripción: nuevas órdenes ────────────────────────────────────────────
     useEffect(() => {
-        // ── Pausar suscripción cuando el conductor está en ruta ─────────────────
-        // Si ya hay un activeOrder, no tiene sentido escuchar nuevas órdenes.
-        // React se encargará de desuscribir al cambiar activeOrder o perder red.
         if (!isOnline || !car || !!activeOrder || !isNetworkConnected) return;
 
-        console.log('[useOrderManagement] Suscribiendo a nuevas órdenes...');
-        const sub = client.models.Order.onCreate().subscribe({
-            next: (data: any) => {
-                const order: Order | undefined = data;
-                if (order && order.status === 'PENDING' && isWithinRadius(order)) {
+        console.log('[useOrderManagement] Suscribiendo a nuevas órdenes (AppSync)...');
+        const unsub = subscribeToNewOrders(
+            (order) => {
+                if (order.status === 'PENDING' && isWithinRadius(order)) {
                     addOrderToQueue(order);
                 }
             },
-            error: (err: any) => console.warn('Order subscription error', err),
-        });
-
-        return () => sub.unsubscribe();
+            (err) => console.warn('Order subscription error', err),
+        );
+        return unsub;
     }, [isOnline, car, activeOrder, addOrderToQueue, isWithinRadius, isNetworkConnected]);
 
+    // ── Suscripción: actualizaciones del viaje activo ─────────────────────────
     useEffect(() => {
         if (!activeOrder?.id || !isNetworkConnected) return;
 
-        console.log('[useOrderManagement] Suscribiendo a actualizaciones del viaje activo:', activeOrder.id);
-        const sub = client.models.Order.onUpdate({ filter: { id: { eq: activeOrder.id } } }).subscribe({
-            next: (data: any) => {
-                const updated: Order | undefined = data;
-                if (updated) {
+        console.log('[useOrderManagement] Suscribiendo a viaje activo:', activeOrder.id);
+        const unsub = subscribeToOrderUpdates(
+            activeOrder.id,
+            (updated) => {
+                // Solo reaccionar a cancelaciones EXTERNAS (ej. el pasajero cancela)
+                // NO sincronizar estados que el propio conductor está manejando
+                // para evitar el efecto rebote/resorte en la app del cliente.
+                if (updated.status === 'CANCELLED') {
+                    setActiveOrder(null);
+                    setDriverStatus('ONLINE');
+                    console.log('[useOrderManagement] Viaje cancelado externamente');
+                }
+                // Para cualquier otro cambio, actualizar silenciosamente la orden
+                // sin tocar el driverStatus local
+                else {
                     setActiveOrder(updated);
                 }
             },
-            error: (err: any) => console.warn('Order update sub error', err),
-        });
-
-        return () => sub.unsubscribe();
+            (err) => console.warn('Order update sub error', err),
+        );
+        return unsub;
     }, [activeOrder?.id, setActiveOrder, isNetworkConnected]);
 
+    // ── Suscripción: actualizaciones del vehículo ─────────────────────────────
     useEffect(() => {
         if (!car?.id || !isNetworkConnected) return;
 
-        const sub = client.models.Car.onUpdate({ filter: { id: { eq: car.id } } }).subscribe({
-            next: (data: any) => {
-                const updated: Car | undefined = data;
-                if (!updated) return;
+        const unsub = subscribeToCarUpdates(
+            car.id,
+            (updated) => {
                 setCar(updated);
                 if (!activeOrder) {
-                    setDriverStatus(updated.isAvailable ? 'ONLINE' : 'OFFLINE');
+                    setDriverStatus(updated.isActive ? 'ONLINE' : 'OFFLINE');
                 }
             },
-            error: (err: any) => console.warn('Car update sub error', err),
-        });
-
-        return () => sub.unsubscribe();
+            (err) => console.warn('Car update sub error', err),
+        );
+        return unsub;
     }, [car?.id, activeOrder, setCar, setDriverStatus, isNetworkConnected]);
 
+    // ── Fetch inicial cuando el conductor se pone Online ──────────────────────
     useEffect(() => {
         if (!isOnline) return;
         fetchNewOrders();
@@ -459,9 +426,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, travelInfo
         handleAccept,
         handleDecline,
         markOrderStarted,
+        markOrderArrived,
         markOrderCompleted,
         finishCompletedFlow,
         handleCancelTrip,
     };
 }
-

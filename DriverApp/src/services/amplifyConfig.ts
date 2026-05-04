@@ -1,5 +1,5 @@
 import { Amplify } from 'aws-amplify';
-import { generateClient } from 'aws-amplify/data';
+import { generateClient } from 'aws-amplify/api';
 import { awsConfig } from '../../config/awsConfig';
 
 let isConfigured = false;
@@ -12,4 +12,5 @@ export const configureAmplify = () => {
 
 configureAmplify();
 
-export const client = generateClient() as any;
+// Client configurado con API_KEY como authMode por defecto (godeluxe-dev)
+export const client = generateClient({ authMode: 'apiKey' }) as any;

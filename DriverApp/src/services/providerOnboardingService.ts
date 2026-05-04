@@ -1,11 +1,9 @@
 import { client } from './amplifyConfig';
-import { APP_CONFIG } from '../config/appConfig';
 import { createAdminNotification, createProvider, createUser, updateProvider } from '../graphql/mutations';
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
 import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
 import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
-import { getDriverDetail } from './goDeluxeApiService';
 
 type ProviderRecord = {
   id: string;
@@ -119,61 +117,11 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     },
   });
 
-  // Sincronizar en segundo plano con la nueva base de datos RDS PostgreSQL
-  void syncDriverProfileToRDS(sessionUser, accountWithUploadedDocuments);
-
   return {
     providerId,
     account: accountWithUploadedDocuments,
   };
 };
-
-/**
- * Sincroniza el perfil del conductor con la tabla drivers_profile en RDS.
- * Se llama después del onboarding de Amplify como registro complementario.
- * Fire & forget: si RDS no responde, el onboarding de Amplify ya quedó guardado.
- *
- * La tabla drivers_profile usa driver_id como PK y los datos deben
- * coincidir con lo que la app cliente ve en /drivers/{driverId}.
- */
-export async function syncDriverProfileToRDS(
-  sessionUser: AuthSessionUser,
-  account: DriverAccount,
-): Promise<void> {
-  try {
-    // Verificar si ya existe registro en RDS antes de intentar crear
-    const existing = await getDriverDetail(sessionUser.userId);
-    if (existing) {
-      console.log('[providerOnboarding] Perfil ya registrado en RDS:', sessionUser.userId);
-      return;
-    }
-    console.log('[providerOnboarding] Perfil de conductor listo para RDS. Enviando a POST /drivers');
-    const response = await fetch(`${APP_CONFIG.REST_API.MAIN_BASE_URL}/drivers`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        driverId: sessionUser.userId,
-        fullName: `${account.firstName} ${account.lastName}`.trim(),
-        carModel: account.vehicleModel,
-        carColor: 'No especificado',
-        plates: account.vehiclePlate,
-        photoUrl: account.documents.profilePhotoUri || null,
-        email: sessionUser.email || '',
-        phoneNumber: account.phone || '',
-        licenseNumber: account.curp || '',
-      })
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.warn('[providerOnboarding] Error al guardar en RDS:', errorText);
-    } else {
-      console.log('[providerOnboarding] Conductor registrado exitosamente en RDS');
-    }
-  } catch (error) {
-    console.warn('[providerOnboarding] syncDriverProfileToRDS falló (no bloquea onboarding):', error);
-  }
-}
 
 export const fetchProviderStatus = async (userId: string): Promise<ProviderStatus | null> => {
   const provider = await getProviderByUserId(userId);

@@ -8,7 +8,8 @@ import { DriverAccount, Order } from '../types';
 import { estimateFareFromCoords } from '../utils/fareUtils';
 
 import { useDriverStore } from '../store/useDriverStore';
-import { getDriverTripHistory } from '../services/goDeluxeApiService';
+import { useOrderStore } from '../store/useOrderStore';
+import { fetchCompletedOrders } from '../services/amplifyDataService';
 
 const EarningsItem = memo(({ item, t }: { item: Order, t: any }) => {
     const date = item.createdAt ? new Date(item.createdAt) : new Date();
@@ -47,6 +48,8 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
     const [loading, setLoading] = useState(true);
     const [orders, setOrders] = useState<Order[]>([]);
     const [totalEarnings, setTotalEarnings] = useState(0);
+    // Obtener el carId del store de órdenes
+    const carId = useOrderStore((s) => (s as any).carId ?? null);
 
     useEffect(() => {
         void fetchHistory();
@@ -55,52 +58,32 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
 
     const fetchHistory = async () => {
         setLoading(true);
-        let completedOrders: any[] = [];
+        let completedOrders: Order[] = [];
 
-        // ─── 1. Intentar obtener historial real del backend REST ──────────────
-        if (user?.userId) {
+        // Obtener historial de viajes completados desde AppSync
+        if (carId) {
             try {
-                const result = await getDriverTripHistory(user.userId);
-                if (result.trips && result.trips.length > 0) {
-                    // Filtrar solo viajes completados y mapear al shape de Order
-                    completedOrders = result.trips
-                        .filter((trip) => trip.status === 'completed')
-                        .map((trip) => ({
-                            id: trip.id,
-                            status: 'COMPLETED',
-                            originAddress: trip.origin_address,
-                            destAddress: trip.destination_address,
-                            originLat: trip.origin_coords?.y ?? 0,
-                            originLng: trip.origin_coords?.x ?? 0,
-                            destLat: trip.destination_coords?.y ?? 0,
-                            destLng: trip.destination_coords?.x ?? 0,
-                            fareTotal: parseFloat(trip.price) || 0,
-                            createdAt: trip.created_at,
-                            updatedAt: trip.finished_at ?? trip.created_at,
-                        }));
-                    console.log(`[EarningsHistory] REST: ${completedOrders.length} viajes completados cargados.`);
-                }
+                const results = await fetchCompletedOrders(carId);
+                completedOrders = results;
+                console.log(`[EarningsHistory] AppSync: ${completedOrders.length} viajes completados cargados.`);
             } catch (e) {
-                console.warn('[EarningsHistory] Error REST, usando mock:', e);
+                console.warn('[EarningsHistory] Error AppSync:', e);
             }
-        }
-
-        // ─── 2. Fallback a lista vacía si no hay (sin datos mock) ────────────
-        if (completedOrders.length === 0) {
-            console.log('[EarningsHistory] Oficialmente el conductor no tiene viajes completados.');
+        } else {
+            console.log('[EarningsHistory] Sin carId disponible — historial vacío.');
         }
 
         try {
-            completedOrders.sort((a: any, b: any) => {
+            completedOrders.sort((a, b) => {
                 const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
                 const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
                 return dateB - dateA;
             });
 
             let total = 0;
-            const parsedOrders = completedOrders.map((o: any) => {
+            const parsedOrders = completedOrders.map((o) => {
                 const fare = o.fareTotal || estimateFareFromCoords(
-                    o.originLat, o.originLng, o.destLat, o.destLng,
+                    o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude,
                     user?.earningsMultiplier || 1,
                 );
                 total += fare;
