@@ -13,16 +13,24 @@ import { T } from '../theme/typography';
 import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
 
+import { S3Image } from '../components/S3Image';
+
 import { useDriverStore } from '../store/useDriverStore';
+import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { updateProviderMultiplier, fetchFullProviderAccount } from '../services/providerOnboardingService';
+import { updateDriverCar } from '../services/amplifyDataService';
 
 interface Props {
     onBack: () => void;
 }
 
 const TIER_LABELS: Record<string, string> = {
-    DELUXE: 'Deluxe',
-    DELUXE_BLACK: 'Deluxe Black',
-    DELUXE_SUV: 'Deluxe SUV',
+    LITE: 'Go Lite',
+    COMFORT: 'Go Comfort',
+    BLACK: 'Go Black',
+    XL: 'Go XL',
+    MOTO: 'Go Moto',
+    GREEN: 'Go Green',
 };
 
 export default function ProfileScreen({ onBack }: Props) {
@@ -67,7 +75,7 @@ export default function ProfileScreen({ onBack }: Props) {
                 <View style={styles.avatarSection}>
                     <View style={styles.avatarCircle}>
                         {user.documents?.profilePhotoUri ? (
-                            <Image source={{ uri: user.documents.profilePhotoUri }} style={styles.avatarImg} />
+                            <S3Image path={user.documents.profilePhotoUri} style={styles.avatarImg} />
                         ) : (
                             <Icon name="person" size={44} color={C.textPrimary} />
                         )}
@@ -81,7 +89,6 @@ export default function ProfileScreen({ onBack }: Props) {
                     </View>
                 </View>
 
-                {/* Earnings multiplier */}
                 <View style={styles.multiplierCard}>
                     <Icon name="trending-up" size={20} color={C.textPrimary} />
                     <View style={{ flex: 1 }}>

@@ -4,12 +4,10 @@
   "aws_appsync_region": "us-east-1",
   "aws_appsync_authenticationType": "API_KEY",
   "aws_appsync_apiKey": "da2-wmrah4mvibgjjjkhjrepkqmp4e",
-  "aws_cognito_region": "us-east-1",
   "aws_cognito_identity_pool_id": "us-east-1:8fe028e9-beb7-46c3-b492-757d3eed4d47",
+  "aws_cognito_region": "us-east-1",
   "aws_user_pools_id": "us-east-1_AcM4iAdY4",
   "aws_user_pools_web_client_id": "vf43e1qv1sncte6vaeua7uifn",
-  "aws_user_files_s3_bucket": "godeluxe-driverdocs-699167785952-dev0bce8-dev",
-  "aws_user_files_s3_bucket_region": "us-east-1",
   "oauth": {},
   "aws_cognito_username_attributes": [
     "EMAIL"
@@ -28,5 +26,7 @@
   },
   "aws_cognito_verification_mechanisms": [
     "EMAIL"
-  ]
+  ],
+  "aws_user_files_s3_bucket": "godeluxe048f98d0a48e49a39fdb719ef4f9173f0bce8-dev",
+  "aws_user_files_s3_bucket_region": "us-east-1"
 }

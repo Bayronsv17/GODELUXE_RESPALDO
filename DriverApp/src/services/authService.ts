@@ -10,7 +10,6 @@ import {
   resendSignUpCode,
 } from 'aws-amplify/auth';
 
-import { awsConfig } from '../../config/awsConfig';
 import { AuthSessionUser } from '../types';
 
 const authNotConfiguredError =
@@ -22,11 +21,9 @@ const extractEmail = (attributes?: Record<string, string>) => {
 };
 
 const isAuthConfigured = () => {
-  const config = awsConfig as any;
-  const gen2UserPool = config?.auth?.user_pool_id;
-  const cognitoConfig = config?.Auth?.Cognito;
-  const legacyUserPool = config?.aws_user_pools_id;
-  return Boolean(gen2UserPool || cognitoConfig?.userPoolId || legacyUserPool);
+  // Ahora que la configuración está blindada en amplifyConfig.ts,
+  // siempre devolvemos true para permitir la autenticación.
+  return true;
 };
 
 const normalizeEmail = (email: string) => email.trim().toLowerCase();

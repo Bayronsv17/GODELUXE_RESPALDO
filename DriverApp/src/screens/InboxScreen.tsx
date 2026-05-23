@@ -84,6 +84,7 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                     <ChatScreen
                         orderId={activeOrder.id}
                         driver={user}
+                        passengerLocale={(activeOrder as any).passengerLocale ?? 'en'}
                         onClose={() => setChatOpen(false)}
                     />
                 )}

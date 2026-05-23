@@ -11,6 +11,18 @@ export const onCreateOrder = /* GraphQL */ `
       userId
       carId
       createdAt
+      fareTotal
+      baseFare
+      multiplierApplied
+      quoteAdjustment
+      pricingVersion
+      currency
+      distance
+      passengerUsername
+      preferences
+      providerRating
+      providerComment
+      providerReviewedAt
     }
   }
 `;
@@ -28,6 +40,18 @@ export const onUpdateOrderById = /* GraphQL */ `
       userId
       carId
       createdAt
+      fareTotal
+      baseFare
+      multiplierApplied
+      quoteAdjustment
+      pricingVersion
+      currency
+      distance
+      passengerUsername
+      preferences
+      providerRating
+      providerComment
+      providerReviewedAt
     }
   }
 `;
@@ -72,4 +96,5 @@ export const onUpdateProviderByUserId = /* GraphQL */ `
     }
   }
 `;
+
 export const onCreateMessage = `subscription OnCreateMessage($filter: ModelSubscriptionMessageFilterInput) { onCreateMessage(filter: $filter) { id orderId senderId senderRole content iv createdAt } }`;

@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import MapView, { Marker, Polygon, PROVIDER_GOOGLE, Region } from 'react-native-maps';
+import MapView, { Marker, Polygon, Polyline, PROVIDER_GOOGLE, Region } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
@@ -25,8 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
 import { client } from '../services/amplifyConfig';
-import { listUserCars, createDriverCar } from '../services/amplifyDataService';
-import { calculateFare, BASE_FARE, RATE_PER_KM } from '../utils/fareUtils';
+import { listUserCars, createDriverCar, updateOrderData } from '../services/amplifyDataService';
 import CancelTripModal from '../components/CancelTripModal';
 import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
 import { HomeMenuSheet } from '../components/HomeMenuSheet';
@@ -125,73 +124,24 @@ const getInstructionIconName = (maneuver?: string) => {
  * Driver Marker memoizado para evitar ghosting en Android.
  * tracksViewChanges={false} es clave para el rendimiento.
  */
-import AnimatedReanimated, { 
-  useSharedValue, 
-  useAnimatedStyle, 
-  withRepeat, 
-  withTiming, 
-  interpolate 
-} from 'react-native-reanimated';
-
-const PulseMarker = ({ isOnline }: { isOnline: boolean }) => {
-  const pulse = useSharedValue(0);
-
-  useEffect(() => {
-    if (isOnline) {
-      pulse.value = withRepeat(
-        withTiming(1, { duration: 2000 }),
-        -1,
-        false
-      );
-    } else {
-      pulse.value = 0;
-    }
-  }, [isOnline]);
-
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      transform: [{ scale: interpolate(pulse.value, [0, 1], [1, 2.5]) }],
-      opacity: interpolate(pulse.value, [0, 0.5, 1], [0.4, 0.2, 0]),
-    };
-  });
-
-  if (!isOnline) return null;
-
-  return (
-    <AnimatedReanimated.View
-      style={[
-        {
-          position: 'absolute',
-          width: 40,
-          height: 40,
-          borderRadius: 20,
-          backgroundColor: '#34C759',
-        },
-        animatedStyle,
-      ]}
-    />
-  );
-};
-
-const DriverCarMarker = memo(({ latitude, longitude, heading, isOnline }: { latitude: number, longitude: number, heading?: number, isOnline: boolean }) => (
+const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: number, longitude: number, heading?: number }) => (
   <Marker
     coordinate={{ latitude, longitude }}
     anchor={{ x: 0.5, y: 0.5 }}
     flat
     rotation={heading ?? 0}
-    tracksViewChanges={true} // Cambiado a true para soportar la animación interna
+    tracksViewChanges={false}
   >
-    <View style={{ alignItems: 'center', justifyContent: 'center', width: 100, height: 100 }}>
+    <View style={{ alignItems: 'center', justifyContent: 'center', width: 40, height: 40 }}>
       <View style={localStyles.driverCarMarker}>
         <Icon name="car" size={18} color="#ffffff" />
       </View>
     </View>
   </Marker>
 ), (prev, next) => (
-  prev.latitude === next.latitude && 
-  prev.longitude === next.longitude && 
-  prev.heading === next.heading &&
-  prev.isOnline === next.isOnline
+  prev.latitude === next.latitude &&
+  prev.longitude === next.longitude &&
+  prev.heading === next.heading
 ));
 
 
@@ -211,23 +161,30 @@ const localStyles = StyleSheet.create({
 });
 
 import { useDriverStore } from '../store/useDriverStore';
+import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 
-export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
+export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTypes = false }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void; acceptAllTypes?: boolean }) {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { driverAccount: user } = useDriverStore();
+  const { driverAccount: user, car, setCar, photoUrl, lastLocation } = useDriverStore();
+  const isConnected = useOfflineQueueStore(state => state.isConnected);
   const mapRef = useRef<MapView | null>(null);
   const goPowerAnim = useRef(new Animated.Value(0)).current;
   const previewFittedOrderIdRef = useRef<string | null>(null);
   const lastNavigationSyncRef = useRef<number>(0);
   const isTogglingRef = useRef(false);
-  const [car, setCar] = useState<Car | null>(null);
 
-  const { currentLocation, hasLocationPermission, handleUserLocationChange } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
+  // ── Sweep animation — ventana deslizante sobre coordenadas reales (iOS + Android) ──
+  const [previewRouteCoords, setPreviewRouteCoords] = useState<{ latitude: number; longitude: number }[]>([]);
+  const [sweepCoords, setSweepCoords] = useState<{ latitude: number; longitude: number }[]>([]);
+  const sweepIndexRef = useRef(0);
+  const sweepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const { currentLocation, hasLocationPermission } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
   const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
   const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
-  const [loadingCar, setLoadingCar] = useState(true);
+  const [loadingCar, setLoadingCar] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
   const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
   const [isChatVisible, setIsChatVisible] = useState(false);
@@ -261,11 +218,21 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     car,
     setCar,
     earningsMultiplier,
+    vehicleTier: acceptAllTypes ? undefined : user?.vehicleTier,
     travelInfoDistance: travelInfo.distance,
     clearTravelInfo: () => setTravelInfo({}),
     driverLocation: currentLocation ?? null,
     driverId: user?.userId,           // UUID de Cognito = driverId del backend REST
   });
+
+  // ─── Cierre automático de modales si el viaje activo es cancelado externamente ───
+  useEffect(() => {
+    if (!activeOrder) {
+      setIsChatVisible(false);
+      setIsCancelModalVisible(false);
+      setShowPreferences(false);
+    }
+  }, [activeOrder]);
 
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
@@ -278,43 +245,56 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   }, [i18n.language, i18n.resolvedLanguage]);
 
   const popupMetrics = useMemo(() => {
-    if (!ordersQueue.length) return null;
     const order = ordersQueue[0];
-    let dist = 0;
+    if (!order) return null;
+    let pickupDist = 0;
     if (effectiveCurrentLocation && order.originLatitude && order.originLongitude) {
-      dist = haversineDistanceKm(
+      pickupDist = haversineDistanceKm(
         effectiveCurrentLocation.latitude,
         effectiveCurrentLocation.longitude,
         order.originLatitude,
         order.originLongitude,
       );
     }
-    const eta = Math.ceil((dist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
-    return { order, distanceKm: dist, etaMinutes: eta };
+    const pickupEta = Math.ceil((pickupDist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
+
+    let tripDist = 0;
+    if (order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude) {
+      tripDist = haversineDistanceKm(
+        order.originLatitude,
+        order.originLongitude,
+        order.destLatitude,
+        order.destLongitude,
+      );
+    }
+    const tripEta = Math.ceil((tripDist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
+
+    return {
+      order,
+      pickupDistanceKm: pickupDist,
+      pickupEtaMinutes: pickupEta,
+      tripDistanceKm: tripDist,
+      tripEtaMinutes: tripEta,
+      totalDistanceKm: pickupDist + tripDist,
+      totalEtaMinutes: pickupEta + tripEta,
+    };
   }, [ordersQueue, effectiveCurrentLocation]);
 
-  const fareBreakdown = useMemo(() => {
-    if (!popupMetrics?.distanceKm) {
-      return { base: undefined, distance: undefined, total: undefined, tip: undefined };
-    }
-    const base = BASE_FARE;
-    const distance = popupMetrics.distanceKm * RATE_PER_KM;
-    const tip = 0;
-    const total = calculateFare(popupMetrics.distanceKm, earningsMultiplier) + tip;
-    return { base, distance, tip, total };
-  }, [earningsMultiplier, popupMetrics?.distanceKm]);
+  // Solo pasamos initialRegion al MapView cuando ya tenemos la ubicación GPS real o cacheada.
+  // 1. Prioridad: lastLocation (Memoria persistente - Uber Style - Instantáneo)
+  // 2. Fallback: effectiveCurrentLocation (GPS en vivo)
+  // 3. Fallback final: DEFAULT_REGION (Tepic) para evitar que el mapa arranque desde el espacio
+  const mapInitialRegion = useMemo<Region>(() => {
+    const loc = lastLocation || effectiveCurrentLocation;
+    const baseLoc = loc || APP_CONFIG.LOCATION.DEFAULT_REGION;
 
-  const mapRegion = useMemo<Region>(() => {
-    if (effectiveCurrentLocation) {
-      return {
-        latitude: effectiveCurrentLocation.latitude,
-        longitude: effectiveCurrentLocation.longitude,
-        latitudeDelta: 0.03,
-        longitudeDelta: 0.03,
-      };
-    }
-    return APP_CONFIG.LOCATION.DEFAULT_REGION;
-  }, [effectiveCurrentLocation]);
+    return {
+      latitude: baseLoc.latitude,
+      longitude: baseLoc.longitude,
+      latitudeDelta: 0.03,
+      longitudeDelta: 0.03,
+    };
+  }, []); // solo al montar
 
   const uiState = useMemo<HomeUIState>(() => {
     if (activeOrder) return 'TRIP';
@@ -323,62 +303,27 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     return 'OFFLINE';
   }, [activeOrder, showPopup, isOnline]);
 
-  const ensureCar = useCallback(async (userId: string) => {
-    try {
-      const cars = await listUserCars(userId);
-      const existing = cars?.[0];
-      if (existing) {
-        setCar(existing);
-        setDriverStatus(existing.isActive ? 'ONLINE' : 'OFFLINE');
-        return existing;
-      }
-
-      const defaultLocation = currentLocation ?? {
-        latitude: APP_CONFIG.LOCATION.DEFAULT_REGION.latitude,
-        longitude: APP_CONFIG.LOCATION.DEFAULT_REGION.longitude,
-        heading: 0,
-      };
-
-      const created = await createDriverCar({
-        type: 'UberX',
-        isActive: false,
-        userId,
-        latitude: defaultLocation.latitude,
-        longitude: defaultLocation.longitude,
-        heading: defaultLocation.heading ?? 0,
-      });
-
-      if (created) {
-        setCar(created);
-        setDriverStatus('OFFLINE');
-        return created;
-      }
-    } catch (error) {
-      console.warn('Error ensuring car', error);
-    }
-    return null;
-  }, [currentLocation]);
-
+  // ─── Bootstrap: Sincronizar órdenes abiertas al entrar ────────────────────
   useEffect(() => {
-    if (!user?.userId) return;
-    if (car) return; // Ya se aseguró el coche, no volver a disparar el bootstrap con cada cambio de currentLocation
+    if (!car) {
+      setLoadingCar(false);
+      return;
+    }
 
     (async () => {
+      setLoadingCar(true);
       try {
-        const resolvedCar = await ensureCar(user.userId);
-        if (resolvedCar) {
-          await bootstrapOpenOrders(resolvedCar);
-        }
+        await bootstrapOpenOrders(car);
       } finally {
         setLoadingCar(false);
       }
     })();
-  }, [ensureCar, user?.userId, car]);
+  }, [car?.id]); // Solo se ejecuta al cargar el coche por primera vez o cambiar de vehículo
 
   // Cargar zonas de demanda al ponerse online (caché TTL 5min → casi sin costo)
   useEffect(() => {
     if (!isOnline) return;
-    getDemandZones(user?.city).then(setDemandZones).catch(() => {});
+    getDemandZones(user?.city).then(setDemandZones).catch(() => { });
   }, [isOnline, user?.city]);
 
   // Mostrar preferencias al aceptar una nueva orden
@@ -416,15 +361,15 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 
   const originLocation = useMemo(() => {
     if (effectiveCurrentLocation) {
-      return { 
-        latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)), 
-        longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)) 
+      return {
+        latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
+        longitude: Number(effectiveCurrentLocation.longitude.toFixed(4))
       };
     }
     if (activeOrder) {
-      return { 
-        latitude: Number(activeOrder.originLatitude.toFixed(4)), 
-        longitude: Number(activeOrder.originLongitude.toFixed(4)) 
+      return {
+        latitude: Number(activeOrder.originLatitude.toFixed(4)),
+        longitude: Number(activeOrder.originLongitude.toFixed(4))
       };
     }
     return null;
@@ -434,9 +379,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     () =>
       effectiveCurrentLocation
         ? {
-            latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
-            longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)),
-          }
+          latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
+          longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)),
+        }
         : null,
     [effectiveCurrentLocation],
   );
@@ -508,6 +453,45 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     previewDestinationLocation,
   ]);
 
+  // ── Sweep: ventana deslizante sobre las coordenadas reales de la ruta ──────────
+  // Funciona en iOS y Android (no depende de lineDashPhase que es solo iOS).
+  useEffect(() => {
+    if (sweepIntervalRef.current) {
+      clearInterval(sweepIntervalRef.current);
+      sweepIntervalRef.current = null;
+    }
+
+    if (!shouldShowPreview || previewRouteCoords.length < 3) {
+      setSweepCoords([]);
+      sweepIndexRef.current = 0;
+      return;
+    }
+
+    const N = previewRouteCoords.length;
+    // Ventana = 25% de la ruta; avanza de 2 en 2 puntos cada frame.
+    const WINDOW = Math.max(4, Math.ceil(N * 0.25));
+    const STEP = 2;
+    const FRAME_MS = 50; // ~20fps, suave sin saturar el bridge
+
+    sweepIndexRef.current = 0;
+
+    sweepIntervalRef.current = setInterval(() => {
+      const start = sweepIndexRef.current;
+      const end = Math.min(start + WINDOW, N);
+      setSweepCoords(previewRouteCoords.slice(start, end));
+      sweepIndexRef.current += STEP;
+      if (sweepIndexRef.current >= N) sweepIndexRef.current = 0;
+    }, FRAME_MS);
+
+    return () => {
+      if (sweepIntervalRef.current) {
+        clearInterval(sweepIntervalRef.current);
+        sweepIntervalRef.current = null;
+      }
+      setSweepCoords([]);
+    };
+  }, [shouldShowPreview, previewRouteCoords]);
+
   const onDirectionReady = (result: any) => {
     const now = Date.now();
     if (now - lastNavigationSyncRef.current < 5000) {
@@ -569,26 +553,26 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const completeRideLabel = t('home.completeRide', { rideType: activeOrder?.type?.toUpperCase() || 'RIDE' });
   const isGoDisabled = isTogglingAvailability || loadingCar;
 
-  const openMainMenu = () => {
+  const openMainMenu = useCallback(() => {
     if (onOpenDrawer) {
       onOpenDrawer();
     } else {
       setMenuVisible(true);
     }
-  };
+  }, [onOpenDrawer]);
 
-  const closeMainMenu = () => {
+  const closeMainMenu = useCallback(() => {
     setMenuVisible(false);
-  };
+  }, []);
 
-  const handleSwitchAccountFromMenu = async () => {
+  const handleSwitchAccountFromMenu = useCallback(async () => {
     closeMainMenu();
     try {
       await onSwitchAccount();
     } catch (error) {
       console.warn('Error switching account', error);
     }
-  };
+  }, [closeMainMenu, onSwitchAccount]);
   const goFabBackground = goPowerAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['#0f172a', '#22c55e'],
@@ -614,22 +598,54 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     outputRange: [1, 1.22],
   });
 
-  const handleOpenCancelModal = () => {
+  const handleOpenCancelModal = useCallback(() => {
     closeMainMenu();
     if (!activeOrder) return;
     setIsCancelModalVisible(true);
-  };
+  }, [closeMainMenu, activeOrder]);
 
-  const handleConfirmCancel = async (reason: string) => {
+  const handleConfirmCancel = useCallback(async (reason: string) => {
     setIsCancelModalVisible(false);
     await handleCancelTrip(reason);
-  };
+  }, [handleCancelTrip]);
+
+  const handleCenterMap = useCallback(() => {
+    if (currentLocation && mapRef.current) {
+      mapRef.current.animateToRegion({
+        latitude: currentLocation.latitude,
+        longitude: currentLocation.longitude,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      }, 500);
+    }
+  }, [currentLocation]);
+
+  const handleNavigate = useCallback(() => {
+    if (!activeOrder) return;
+    const lat = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLatitude : activeOrder.destLatitude;
+    const lng = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLongitude : activeOrder.destLongitude;
+    const url = Platform.select({
+      ios: `maps:0,0?q=${lat},${lng}`,
+      android: `geo:0,0?q=${lat},${lng}`,
+    });
+    if (url) Linking.openURL(url);
+  }, [activeOrder, driverStatus]);
 
   if (showRatingScreen && completedOrder) {
     return (
       <RatingScreen
-        riderName={completedOrder.userId}
-        onSubmit={() => {
+        riderName={completedOrder.passengerUsername ?? completedOrder.userId}
+        onSubmit={async (score, comment) => {
+          try {
+            await updateOrderData({
+              id: completedOrder.id,
+              passengerRating: score,
+              passengerComment: comment || null,
+              passengerReviewedAt: new Date().toISOString(),
+            });
+          } catch (e) {
+            console.warn('Error enviando calificación del pasajero:', e);
+          }
           setShowRatingScreen(false);
           finishCompletedFlow();
         }}
@@ -661,16 +677,19 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         provider={PROVIDER_GOOGLE}
         showsUserLocation={hasLocationPermission}
         followsUserLocation={false}
-        showsMyLocationButton
-        onUserLocationChange={handleUserLocationChange}
-        initialRegion={mapRegion}
+        showsMyLocationButton={false}
+        initialRegion={mapInitialRegion}
+        zoomEnabled={true}
+        scrollEnabled={true}
+        pitchEnabled={true}
+        rotateEnabled={true}
+        zoomTapEnabled={true}
       >
         {effectiveCurrentLocation && (
-          <DriverCarMarker 
+          <DriverCarMarker
             latitude={effectiveCurrentLocation.latitude}
             longitude={effectiveCurrentLocation.longitude}
             heading={effectiveCurrentLocation.heading ?? 0}
-            isOnline={isOnline}
           />
         )}
 
@@ -708,25 +727,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 
         {canPreviewToPickup && (
           <>
-            <MapViewDirections
-              origin={previewOriginLocation!}
-              destination={previewPickupLocation!}
-              apikey={GOOGLE_MAPS_API_KEY}
-              language={mapDirectionsLanguage}
-              strokeWidth={8}
-              strokeColor="rgba(255, 255, 255, 0.8)"
-              lineCap="round"
-              lineJoin="round"
-              resetOnChange={false}
-            />
+            {/* Trayecto conductor → recogida: línea fina punteada discreta */}
             <MapViewDirections
               origin={previewOriginLocation!}
               destination={previewPickupLocation!}
               apikey={GOOGLE_MAPS_API_KEY}
               language={mapDirectionsLanguage}
               strokeWidth={4}
-              strokeColor="#38bdf8"
-              lineDashPattern={[12, 10]}
+              strokeColor="#4B5563" // Gris oscuro
               lineCap="round"
               lineJoin="round"
               resetOnChange={false}
@@ -737,28 +745,33 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 
         {canPreviewTrip && (
           <>
+            {/* Track base: línea sólida gruesa oscura (estilo Uber) */}
             <MapViewDirections
               origin={previewPickupLocation!}
               destination={previewDestinationLocation!}
               apikey={GOOGLE_MAPS_API_KEY}
               language={mapDirectionsLanguage}
               strokeWidth={7}
-              strokeColor="rgba(255, 255, 255, 0.6)"
+              strokeColor="#1C1C1E"
               lineCap="round"
               lineJoin="round"
-            />
-            <MapViewDirections
-              origin={previewPickupLocation!}
-              destination={previewDestinationLocation!}
-              apikey={GOOGLE_MAPS_API_KEY}
-              language={mapDirectionsLanguage}
-              strokeWidth={3}
-              strokeColor="#8E8E93"
-              lineDashPattern={[8, 8]}
-              lineCap="round"
-              lineJoin="round"
+              onReady={(result) => {
+                if (result.coordinates && result.coordinates.length > 2) {
+                  setPreviewRouteCoords(result.coordinates);
+                }
+              }}
               onError={(errorMessage) => console.warn('Preview destination directions error', errorMessage)}
             />
+            {/* Barra de luz deslizante (ventana de coords) — funciona en iOS + Android */}
+            {sweepCoords.length >= 2 && (
+              <Polyline
+                coordinates={sweepCoords}
+                strokeWidth={7}
+                strokeColor="rgba(255, 255, 255, 0.92)"
+                lineCap="round"
+                lineJoin="round"
+              />
+            )}
           </>
         )}
 
@@ -819,44 +832,64 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} pointerEvents="none" />
         )}
 
-        {/* Header persistente (Botón Menú) */}
-        <View style={styles.topRow}>
-          <TouchableOpacity
-            style={styles.circleButton}
-            onPress={openMainMenu}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Text style={styles.hamburgerIcon}>☰</Text>
-          </TouchableOpacity>
-        </View>
+        {/* Pill de Estado Offline */}
+        {!isConnected && uiState !== 'OFFLINE' && (
+          <View style={[styles.offlinePill, { top: insets.top + 8 }]}>
+            <Icon name="cloud-offline-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.offlinePillText}>
+              {t('home.offlineModeBanner', 'Sin Conexión')}
+            </Text>
+          </View>
+        )}
+
+        {/* Header persistente (Botón Menú) - Solo en ONLINE, en TRIP está integrado en el banner */}
+        {uiState === 'ONLINE' && (
+          <View style={styles.topRow}>
+            <TouchableOpacity
+              style={styles.circleButton}
+              onPress={openMainMenu}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              activeOpacity={0.7}
+            >
+              <Icon name="menu-outline" size={24} color="#0f172a" />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Renderizado condicional basado en el estado (UI State Machine) */}
         {uiState === 'OFFLINE' && (
-          <HomeStateOffline 
-            onConnect={toggleAvailability} 
-            loading={isTogglingAvailability} 
+          <HomeStateOffline
+            onConnect={toggleAvailability}
+            onOpenMenu={onOpenDrawer}
+            loading={isGoDisabled}
           />
         )}
 
         {uiState === 'ONLINE' && (
-          <HomeStateOnline 
-            onDisconnect={toggleAvailability} 
-            loading={isTogglingAvailability} 
+          <HomeStateOnline
+            onDisconnect={toggleAvailability}
+            loading={isTogglingAvailability}
+            onCenterMap={handleCenterMap}
           />
         )}
 
         {uiState === 'REQUEST' && popupMetrics && (
           <HomeStateRequest
+            key={ordersQueue[0]?.id}
             order={ordersQueue[0]}
-            distanceKm={popupMetrics.distanceKm}
-            etaMinutes={popupMetrics.etaMinutes}
+            pickupDistanceKm={popupMetrics.pickupDistanceKm}
+            pickupEtaMinutes={popupMetrics.pickupEtaMinutes}
+            tripDistanceKm={popupMetrics.tripDistanceKm}
+            tripEtaMinutes={popupMetrics.tripEtaMinutes}
+            totalDistanceKm={popupMetrics.totalDistanceKm}
+            totalEtaMinutes={popupMetrics.totalEtaMinutes}
             onAccept={handleAccept}
             onDecline={handleDecline}
           />
         )}
 
         {uiState === 'TRIP' && activeOrder && (
-          <HomeStateTrip 
+          <HomeStateTrip
             order={activeOrder}
             status={driverStatus}
             instructionTitle={instructionTitle}
@@ -867,15 +900,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             onComplete={markOrderCompleted}
             onContact={() => setIsChatVisible(true)}
             onCancel={handleOpenCancelModal}
-            onNavigate={() => {
-              const lat = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLatitude : activeOrder.destLatitude;
-              const lng = driverStatus === 'PICKING_UP_CLIENT' ? activeOrder.originLongitude : activeOrder.destLongitude;
-              const url = Platform.select({
-                ios: `maps:0,0?q=${lat},${lng}`,
-                android: `geo:0,0?q=${lat},${lng}`,
-              });
-              if (url) Linking.openURL(url);
-            }}
+            onOpenMenu={openMainMenu}
+            onNavigate={handleNavigate}
+            onCenterMap={handleCenterMap}
           />
         )}
       </View>
@@ -994,16 +1021,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   circleButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
+    shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.15,
-    shadowRadius: 6,
+    shadowRadius: 8,
     elevation: 6,
     zIndex: L.layer.float,
   },
@@ -1422,6 +1449,29 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 8,
+  },
+  offlinePill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(239, 68, 68, 0.95)', // Red-500
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+    zIndex: L.layer.float + 100,
+  },
+  offlinePillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
 
 });

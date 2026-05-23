@@ -6,13 +6,14 @@ export type DriverStatus =
   | 'ARRIVED'
   | 'STARTED';
 
-export type VehicleTier = 'DELUXE' | 'DELUXE_BLACK' | 'DELUXE_SUV';
+export type VehicleTier = 'LITE' | 'COMFORT' | 'BLACK' | 'XL' | 'MOTO' | 'GREEN';
 
 export type ProviderStatus = 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
 
 export interface DriverDocuments {
   profilePhotoUri: string;
   licensePhotoUri: string;
+  inePhotoUri: string;
   circulationCardPhotoUri: string;
 }
 
@@ -24,11 +25,16 @@ export interface DriverAccount {
   city: string;
   curp: string;
   serviceType: 'AUTO';
+  vehicleBrand?: string;
   vehicleModel: string;
+  vehicleYear?: string;
   vehiclePlate: string;
   vehicleTier: VehicleTier;
+  licenseNumberText?: string;
+  autoColor?: string;
   earningsMultiplier: number;
   documents: DriverDocuments;
   createdAt: string;
   status: ProviderStatus;
+  rejectionReason?: string;
 }

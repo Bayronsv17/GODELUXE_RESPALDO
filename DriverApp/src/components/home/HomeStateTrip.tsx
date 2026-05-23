@@ -1,10 +1,12 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
 import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { Order } from '../../types';
+import { useChatStore } from '../../store/useChatStore';
 
 interface Props {
   order: Order;
@@ -17,10 +19,12 @@ interface Props {
   onContact: () => void;
   onCancel: () => void;
   onNavigate: () => void;
+  onOpenMenu: () => void;
+  onCenterMap: () => void;
   status: string;
 }
 
-export const HomeStateTrip: React.FC<Props> = ({
+export const HomeStateTrip: React.FC<Props> = React.memo(({
   order,
   instructionTitle,
   instructionDistance,
@@ -31,8 +35,20 @@ export const HomeStateTrip: React.FC<Props> = ({
   onContact,
   onCancel,
   onNavigate,
+  onOpenMenu,
+  onCenterMap,
   status,
 }) => {
+  const insets = useSafeAreaInsets();
+  const [showSafetyModal, setShowSafetyModal] = useState(false);
+  const unreadCount = useChatStore(state => state.unreadByOrder[order.id] ?? 0);
+  const markRead = useChatStore(state => state.markRead);
+
+  const handleContact = () => {
+    markRead(order.id); // limpiar badge al abrir el chat
+    onContact();
+  };
+
   const renderMainButton = () => {
     switch (status) {
       case 'PICKING_UP_CLIENT':
@@ -76,20 +92,123 @@ export const HomeStateTrip: React.FC<Props> = ({
   return (
     <View style={styles.container}>
       {/* Navigation Card (Top) */}
-      <View
-        style={styles.navCard}
-        accessible={true}
-        accessibilityRole="text"
-        accessibilityLabel={`${instructionTitle}, en ${instructionDistance}`}
-      >
+      <View style={styles.navCard}>
+        <TouchableOpacity
+          style={styles.menuButton}
+          onPress={onOpenMenu}
+          accessibilityRole="button"
+          accessibilityLabel="Abrir menú"
+        >
+          <Text style={styles.menuIcon}>☰</Text>
+        </TouchableOpacity>
+
         <View style={styles.iconContainer} accessible={false}>
           <Icon name={instructionIcon} size={32} color="white" accessible={false} />
         </View>
+
         <View style={styles.navTextContainer} accessible={false}>
           <Text style={[T.h3, styles.navDistance]} accessible={false}>{instructionDistance}</Text>
-          <Text style={[T.body, styles.navTitle]} numberOfLines={2} accessible={false}>{instructionTitle}</Text>
+          <Text style={[T.body, styles.navTitle]} numberOfLines={1} accessible={false}>{instructionTitle}</Text>
         </View>
       </View>
+
+      {/* BOTÓN RECENTRAR GPS ("Mi ubicación") */}
+      <TouchableOpacity 
+        style={styles.floatingPillBtn} 
+        onPress={onCenterMap}
+        activeOpacity={0.7}
+      >
+        <Icon name="locate-outline" size={18} color="#2563eb" />
+        <Text style={styles.floatingPillText}>Mi ubicación</Text>
+      </TouchableOpacity>
+
+      {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
+      <TouchableOpacity 
+        style={styles.floatingCircleBtn} 
+        onPress={() => setShowSafetyModal(true)}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Centro de seguridad"
+      >
+        <Icon name="shield-checkmark" size={22} color="#2563eb" />
+      </TouchableOpacity>
+
+      {/* MODAL CENTRO DE SEGURIDAD */}
+      <Modal
+        visible={showSafetyModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowSafetyModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.safetyModalContainer, { paddingBottom: Math.max(insets.bottom, 24) }]}>
+            {/* Header del Modal */}
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderLeft}>
+                <View style={styles.shieldIconBg}>
+                  <Icon name="shield-checkmark" size={24} color="#3b82f6" />
+                </View>
+                <Text style={styles.modalTitle}>Centro de Seguridad</Text>
+              </View>
+              <TouchableOpacity onPress={() => setShowSafetyModal(false)} style={styles.closeModalBtn}>
+                <Icon name="close" size={24} color="#64748b" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              Herramientas de protección activa para tu tranquilidad en cada viaje.
+            </Text>
+
+            {/* Opciones de Seguridad */}
+            <View style={styles.safetyOptionsList}>
+              
+              {/* 1. Botón 911 Emergencias */}
+              <TouchableOpacity 
+                style={[styles.safetyOptionCard, styles.emergencyCard]} 
+                onPress={() => {
+                  Alert.alert(
+                    "Llamar al 911", 
+                    "¿Estás seguro de que deseas llamar a la línea de emergencias?",
+                    [
+                      { text: "Cancelar", style: "cancel" },
+                      { text: "Llamar", style: "destructive", onPress: () => console.log("Llamando al 911...") }
+                    ]
+                  );
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.optionIconBox, styles.emergencyIconBox]}>
+                  <Icon name="call" size={22} color="#ef4444" />
+                </View>
+                <View style={styles.optionTextContainer}>
+                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Llamar al 911</Text>
+                  <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
+                </View>
+                <Icon name="chevron-forward" size={20} color="#ef4444" />
+              </TouchableOpacity>
+
+              {/* 2. Soporte GO DELUXE 24/7 */}
+              <TouchableOpacity 
+                style={styles.safetyOptionCard} 
+                onPress={() => {
+                  Alert.alert("Soporte 24/7", "Conectando con el equipo de seguridad de GO DELUXE...");
+                }}
+                activeOpacity={0.8}
+              >
+                <View style={[styles.optionIconBox, { backgroundColor: '#eff6ff' }]}>
+                  <Icon name="headset" size={22} color="#3b82f6" />
+                </View>
+                <View style={styles.optionTextContainer}>
+                  <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
+                  <Text style={styles.optionDescription}>Línea prioritaria para incidentes de plataforma</Text>
+                </View>
+                <Icon name="chevron-forward" size={20} color="#64748b" />
+              </TouchableOpacity>
+
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Trip Info Card (Bottom) */}
       <View style={styles.bottomCard}>
@@ -103,15 +222,24 @@ export const HomeStateTrip: React.FC<Props> = ({
               <Text style={[T.h3, styles.riderName]}>{order.passengerUsername || 'Usuario'}</Text>
             </View>
           </View>
-          <TouchableOpacity
-            style={styles.contactButton}
-            onPress={onContact}
-            accessibilityRole="button"
-            accessibilityLabel="Contactar pasajero"
-            accessibilityHint="Abre el chat con el pasajero"
-          >
-            <Icon name="chatbubble-ellipses" size={24} color={C.gold} accessible={false} />
-          </TouchableOpacity>
+          <View style={styles.contactButtonWrap}>
+            <TouchableOpacity
+              style={styles.contactButton}
+              onPress={handleContact}
+              accessibilityRole="button"
+              accessibilityLabel="Contactar pasajero"
+              accessibilityHint="Abre el chat con el pasajero"
+            >
+              <Icon name="chatbubble-ellipses" size={24} color={C.gold} accessible={false} />
+            </TouchableOpacity>
+            {unreadCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </Text>
+              </View>
+            )}
+          </View>
         </View>
 
         <View style={styles.actions}>
@@ -131,51 +259,79 @@ export const HomeStateTrip: React.FC<Props> = ({
       </View>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: L.spacing.md,
-    justifyContent: 'space-between',
   },
   navCard: {
-    marginTop: 50,
-    backgroundColor: C.gold,
-    borderRadius: 16,
-    padding: L.spacing.md,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#1C1C1E',
+    paddingTop: 12, // Minimal padding now that it's not translucent
+    paddingBottom: 16,
+    paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 6,
+    elevation: 10,
+    zIndex: 100,
   },
-  iconContainer: {
-    width: 60,
-    height: 60,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+  menuButton: {
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: L.spacing.md,
+    marginRight: 10,
+    marginLeft: -10,
+  },
+  menuIcon: {
+    color: '#FFFFFF',
+    fontSize: 28,
+    fontWeight: '300',
+  },
+  iconContainer: {
+    width: 52,
+    height: 52,
+    borderRadius: 12,
+    backgroundColor: '#34C759', // Green for action/go
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
   },
   navTextContainer: {
     flex: 1,
   },
   navDistance: {
-    color: 'white',
-    fontWeight: '800',
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.5,
   },
   navTitle: {
-    color: 'rgba(255,255,255,0.9)',
+    color: '#8E8E93', // Apple style muted text
+    fontSize: 14,
+    fontWeight: '500',
+    marginTop: 2,
   },
   bottomCard: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
     backgroundColor: 'white',
-    borderRadius: 24,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: L.spacing.lg,
-    paddingBottom: L.spacing.xl,
+    paddingBottom: Platform.OS === 'ios' ? 40 : 20, // Extra padding for home indicator
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
@@ -209,6 +365,9 @@ const styles = StyleSheet.create({
   riderName: {
     color: C.textPrimary,
   },
+  contactButtonWrap: {
+    position: 'relative',
+  },
   contactButton: {
     width: 50,
     height: 50,
@@ -216,6 +375,26 @@ const styles = StyleSheet.create({
     backgroundColor: C.goldMuted,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#FF3B30',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+    lineHeight: 12,
   },
   actions: {
     flexDirection: 'row',
@@ -271,5 +450,158 @@ const styles = StyleSheet.create({
   buttonText: {
     color: 'white',
     fontWeight: '800',
+  },
+
+  floatingPillBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 265, // Posicionado encima del botón escudo
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 10,
+    gap: 8,
+  },
+  floatingPillText: {
+    color: '#334155',
+    fontWeight: '700',
+    fontSize: 13,
+    letterSpacing: 0.3,
+  },
+  floatingCircleBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 205, // Posicionado justo encima de bottomCard (que mide aprox 180px)
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 10,
+  },
+
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'flex-end',
+  },
+  safetyModalContainer: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 24,
+    paddingTop: 28,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    elevation: 30,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  modalHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  shieldIconBg: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#eff6ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 14,
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: -0.4,
+  },
+  closeModalBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: '#64748b',
+    lineHeight: 20,
+    marginBottom: 24,
+    paddingRight: 10,
+  },
+  safetyOptionsList: {
+    gap: 14,
+    marginBottom: 28,
+  },
+  safetyOptionCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderRadius: 20,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
+  },
+  emergencyCard: {
+    backgroundColor: '#fef2f2',
+    borderColor: '#fee2e2',
+    borderWidth: 1.5,
+  },
+  optionIconBox: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  emergencyIconBox: {
+    backgroundColor: '#fee2e2',
+  },
+  optionTextContainer: {
+    flex: 1,
+    marginRight: 12,
+  },
+  optionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginBottom: 3,
+  },
+  emergencyTitle: {
+    color: '#ef4444',
+    fontWeight: '800',
+  },
+  optionDescription: {
+    fontSize: 12,
+    color: '#64748b',
+    lineHeight: 16,
   },
 });

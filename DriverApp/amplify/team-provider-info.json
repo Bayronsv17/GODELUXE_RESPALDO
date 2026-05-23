@@ -28,7 +28,8 @@
           "unauthRoleName": "amplify-godeluxe-dev-0bce8-unauthRole",
           "authPolicyName": "s3_amplify_64f17bb3",
           "unauthPolicyName": "s3_amplify_64f17bb3"
-        }
+        },
+        "driverdocuments": {}
       }
     }
   }

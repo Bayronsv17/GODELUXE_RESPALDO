@@ -1,8 +1,8 @@
 /**
  * Constantes de tarifa. Cambiar aquí afecta todos los cálculos.
  */
-export const BASE_FARE = 2.5;       // Tarifa base en USD
-export const RATE_PER_KM = 0.6;    // Tarifa por km en USD
+export const BASE_FARE = 25.0;      // Tarifa base en MXN
+export const RATE_PER_KM = 12.0;    // Tarifa por km en MXN
 
 /**
  * Calcula la tarifa estimada de un viaje.

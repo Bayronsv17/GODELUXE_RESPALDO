@@ -49,11 +49,34 @@ export interface Order {
   createdAt?: string | null;
   /** Campos de tarifa — calculados localmente */
   fareTotal?: number | null;
+  /** Campos financieros bloqueados por servidor */
+  baseFare?: number | null;
+  multiplierApplied?: number | null;
+  quoteAdjustment?: number | null;
+  pricingVersion?: string | null;
+  currency?: string | null;
+  lockedAt?: string | null;
   /** Direcciones legibles opcionales */
   originAddress?: string | null;
   destAddress?: string | null;
   /** Preferencias del pasajero */
   preferences?: PassengerPreference[] | null;
+  /** Nombre visible del pasajero */
+  passengerUsername?: string | null;
+  /** Distancia total del viaje (calculada por el backend) */
+  distance?: number | null;
   /** Idioma preferido del pasajero para traducción de chat */
   passengerLocale?: string | null;
+  /** Calificación que el pasajero dejó al conductor (1-5) */
+  providerRating?: number | null;
+  /** Comentario del pasajero sobre el conductor */
+  providerComment?: string | null;
+  /** Timestamp de cuándo el pasajero calificó */
+  providerReviewedAt?: string | null;
+  /** Calificación que el conductor dejó al pasajero (1-5) */
+  passengerRating?: number | null;
+  /** Comentario del conductor sobre el pasajero */
+  passengerComment?: string | null;
+  /** Timestamp de cuándo el conductor calificó */
+  passengerReviewedAt?: string | null;
 }

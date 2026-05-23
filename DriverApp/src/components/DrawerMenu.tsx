@@ -18,8 +18,11 @@ import { DriverAccount } from '../types';
 import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchCompletedOrders } from '../services/amplifyDataService';
+import { useDriverStore } from '../store/useDriverStore';
 
 import { L } from '../theme/layout';
+
+import { S3Image } from './S3Image';
 
 const DRAWER_WIDTH = L.sidebar.width;
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = L.window;
@@ -31,6 +34,8 @@ interface MenuItem {
     onPress: () => void;
     danger?: boolean;
     badge?: number;
+    iconBg?: string;
+    iconColor?: string;
 }
 
 interface Props {
@@ -46,13 +51,31 @@ interface Props {
     onNavigateEarnings: () => void;
     onNavigateAnalytics: () => void;
     onSignOut: () => void;
+    /** Modo prueba: ignora el filtro de tier y acepta todos los tipos de servicio */
+    acceptAllTypes?: boolean;
+    onToggleAcceptAllTypes?: () => void;
 }
 
-const getTierLabel = (tier?: DriverAccount['vehicleTier']) => {
-    if (tier === 'DELUXE') return 'DELUXE';
-    if (tier === 'DELUXE_BLACK') return 'BLACK';
-    if (tier === 'DELUXE_SUV') return 'SUV';
-    return tier ?? '';
+const getTierBadgeConfig = (tier?: DriverAccount['vehicleTier']) => {
+    const t = tier || 'LITE';
+    switch (t) {
+        case 'BLACK':
+        case 'DELUXE_BLACK':
+            return { label: 'GO BLACK', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
+        case 'COMFORT':
+            return { label: 'GO COMFORT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
+        case 'XL':
+        case 'DELUXE_SUV':
+            return { label: 'GO XL', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
+        case 'MOTO':
+            return { label: 'GO MOTO', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
+        case 'GREEN':
+            return { label: 'GO GREEN', bg: '#059669', text: '#FFFFFF', border: '#A7F3D0', icon: 'leaf' };
+        case 'DELUXE':
+            return { label: 'GO DELUXE', bg: '#DC2626', text: '#FFFFFF', border: '#FECACA', icon: 'flame' };
+        default: // LITE
+            return { label: 'GO LITE', bg: '#D4AF37', text: '#000000', border: '#FFFFFF', icon: 'shield-checkmark' };
+    }
 };
 
 const getInitials = (account: DriverAccount) => {
@@ -74,28 +97,44 @@ export function DrawerMenu({
     onNavigateEarnings,
     onNavigateAnalytics,
     onSignOut,
+    acceptAllTypes = false,
+    onToggleAcceptAllTypes,
 }: Props) {
     const insets = useSafeAreaInsets();
     const [dndActive, setDndActive] = useState(isDrivingMode());
     const [stats, setStats] = useState({ rating: '5.0', completed: 0, ratedTrips: 0, totalHistory: 0 });
+    const carId = useDriverStore((s) => s.carId);
+    const photoUrl = useDriverStore((s) => s.photoUrl);
+    const [imgError, setImgError] = useState(false);
 
     useEffect(() => {
         setDndActive(isDrivingMode());
         if (visible && driverAccount?.userId) {
             void fetchMenuStats();
         }
-    }, [visible, driverAccount?.userId]);
+    }, [visible, driverAccount?.userId, carId]);
+
+    useEffect(() => {
+        setImgError(false);
+    }, [photoUrl, driverAccount?.documents?.profilePhotoUri]);
 
     const fetchMenuStats = async () => {
         try {
-            // Obtener historial de viajes completados desde AppSync
-            // Sin carId en este contexto, mostramos 0 hasta que se haga un viaje
-            const all: any[] = [];
+            if (!carId) return;
+            const completedOrders = await fetchCompletedOrders(carId);
+            const ratedOrders = completedOrders.filter(o => o.providerRating != null && o.providerRating > 0);
+            
+            let avgRating = 5.0;
+            if (ratedOrders.length > 0) {
+                const totalRating = ratedOrders.reduce((acc, curr) => acc + (curr.providerRating || 0), 0);
+                avgRating = totalRating / ratedOrders.length;
+            }
+
             setStats({
-                rating: '5.0',
-                completed: all.length,
-                totalHistory: all.length,
-                ratedTrips: Math.floor(all.length * 0.8),
+                rating: avgRating.toFixed(1),
+                completed: completedOrders.length,
+                totalHistory: completedOrders.length,
+                ratedTrips: ratedOrders.length,
             });
         } catch (e) {
             console.warn('[DrawerMenu] Error fetching stats:', e);
@@ -113,6 +152,8 @@ export function DrawerMenu({
 
     if (!visible) return null;
 
+    const tierConfig = getTierBadgeConfig(driverAccount?.vehicleTier);
+
     const translateX = slideAnim.interpolate({
         inputRange: [0, 1],
         outputRange: [-DRAWER_WIDTH, 0],
@@ -129,12 +170,16 @@ export function DrawerMenu({
             icon: 'home-outline',
             label: 'Inicio',
             onPress: () => { onClose(); setTimeout(onNavigateHome, 220); },
+            iconBg: 'rgba(212, 175, 55, 0.12)',
+            iconColor: '#D4AF37',
         },
         {
             id: 'inbox',
             icon: 'mail-outline',
             label: 'Inbox',
             onPress: () => { onClose(); setTimeout(onNavigateInbox, 220); },
+            iconBg: 'rgba(59, 130, 246, 0.12)',
+            iconColor: '#3B82F6',
         },
     ];
 
@@ -144,18 +189,24 @@ export function DrawerMenu({
             icon: 'cash-outline',
             label: 'Ganancias',
             onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
+            iconBg: 'rgba(16, 185, 129, 0.12)',
+            iconColor: '#10B981',
         },
         {
             id: 'analytics',
             icon: 'stats-chart-outline',
             label: 'Analítica',
             onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
+            iconBg: 'rgba(16, 185, 129, 0.12)',
+            iconColor: '#10B981',
         },
         {
             id: 'account',
             icon: 'person-outline',
             label: 'Mi Perfil',
             onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
+            iconBg: 'rgba(147, 51, 234, 0.12)',
+            iconColor: '#9333EA',
         },
     ];
 
@@ -170,6 +221,8 @@ export function DrawerMenu({
                     Alert.alert('Soporte', 'Comunícate a soporte@godeluxe.mx');
                 });
             },
+            iconBg: 'rgba(245, 158, 11, 0.12)',
+            iconColor: '#F59E0B',
         },
     ];
 
@@ -191,11 +244,11 @@ export function DrawerMenu({
                 accessibilityHint={`Navegar a ${item.label}`}
             >
                 {isActive && <View style={styles.activeBar} accessible={false} />}
-                <View style={[styles.menuItemIcon, isActive && styles.menuItemIconActive]} accessible={false}>
+                <View style={[styles.menuItemIcon, { backgroundColor: isActive ? 'transparent' : (item.iconBg || '#F2F2F7') }]} accessible={false}>
                     <Icon
                         name={item.icon}
                         size={20}
-                        color={isActive ? C.gold : '#8E8E93'}
+                        color={isActive ? C.gold : (item.iconColor || '#8E8E93')}
                         accessible={false}
                     />
                 </View>
@@ -235,22 +288,29 @@ export function DrawerMenu({
                             accessibilityLabel={`Foto de perfil de ${driverAccount.firstName} ${driverAccount.lastName}`}
                         >
                             <View style={styles.avatar} accessible={false}>
-                                {driverAccount.documents?.profilePhotoUri ? (
-                                    <Image source={{ uri: driverAccount.documents.profilePhotoUri }} style={styles.avatarImage} resizeMode="cover" />
+                                {photoUrl && !imgError ? (
+                                    <Image source={{ uri: photoUrl }} style={styles.avatarImage} resizeMode="cover" onError={() => setImgError(true)} />
+                                ) : driverAccount.documents?.profilePhotoUri && !imgError ? (
+                                    <S3Image path={driverAccount.documents.profilePhotoUri} style={styles.avatarImage} resizeMode="cover" fallbackInitials={getInitials(driverAccount)} />
                                 ) : (
                                     <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
                                 )}
                             </View>
-                            <View style={styles.tierOverlay} accessible={false}>
-                                <Text style={styles.tierOverlayText}>{getTierLabel(driverAccount.vehicleTier)}</Text>
+
+                            {/* Premium Service Tier Badge en la posición original (esquina superior derecha) */}
+                            <View style={[styles.premiumTierBadge, { backgroundColor: tierConfig.bg, borderColor: tierConfig.border }]}>
+                                <Icon name={tierConfig.icon} size={12} color={tierConfig.text} style={{ marginRight: 4 }} />
+                                <Text style={[styles.premiumTierText, { color: tierConfig.text }]}>
+                                    {tierConfig.label}
+                                </Text>
                             </View>
                         </View>
                         
                         <View style={styles.headerInfoVertical}>
-                            <Text style={styles.drawerName} numberOfLines={1}>
+                            <Text style={styles.drawerName} numberOfLines={2}>
                                 {driverAccount.firstName} {driverAccount.lastName}
                             </Text>
-                            <Text style={styles.drawerEmail} numberOfLines={1}>
+                            <Text style={styles.drawerEmail} numberOfLines={1} ellipsizeMode="tail">
                                 {email || 'conductor@godeluxe.mx'}
                             </Text>
                         </View>
@@ -308,7 +368,7 @@ export function DrawerMenu({
                                 activeOpacity={0.7}
                                 accessibilityRole="switch"
                                 accessibilityLabel="Modo No Molestar"
-                                accessibilityHint={dndActive ? 'Activado. Toca para desactivar las notificaciones silenciosas' : 'Desactivado. Toca para silenciar las notificaciones mientras manejas'}
+                                accessibilityHint={dndActive ? 'Activado. Toca para desactivar' : 'Desactivado. Toca para activar'}
                                 accessibilityState={{ checked: dndActive }}
                             >
                                 <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconActive]} accessible={false}>
@@ -325,6 +385,35 @@ export function DrawerMenu({
                                 <View style={[styles.dndPill, dndActive && styles.dndPillActive]} accessible={false}>
                                     <Text style={[styles.dndPillText, dndActive && styles.dndPillTextActive]} accessible={false}>
                                         {dndActive ? 'ON' : 'OFF'}
+                                    </Text>
+                                </View>
+                            </TouchableOpacity>
+
+                            {/* ── Switch: Aceptar todos los servicios (modo prueba) ── */}
+                            <TouchableOpacity
+                                style={styles.menuItem}
+                                onPress={onToggleAcceptAllTypes}
+                                activeOpacity={0.7}
+                                accessibilityRole="switch"
+                                accessibilityLabel="Aceptar todos los servicios"
+                                accessibilityHint={acceptAllTypes ? 'Activado. Filtrando por tu tier. Toca para ver todos los tipos.' : 'Desactivado. Toca para aceptar cualquier tipo de servicio'}
+                                accessibilityState={{ checked: acceptAllTypes }}
+                            >
+                                <View style={[styles.menuItemIcon, acceptAllTypes && styles.menuItemIconTestActive]} accessible={false}>
+                                    <Icon
+                                        name="options-outline"
+                                        size={20}
+                                        color={acceptAllTypes ? '#FF9500' : '#8E8E93'}
+                                        accessible={false}
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }} accessible={false}>
+                                    <Text style={styles.menuItemText} accessible={false}>Todos los servicios</Text>
+                                    <Text style={styles.menuItemSubtext} accessible={false}>Modo prueba</Text>
+                                </View>
+                                <View style={[styles.dndPill, acceptAllTypes && styles.testPillActive]} accessible={false}>
+                                    <Text style={[styles.dndPillText, acceptAllTypes && styles.dndPillTextActive]} accessible={false}>
+                                        {acceptAllTypes ? 'ON' : 'OFF'}
                                     </Text>
                                 </View>
                             </TouchableOpacity>
@@ -376,8 +465,8 @@ const styles = StyleSheet.create({
     },
     drawerHeader: {
         backgroundColor: '#1C1C1E',
-        paddingBottom: 24,
-        paddingHorizontal: 16,
+        paddingBottom: 20,
+        paddingHorizontal: 20,
     },
     avatarContainer: {
         flexDirection: 'row',
@@ -386,9 +475,9 @@ const styles = StyleSheet.create({
         marginBottom: 16,
     },
     avatar: {
-        width: 72,
-        height: 72,
-        borderRadius: 36,
+        width: 60,
+        height: 60,
+        borderRadius: 30,
         backgroundColor: '#2C2C2E',
         alignItems: 'center',
         justifyContent: 'center',
@@ -406,40 +495,48 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     headerInfoVertical: {
-        marginBottom: 20,
+        marginBottom: 24,
+        marginTop: 4,
     },
     drawerName: {
         color: '#FFFFFF',
-        fontSize: 22,
+        fontSize: 18,
         fontWeight: '700',
-        marginBottom: 2,
+        marginBottom: 4,
     },
     drawerEmail: {
         color: '#8E8E93',
-        fontSize: 14,
+        fontSize: 13,
     },
-    tierOverlay: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        marginTop: 4,
+    premiumTierBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 12,
+        borderWidth: 1,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.3,
+        shadowRadius: 4,
+        elevation: 4,
     },
-    tierOverlayText: {
-        color: C.gold,
+    premiumTierText: {
         fontSize: 10,
         fontWeight: '800',
         letterSpacing: 0.5,
     },
     experienceCard: {
         backgroundColor: '#FFFFFF',
-        borderRadius: 16,
-        padding: 16,
+        borderRadius: 12,
+        padding: 12,
         shadowColor: '#000',
-        shadowOpacity: 0.2,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 10,
+        shadowOpacity: 0.15,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 6,
+        borderWidth: 1,
+        borderColor: 'rgba(212, 175, 55, 0.3)',
     },
     experienceTop: {
         flexDirection: 'row',
@@ -463,16 +560,16 @@ const styles = StyleSheet.create({
     },
     experienceSubtext: {
         color: '#8E8E93',
-        fontSize: 12,
-        marginTop: 8,
-        marginBottom: 16,
+        fontSize: 11,
+        marginTop: 4,
+        marginBottom: 12,
     },
     experienceStats: {
         flexDirection: 'row',
         alignItems: 'center',
         borderTopWidth: 1,
         borderTopColor: '#F2F2F7',
-        paddingTop: 16,
+        paddingTop: 12,
     },
     statColumn: {
         flex: 1,
@@ -575,7 +672,7 @@ const styles = StyleSheet.create({
         backgroundColor: '#F2F2F7',
     },
     dndPillActive: {
-        backgroundColor: '#34C759',
+        backgroundColor: '#EF4444',
     },
     dndPillText: {
         color: '#8E8E93',
@@ -585,6 +682,17 @@ const styles = StyleSheet.create({
     dndPillTextActive: {
         color: '#FFFFFF',
     },
+    menuItemIconTestActive: {
+        backgroundColor: 'rgba(255, 149, 0, 0.1)',
+    },
+    menuItemSubtext: {
+        color: '#8E8E93',
+        fontSize: 11,
+        marginTop: 1,
+    },
+    testPillActive: {
+        backgroundColor: '#FF9500',
+    },
     footer: {
         padding: 24,
         borderTopWidth: 1,
@@ -593,13 +701,20 @@ const styles = StyleSheet.create({
     signOutButton: {
         flexDirection: 'row',
         alignItems: 'center',
+        justifyContent: 'center',
         gap: 12,
         marginBottom: 16,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        backgroundColor: 'rgba(255, 59, 48, 0.08)',
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: 'rgba(255, 59, 48, 0.2)',
     },
     signOutText: {
         color: C.error,
         fontSize: 15,
-        fontWeight: '600',
+        fontWeight: '700',
     },
     versionText: {
         color: '#C7C7CC',

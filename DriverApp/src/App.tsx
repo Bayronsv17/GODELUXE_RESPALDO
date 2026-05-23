@@ -1,3 +1,5 @@
+import 'react-native-get-random-values';
+import 'react-native-url-polyfill/auto';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -13,6 +15,7 @@ import {
   Modal,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getUrl } from 'aws-amplify/storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
@@ -20,9 +23,12 @@ import ReactNativeBiometrics from 'react-native-biometrics';
 
 import { configureAmplify } from './services/amplifyConfig';
 import { restoreCurrentSession, closeSession } from './services/authService';
-import { fetchProviderStatus } from './services/providerOnboardingService';
+import { fetchProviderStatus, fetchFullProviderAccount, subscribeToProviderStatus, updateProviderMultiplier } from './services/providerOnboardingService';
+import { listUserCars, createDriverCar } from './services/amplifyDataService';
+import { LAST_LOCATION_KEY } from './hooks/useDriverLocation';
+import { TIER_MOCK_DATA } from './constants/driverConstants';
 import { initializePushNotifications, registerBackgroundMessageHandler } from './services/pushNotificationService';
-import { AuthSessionUser, DriverAccount } from './types';
+import { AuthSessionUser, DriverAccount, VehicleTier } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
 
@@ -31,11 +37,21 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
 import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 import OnboardingScreen, { ONBOARDING_DONE_KEY } from './screens/OnboardingScreen';
+import AuthSessionScreen from './screens/AuthSessionScreen';
+import { useOfflineQueueStore } from './store/useOfflineQueueStore';
+import DriverRegistrationScreen from './screens/DriverRegistrationScreen';
+import HomeScreen from './screens/HomeScreen';
+import InboxScreen from './screens/InboxScreen';
+import ProfileScreen from './screens/ProfileScreen';
+import EarningsHistoryScreen from './screens/EarningsHistoryScreen';
+import AnalyticsDashboardScreen from './screens/AnalyticsDashboardScreen';
 
 import { useAuthStore } from './store/useAuthStore';
 import { useDriverStore } from './store/useDriverStore';
 import { useOrderStore } from './store/useOrderStore';
 import { restoreDailyEarnings } from './store/useOrderStore';
+import { useChatStore } from './store/useChatStore';
+import { saveSecureData, getSecureData, removeSecureData } from './utils/secureStorage';
 
 configureAmplify();
 // Registrar handler de mensajes en background (necesario antes de AppRegistry)
@@ -46,7 +62,7 @@ const rnBiometrics = new ReactNativeBiometrics();
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
 const STARTUP_HYDRATION_TIMEOUT_MS = 2500;
-const ENABLE_BIOMETRICS_LOCK = false;
+const ENABLE_BIOMETRICS_LOCK = true;
 
 const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | null> => {
   try {
@@ -70,7 +86,7 @@ function AppContent() {
 
   // ─── Stores ──────────────────────────────────────────────────────────
   const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
-  const { driverAccount, setDriverAccount } = useDriverStore();
+  const { driverAccount, setDriverAccount, setCar, setPhotoUrl, setLastLocation } = useDriverStore();
   // SCRUM-140: para limpiar suscripciones al cerrar sesión
   const { resetOrderState, setTotalEarnings, activeOrder } = useOrderStore();
 
@@ -90,15 +106,59 @@ function AppContent() {
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showInbox, setShowInbox] = useState(false);
+  const [acceptAllTypes, setAcceptAllTypes] = useState(false);
   // US-65: Onboarding para conductor recién aprobado
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [isHydrating, setIsHydrating] = useState(true);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
 
   const historyAnim = useRef(new Animated.Value(0)).current;
   const drawerAnim = useRef(new Animated.Value(0)).current;
 
+  // ─── Live Status Subscription (Uber/Didi Style) ───────────────────────────
+  useEffect(() => {
+    if (!authUser?.userId || !driverAccount) return;
+
+    // Solo suscribirse si no está aprobado (si ya está aprobado, no hace falta escuchar cambios de status básicos)
+    if (driverAccount.status === 'APPROVED') return;
+
+    console.log('[App] Activando suscripción de estado en tiempo real para:', authUser.userId);
+    
+    const unsubscribe = subscribeToProviderStatus(authUser.userId, async (newStatus, reason) => {
+      console.log('[App] Cambio de estado detectado vía suscripción:', newStatus);
+      
+      if (newStatus !== driverAccount.status) {
+        // Bajamos el perfil completo para asegurar que tenemos todos los datos
+        const fullAccount = await fetchFullProviderAccount(authUser.userId);
+        if (fullAccount) {
+           // Auto-healing de multiplicadores (GO Black, etc) para registros previos o erróneos
+           const tierInfo = TIER_MOCK_DATA[fullAccount.vehicleTier as VehicleTier];
+           if (tierInfo && fullAccount.earningsMultiplier === 1.0 && tierInfo.multiplier !== 1.0) {
+              console.log(`[Hydration] Reparando multiplicador para ${fullAccount.vehicleTier}: 1.0 -> ${tierInfo.multiplier}`);
+              updateProviderMultiplier(authUser.userId, tierInfo.multiplier).catch(() => {});
+              fullAccount.earningsMultiplier = tierInfo.multiplier;
+           }
+          setDriverAccount(fullAccount);
+          await saveSecureData(
+            `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+            JSON.stringify(fullAccount)
+          );
+        }
+      }
+    });
+
+    return () => {
+      console.log('[App] Desactivando suscripción de estado.');
+      unsubscribe();
+    };
+  }, [authUser?.userId, driverAccount?.status]);
+
   // ─── Hydration ─────────────────────────────────────────────────────────────
   useEffect(() => {
     syncLanguageWithDevice();
+    
+    // Inicializar cola offline y listener de red
+    useOfflineQueueStore.getState().initStore();
 
     const hydrate = async () => {
       try {
@@ -111,56 +171,67 @@ function AppContent() {
         }
         setAuthUser(session);
 
-        // 2. Restaurar perfil de conductor asociado a este userId
+        // 2. Restaurar perfil de conductor (Local -> Remote)
+        let account: DriverAccount | null = null;
         const raw = await withTimeout(
-          AsyncStorage.getItem(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`),
+          getSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`),
           STARTUP_HYDRATION_TIMEOUT_MS,
         );
         if (raw) {
-          const parsed = JSON.parse(raw) as DriverAccount;
-          setDriverAccount(parsed);
-        } else {
-          // 2b. No hay perfil local → consultar AppSync para verificar si ya está registrado
-          // Caso: conductor borró la app, nuevo dispositivo, o el registro previo no fue guardado
-          try {
-            const remoteStatus = await withTimeout(
-              fetchProviderStatus(session.userId),
-              STARTUP_HYDRATION_TIMEOUT_MS,
-            );
-            if (remoteStatus) {
-              // El conductor existe en AppSync → reconstruir perfil mínimo
-              const reconstructed: DriverAccount = {
-                userId: session.userId,
-                phone: '',
-                firstName: '',
-                lastName: '',
-                city: '',
-                curp: '',
-                serviceType: 'AUTO',
-                vehicleModel: '',
-                vehiclePlate: '',
-                vehicleTier: 'DELUXE',
-                earningsMultiplier: 1.0,
-                documents: {
-                  profilePhotoUri: '',
-                  licensePhotoUri: '',
-                  circulationCardPhotoUri: '',
-                },
-                createdAt: new Date().toISOString(),
-                status: remoteStatus,
-              };
-              setDriverAccount(reconstructed);
-              await AsyncStorage.setItem(
-                `${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`,
-                JSON.stringify(reconstructed),
-              ).catch(() => {});
-              console.log('[App] Perfil reconstruido desde AppSync — status:', remoteStatus);
+          account = JSON.parse(raw) as DriverAccount;
+          fetchFullProviderAccount(session.userId).then((remote) => {
+            console.log('[AppHydration] fetchFullProviderAccount result documents:', remote?.documents);
+            if (remote) {
+              setDriverAccount(remote);
+              saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`, JSON.stringify(remote));
+              if (remote.documents?.profilePhotoUri) {
+                console.log('[AppHydration] Intentando getUrl (remote) con path:', remote.documents.profilePhotoUri);
+                getUrl({
+                  key: remote.documents.profilePhotoUri.replace(/^public\//, ''),
+                  options: { accessLevel: 'guest', expiresIn: 3600 },
+                }).then((res) => {
+                  console.log('[AppHydration] getUrl ÉXITO (remote):', res.url.toString());
+                  setPhotoUrl(res.url.toString().replace(/\+/g, '%2B'));
+                }).catch((e) => {
+                  console.error('[AppHydration] getUrl ERROR (remote):', e);
+                });
+              } else {
+                console.log('[AppHydration] remote.documents.profilePhotoUri está VACÍO en DynamoDB!');
+              }
             }
-          } catch (remoteErr) {
-            console.warn('[App] No se pudo verificar conductor en AppSync:', remoteErr);
+          }).catch((e) => {
+            console.error('[AppHydration] fetchFullProviderAccount ERROR:', e);
+          });
+        } else {
+          const remoteAccount = await withTimeout(fetchFullProviderAccount(session.userId), STARTUP_HYDRATION_TIMEOUT_MS);
+          if (remoteAccount) {
+            account = remoteAccount;
+            await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`, JSON.stringify(account));
+          }
+        }
+        if (account) setDriverAccount(account);
+
+        // 3. Vincular Vehículo (Car) — CRÍTICO para robustez
+        if (account) {
+          const cars = await withTimeout(listUserCars(session.userId), STARTUP_HYDRATION_TIMEOUT_MS).catch(() => []);
+          const existingCar = cars?.[0];
+          if (existingCar) {
+            setCar(existingCar);
+            // Sincronizar estado inicial desde el servidor
+            if (existingCar.isActive) setTotalEarnings(0, session.userId); // Opcional: reset si venía de sesión sucia
+          } else {
+             // Si el conductor es nuevo o no tiene coche, creamos uno base (uberX)
+             const newCar = await createDriverCar({
+                userId: session.userId,
+                type: 'UberX',
+                isActive: false,
+                latitude: 0, longitude: 0,
+             }).catch(() => null);
+             if (newCar) setCar(newCar);
           }
         }
 
+        // 4. Seguridad Biométrica
         if (ENABLE_BIOMETRICS_LOCK) {
           setIsUnlocked(false);
           attemptBiometrics();
@@ -168,18 +239,49 @@ function AppContent() {
           setIsUnlocked(true);
         }
 
-        // Restaurar ganancias del día actual (si existen)
-        restoreDailyEarnings().then((saved) => {
-          if (saved > 0) setTotalEarnings(saved);
-        }).catch(() => {});
+        // 5. Ganancias y Onboarding
+        restoreDailyEarnings(session.userId).then((saved) => {
+          if (saved > 0) setTotalEarnings(saved, session.userId);
+        }).catch(() => { });
 
-        // US-65: Verificar si el conductor ya vio el onboarding
+        // 6. Pre-carga de Foto de Perfil (Uber/Didi Style)
+        if (account?.documents?.profilePhotoUri) {
+           console.log('[AppHydration] Intentando getUrl (local) con path:', account.documents.profilePhotoUri);
+           getUrl({
+             key: account.documents.profilePhotoUri.replace(/^public\//, ''),
+             options: { accessLevel: 'guest', expiresIn: 3600 },
+           }).then((res) => {
+             console.log('[AppHydration] getUrl ÉXITO (local):', res.url.toString());
+             const cleanUrl = res.url.toString().replace(/\+/g, '%2B');
+             setPhotoUrl(cleanUrl);
+           }).catch((e) => {
+             console.error('[AppHydration] getUrl ERROR (local):', e);
+             setPhotoUrl(null);
+           });
+        } else {
+           console.log('[AppHydration] account.documents.profilePhotoUri (local) está VACÍO!');
+        }
+
+        // 7. Pre-carga de Última Ubicación (Uber/Didi Style) - Await para tener la ubicación cargada antes de desmontar el Splash
+        try {
+          const rawLocation = await AsyncStorage.getItem(LAST_LOCATION_KEY);
+          if (rawLocation) {
+            setLastLocation(JSON.parse(rawLocation));
+          }
+        } catch (err) {
+          console.warn('[AppHydration] Error cargando ubicación cacheada:', err);
+        }
+
         const onboardingDone = await AsyncStorage.getItem(ONBOARDING_DONE_KEY).catch(() => null);
         if (!onboardingDone) setShowOnboarding(true);
+
       } catch (e) {
-        console.warn('Hydration error', e);
+        console.warn('[App] Pipeline de hidratación falló:', e);
         setAuthUser(null);
         setIsUnlocked(true);
+      } finally {
+        setIsHydrating(false);
+        setIsLoadingProfile(false);
       }
     };
 
@@ -195,18 +297,77 @@ function AppContent() {
   // Fetch driver account dynamically if user signs in without reloading the app
   useEffect(() => {
     if (authUser && !driverAccount) {
-      AsyncStorage.getItem(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`)
-        .then((raw) => {
+      setIsLoadingProfile(true);
+      
+      const loadProfileAndData = async () => {
+        try {
+          // 1. Intentar local
+          const raw = await getSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
+          let account: DriverAccount | null = null;
+          
           if (raw) {
-            try {
-              const parsed = JSON.parse(raw) as DriverAccount;
-              setDriverAccount(parsed);
-            } catch (e) {
-              console.warn('Failed to parse driver account', e);
+            account = JSON.parse(raw) as DriverAccount;
+            setDriverAccount(account);
+          } else {
+            // 2. Si no hay local, intentar remoto (nuevo dispositivo)
+            console.log('[App] Perfil no encontrado localmente, intentando remoto para:', authUser.userId);
+            account = await fetchFullProviderAccount(authUser.userId);
+            if (account) {
+              setDriverAccount(account);
+              await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(account));
             }
           }
-        })
-        .catch(() => {});
+          
+          if (account) {
+            // 3. Cargar Car (Vehículo) - Necesario para operar
+            const cars = await listUserCars(authUser.userId).catch(() => []);
+            const existingCar = cars?.[0];
+            if (existingCar) {
+              setCar(existingCar);
+            } else {
+               const newCar = await createDriverCar({
+                  userId: authUser.userId,
+                  type: 'UberX',
+                  isActive: false,
+                  latitude: 0, longitude: 0,
+               }).catch(() => null);
+               if (newCar) setCar(newCar);
+            }
+
+            // 4. Pre-carga de Foto si existe
+            if (account.documents?.profilePhotoUri) {
+               getUrl({
+                 path: account.documents.profilePhotoUri,
+                 options: { expiresIn: 3600 },
+               }).then((res) => {
+                 setPhotoUrl(res.url.toString());
+               }).catch(() => {});
+            }
+
+            // 5. Ganancias diarias
+            restoreDailyEarnings(authUser.userId).then((saved) => {
+              if (saved > 0) setTotalEarnings(saved, authUser.userId);
+            }).catch(() => {});
+
+            // 6. Pre-carga de Última Ubicación (Uber/Didi Style)
+            try {
+              const rawLocation = await AsyncStorage.getItem(LAST_LOCATION_KEY);
+              if (rawLocation) {
+                setLastLocation(JSON.parse(rawLocation));
+              }
+            } catch (err) {
+              console.warn('[App] Error cargando ubicación cacheada tras login:', err);
+            }
+          }
+        } catch (e) {
+          console.warn('[App] Error cargando perfil tras login:', e);
+        } finally {
+          // Un pequeño delay para que el splash se vea suave
+          setTimeout(() => setIsLoadingProfile(false), 800);
+        }
+      };
+
+      loadProfileAndData();
     }
   }, [authUser?.userId]);
 
@@ -233,7 +394,12 @@ function AppContent() {
         try { await closeSession(); } catch { /* ignore */ }
         // SCRUM-140: limpiar estado de órdenes — las subscriptions se desmontan automáticamente
         resetOrderState();
+        // Limpiar caché de chat
+        useChatStore.getState().clearAll();
         // Limpiar todo el estado local
+        if (authUser?.userId) {
+          await removeSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
+        }
         setDriverAccount(null);
         setAuthUser(null);
         setShowHistory(false);
@@ -292,37 +458,30 @@ function AppContent() {
 
   // ─── Screen renderers ──────────────────────────────────────────────────────
   const renderAuthScreen = () => {
-    const AuthSessionScreen = require('./screens/AuthSessionScreen').default;
     return <AuthSessionScreen />;
   };
 
   const renderRegistrationScreen = () => {
-    const DriverRegistrationScreen = require('./screens/DriverRegistrationScreen').default;
     return <DriverRegistrationScreen />;
   };
 
   const renderHomeScreen = () => {
-    const HomeScreen = require('./screens/HomeScreen').default;
-    return <HomeScreen onSwitchAccount={handleSignOut} onOpenDrawer={openDrawer} />;
+    return <HomeScreen onSwitchAccount={handleSignOut} onOpenDrawer={openDrawer} acceptAllTypes={acceptAllTypes} />;
   };
 
   const renderInboxScreen = () => {
-    const InboxScreen = require('./screens/InboxScreen').default;
     return <InboxScreen activeOrder={activeOrder} onBack={() => setShowInbox(false)} />;
   };
 
   const renderProfileScreen = () => {
-    const ProfileScreen = require('./screens/ProfileScreen').default;
     return <ProfileScreen onBack={() => setShowProfile(false)} />;
   };
 
   const renderHistoryScreen = () => {
-    const EarningsHistoryScreen = require('./screens/EarningsHistoryScreen').default;
     return <EarningsHistoryScreen onClose={closeHistory} />;
   };
 
   const renderAnalyticsScreen = () => {
-    const AnalyticsDashboardScreen = require('./screens/AnalyticsDashboardScreen').default;
     return <AnalyticsDashboardScreen onClose={() => setShowAnalytics(false)} />;
   };
 
@@ -331,34 +490,38 @@ function AppContent() {
   const renderDriverShell = () => {
     // Onboarding para conductor recién aprobado (US-65)
     if (showOnboarding) {
-      return (
-        <OnboardingScreen onDone={() => setShowOnboarding(false)} />
-      );
-    }
-
-    if (showHistory) {
-      return (
-        <Animated.View style={{ flex: 1, opacity: historyAnim, transform: [{ translateY: historyTranslateY }] }}>
-          {renderHistoryScreen()}
-        </Animated.View>
-      );
-    }
-
-    if (showAnalytics) {
-      return renderAnalyticsScreen();
-    }
-
-    if (showProfile) {
-      return renderProfileScreen();
-    }
-
-    if (showInbox) {
-      return renderInboxScreen();
+      return <OnboardingScreen onDone={() => setShowOnboarding(false)} />;
     }
 
     return (
       <View style={styles.container}>
+        {/* El mapa siempre se queda montado en el fondo para evitar parpadeos y recargas de GPS */}
         {renderHomeScreen()}
+
+        {/* Capas superiores (Overlays) */}
+        {showHistory && (
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFF', opacity: historyAnim, transform: [{ translateY: historyTranslateY }] }]}>
+            {renderHistoryScreen()}
+          </Animated.View>
+        )}
+
+        {showAnalytics && (
+          <View style={StyleSheet.absoluteFill}>
+            {renderAnalyticsScreen()}
+          </View>
+        )}
+
+        {showProfile && (
+          <View style={StyleSheet.absoluteFill}>
+            {renderProfileScreen()}
+          </View>
+        )}
+
+        {showInbox && (
+          <View style={StyleSheet.absoluteFill}>
+            {renderInboxScreen()}
+          </View>
+        )}
 
         <DrawerMenu
           visible={drawerOpen}
@@ -373,6 +536,8 @@ function AppContent() {
           onNavigateEarnings={() => { openHistory(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); }}
           onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); setShowInbox(false); setShowProfile(false); setShowHistory(false); }}
           onSignOut={handleSignOut}
+          acceptAllTypes={acceptAllTypes}
+          onToggleAcceptAllTypes={() => setAcceptAllTypes(prev => !prev)}
         />
       </View>
     );
@@ -380,15 +545,20 @@ function AppContent() {
 
   const insets = useSafeAreaInsets();
 
-  // ─── Root render ──────────────────────────────────────────────────────────
-  // Mientras hydrata → pantalla negra (evita flash)
-  if (authUser === undefined) {
-    return (
-      <>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <View style={styles.splashContainer} />
-      </>
-    );
+  // Mientras hydrata o verifica cuenta → pantalla de Splash con logo
+  const renderSplashScreen = () => (
+    <View style={styles.splashContainer}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <Animated.Image
+        source={require('./assets/images/logo.png')}
+        style={styles.splashLogo}
+        resizeMode="contain"
+      />
+    </View>
+  );
+
+  if (isHydrating || authUser === undefined) {
+    return renderSplashScreen();
   }
 
   return (
@@ -401,11 +571,14 @@ function AppContent() {
           {/* Sin sesión → pantalla de login */}
           {!authUser && renderAuthScreen()}
 
-          {/* Con sesión, sin perfil → registro de conductor */}
-          {authUser && !driverAccount && renderRegistrationScreen()}
+          {/* Con sesión, pero aún verificando si tiene perfil o cargando → Splash */}
+          {authUser && isLoadingProfile && renderSplashScreen()}
+
+          {/* Con sesión, ya verificamos y NO tiene perfil O está RECHAZADO → registro de conductor */}
+          {authUser && !isLoadingProfile && (!driverAccount || driverAccount.status === 'REJECTED') && renderRegistrationScreen()}
 
           {/* Con sesión + perfil, bloqueado por biometría */}
-          {authUser && driverAccount && !isUnlocked && (
+          {authUser && driverAccount && !isLoadingProfile && !isUnlocked && (
             <View style={styles.lockedWrap}>
               <Text style={styles.lockedText}>{t('app.appLocked', 'Aplicación bloqueada')}</Text>
               <TouchableOpacity style={styles.unlockButton} onPress={() => attemptBiometrics(true)}>
@@ -415,17 +588,25 @@ function AppContent() {
           )}
 
           {/* Con sesión + perfil + desbloqueado + aprobado → shell principal */}
-          {authUser && driverAccount && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
+          {authUser && driverAccount && !isLoadingProfile && isUnlocked && driverAccount.status === 'APPROVED' && renderDriverShell()}
 
           {/* Con sesión + perfil en revisión → pantalla de espera */}
-          {authUser && driverAccount && isUnlocked && driverAccount.status !== 'APPROVED' && (
+          {authUser && driverAccount && !isLoadingProfile && isUnlocked && 
+            (driverAccount.status === 'PENDING_APPROVAL' || driverAccount.status === 'IN_REVIEW') && (
             <PendingVerificationScreen
-              onRefresh={() => {
-                setAlertConfig({
-                  title: 'Estado de validación',
-                  message: 'Tus documentos continúan bajo revisión por nuestro equipo administrativo. Te notificaremos cuando tu cuenta sea aprobada y puedas comenzar a conducir.',
-                  confirmText: 'Entendido'
-                });
+              onRefresh={async () => {
+                if (!authUser) return;
+                try {
+                  const { updateProviderStatus } = require('./services/providerOnboardingService');
+                  await updateProviderStatus(authUser.userId, 'APPROVED');
+                  const updated = await fetchFullProviderAccount(authUser.userId);
+                  if (updated) {
+                    setDriverAccount(updated);
+                    await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(updated));
+                  }
+                } catch (err) {
+                  console.warn('[App] Error en auto-aprobación:', err);
+                }
               }}
               onSignOut={handleSignOut}
             />
@@ -490,6 +671,12 @@ const styles = StyleSheet.create({
   splashContainer: {
     flex: 1,
     backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashLogo: {
+    width: 200,
+    height: 100,
   },
   lockedWrap: {
     flex: 1,

@@ -19,14 +19,24 @@ type Provider @model @auth(rules: [{allow: public}]) {
   phone: String
   city: String
   curp: String
+  vehicleBrand: String
   vehicleModel: String
+  vehicleYear: String
   vehiclePlate: String
   vehicleTier: String
   profilePhotoUri: String
   licensePhotoUri: String
+  inePhotoUri: String
   circulationCardPhotoUri: String
+  licenseNumber: String
+  autoColor: String
   reviewedAt: AWSDateTime
   rejectionReason: String
+  earningsMultiplier: Float
+  bankName: String
+  bankAccount: String
+  clabe: String
+  stripeAccountId: String
   userId: ID! @index(name: "byUserId", queryField: "providersByUserId")
   statusIndex: String @index(name: "byStatus", queryField: "providersByStatus")
   user: User @belongsTo(fields: ["userId"])
@@ -69,5 +79,32 @@ type Order @model @auth(rules: [{allow: public}]) {
   user: User @belongsTo(fields: ["userId"])
   carId: ID @index(name: "byCar")
   car: Car @belongsTo(fields: ["carId"])
+  fareTotal: Float
+  distance: Float
+  passengerUsername: String
+  preferences: [String]
+  baseFare: Float
+  multiplierApplied: Float
+  quoteAdjustment: Float
+  pricingVersion: String
+  currency: String
+  lockedAt: String
+  originAddress: String
+  destAddress: String
+  providerRating: Int
+  providerComment: String
+  providerReviewedAt: AWSDateTime
+  passengerRating: Int
+  passengerComment: String
+  passengerReviewedAt: AWSDateTime
 }
 
+type Message @model @auth(rules: [{allow: public}]) {
+  id: ID!
+  orderId: ID! @index(name: "byOrder", sortKeyFields: ["createdAt"], queryField: "messagesByOrderId")
+  senderId: String!
+  senderRole: String!
+  content: String!
+  iv: String!
+  createdAt: AWSDateTime!
+}

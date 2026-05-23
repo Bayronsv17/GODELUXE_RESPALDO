@@ -33,36 +33,44 @@ interface Slide {
 
 const SLIDES: Slide[] = [
   {
-    icon: 'check-decagram',
+    icon: 'crown',
     iconColor: C.gold,
-    title: '¡Cuenta aprobada!',
+    title: '¡Bienvenido a la Élite GODELUXE!',
     description:
-      'Tu perfil y documentos fueron verificados por nuestro equipo. Ya puedes comenzar a conducir con GODELUXE.',
-    highlight: 'Bienvenido al equipo',
-  },
-  {
-    icon: 'car-connected',
-    iconColor: C.gold,
-    title: 'Conéctate y gana',
-    description:
-      'Presiona el botón GO para ponerte en línea. Cuando haya un viaje disponible cerca de ti, recibirás una solicitud automáticamente.',
-    highlight: 'Botón GO en el mapa',
+      'Tu cuenta ha sido verificada y aprobada con éxito. Ahora formas parte de nuestra flota premium de conductores con acceso a las mejores tarifas del mercado.',
+    highlight: 'Flota Premium Verificada',
   },
   {
     icon: 'lightning-bolt',
-    iconColor: C.gold,
-    title: 'Acepta rápido',
+    iconColor: '#10B981',
+    title: 'Conexión Inteligente',
     description:
-      'Tienes 30 segundos para aceptar cada solicitud. Usa el mapa de zonas de demanda para posicionarte en las mejores áreas.',
-    highlight: 'Zonas de demanda activas',
+      'Presiona el botón CONECTARME en tu panel inferior para ponerte en línea. El sistema buscará automáticamente los mejores viajes cercanos a tu ubicación.',
+    highlight: 'Búsqueda Activa en Tiempo Real',
   },
   {
-    icon: 'shield-check',
-    iconColor: C.gold,
-    title: 'Tu seguridad primero',
+    icon: 'cash-multiple',
+    iconColor: '#3B82F6',
+    title: 'Control Total de tus Ganancias',
     description:
-      'Durante cualquier viaje puedes usar el botón SOS para contactar emergencias. El chat con el pasajero está cifrado y seguro en todo momento.',
-    highlight: 'SOS siempre disponible',
+      'Monitorea tus ingresos del día, viajes completados y horas activas directamente desde tu widget principal. Aprovecha los multiplicadores exclusivos de tu categoría (Go Black, XL, Comfort).',
+    highlight: 'Transparencia Financiera',
+  },
+  {
+    icon: 'navigation',
+    iconColor: '#8B5CF6',
+    title: 'Navegación y Chat Integrado',
+    description:
+      'Gestiona cada fase de tu viaje (En camino, Esperando, En viaje) con fluidez. Comunícate de forma segura con el pasajero a través de nuestro chat cifrado en tiempo real.',
+    highlight: 'Herramientas de Viaje Avanzadas',
+  },
+  {
+    icon: 'shield-star',
+    iconColor: '#EF4444',
+    title: 'Seguridad Total en cada Kilómetro',
+    description:
+      'Tu tranquilidad es nuestra prioridad. Cuentas con un botón SOS de emergencia visible en todo momento y monitoreo GPS continuo durante cada servicio.',
+    highlight: 'Protección GODELUXE 24/7',
   },
 ];
 

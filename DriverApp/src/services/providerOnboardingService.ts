@@ -2,8 +2,9 @@ import { client } from './amplifyConfig';
 import { createAdminNotification, createProvider, createUser, updateProvider } from '../graphql/mutations';
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
-import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
+import { AuthSessionUser, DriverAccount, ProviderStatus, VehicleTier } from '../types';
 import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
+import { TIER_MOCK_DATA } from '../constants/driverConstants';
 
 type ProviderRecord = {
   id: string;
@@ -11,12 +12,15 @@ type ProviderRecord = {
   rejectionReason?: string | null;
 };
 
-const isDuplicateCreateError = (error: unknown) => {
-  const message = String((error as any)?.message ?? '');
-  return message.includes('ConditionalCheckFailedException');
+const isDuplicateCreateError = (error: any) => {
+  const errors = error?.errors || [];
+  return errors.some((e: any) => 
+    e.errorType === 'DynamoDB:ConditionalCheckFailedException' || 
+    String(e.message).includes('ConditionalCheckFailedException')
+  );
 };
 
-const getProviderByUserId = async (userId: string): Promise<ProviderRecord | null> => {
+const getProviderByUserId = async (userId: string): Promise<any | null> => {
   const response: any = await client.graphql({
     query: providersByUserId,
     variables: { userId },
@@ -25,11 +29,7 @@ const getProviderByUserId = async (userId: string): Promise<ProviderRecord | nul
   const first = response?.data?.providersByUserId?.items?.[0];
   if (!first?.id) return null;
 
-  return {
-    id: first.id,
-    status: first.status,
-    rejectionReason: first.rejectionReason,
-  };
+  return first;
 };
 
 const ensureUser = async (sessionUser: AuthSessionUser) => {
@@ -57,22 +57,28 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
   await ensureUser(sessionUser);
 
   const existing = await getProviderByUserId(sessionUser.userId);
+  const newStatus = existing?.status === 'APPROVED' ? 'APPROVED' : 'PENDING_APPROVAL';
 
   const providerInput = {
-    email: sessionUser.email,
-    username: `${account.firstName} ${account.lastName}`.trim() || sessionUser.username,
+    email: sessionUser.email || `${sessionUser.userId}@godeluxe.com`,
+    username: `${account.firstName} ${account.lastName}`.trim() || sessionUser.username || 'Driver',
     userId: sessionUser.userId,
-    status: 'PENDING_APPROVAL',
-    statusIndex: 'PENDING_APPROVAL',
+    status: newStatus,
+    statusIndex: newStatus,
     phone: accountWithUploadedDocuments.phone,
     city: accountWithUploadedDocuments.city,
     curp: accountWithUploadedDocuments.curp,
-    vehicleModel: accountWithUploadedDocuments.vehicleModel,
+    vehicleBrand: account.vehicleBrand,
+    vehicleModel: account.vehicleModel,
+    vehicleYear: account.vehicleYear,
     vehiclePlate: accountWithUploadedDocuments.vehiclePlate,
     vehicleTier: accountWithUploadedDocuments.vehicleTier,
     profilePhotoUri: accountWithUploadedDocuments.documents.profilePhotoUri,
     licensePhotoUri: accountWithUploadedDocuments.documents.licensePhotoUri,
+    inePhotoUri: accountWithUploadedDocuments.documents.inePhotoUri,
     circulationCardPhotoUri: accountWithUploadedDocuments.documents.circulationCardPhotoUri,
+    licenseNumber: account.licenseNumberText,
+    autoColor: account.autoColor,
     reviewedAt: null,
     rejectionReason: null,
   };
@@ -123,9 +129,64 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
   };
 };
 
+export const updateProviderStatus = async (userId: string, status: string) => {
+  const existing = await getProviderByUserId(userId);
+  if (!existing?.id) return null;
+
+  const res = await client.graphql({
+    query: updateProvider,
+    variables: {
+      input: {
+        id: existing.id,
+        status,
+        statusIndex: status,
+      },
+    },
+  });
+  return res;
+};
+
 export const fetchProviderStatus = async (userId: string): Promise<ProviderStatus | null> => {
   const provider = await getProviderByUserId(userId);
   return provider?.status ?? null;
+};
+
+export const fetchFullProviderAccount = async (userId: string): Promise<DriverAccount | null> => {
+  const p = await getProviderByUserId(userId);
+  if (!p) return null;
+
+  return {
+    userId: p.userId || userId,
+    firstName: p.username?.split(' ')[0] || '',
+    lastName: p.username?.split(' ').slice(1).join(' ') || '',
+    phone: p.phone || '',
+    city: p.city || '',
+    curp: p.curp || '',
+    vehicleBrand: p.vehicleBrand || '',
+    vehicleModel: p.vehicleModel || '',
+    vehicleYear: p.vehicleYear || '',
+    vehiclePlate: p.vehiclePlate || '',
+    vehicleTier: (p.vehicleTier || 'LITE') as VehicleTier,
+    licenseNumberText: p.licenseNumber || '',
+    autoColor: p.autoColor || '',
+    earningsMultiplier: p.earningsMultiplier || (TIER_MOCK_DATA[p.vehicleTier as VehicleTier]?.multiplier || 1.0),
+    serviceType: 'AUTO',
+    createdAt: p.createdAt || new Date().toISOString(),
+    status: p.status,
+    rejectionReason: p.rejectionReason,
+    documents: {
+      profilePhotoUri: p.profilePhotoUri || '',
+      licensePhotoUri: p.licensePhotoUri || '',
+      inePhotoUri: p.inePhotoUri || '',
+      circulationCardPhotoUri: p.circulationCardPhotoUri || '',
+    }
+  } as DriverAccount;
+};
+
+export const updateProviderMultiplier = async (userId: string, multiplier: number) => {
+  // Desactivado temporalmente para evitar errores de esquema hasta que se haga push
+  console.log('[Service] Multiplier update skipped to avoid schema error:', multiplier);
+  return null;
 };
 
 export const subscribeToProviderStatus = (

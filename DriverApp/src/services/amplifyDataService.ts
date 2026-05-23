@@ -14,6 +14,8 @@ import { client } from './amplifyConfig';
 import { Car, Order } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { calculateFare } from '../utils/fareUtils';
+import { APP_CONFIG } from '../config/appConfig';
+import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
@@ -37,8 +39,10 @@ const GET_CAR = /* GraphQL */ `
 
 const ORDER_FIELDS = `id type status
       originLatitude originLongitude destLatitude destLongitude
-      originLat originLng destLat destLng
-      userId carId createdAt`;
+      userId carId createdAt fareTotal distance passengerUsername preferences
+      baseFare multiplierApplied quoteAdjustment pricingVersion currency lockedAt
+      providerRating providerComment providerReviewedAt originAddress destAddress
+      passengerRating passengerComment passengerReviewedAt`;
 
 const GET_ORDER = /* GraphQL */ `
   query GetOrder($id: ID!) {
@@ -100,9 +104,9 @@ const UPDATE_CAR = /* GraphQL */ `
 `;
 
 const UPDATE_ORDER = /* GraphQL */ `
-  mutation UpdateOrder($input: UpdateOrderInput!) {
-    updateOrder(input: $input) {
-      id type status originLatitude originLongitude destLatitude destLongitude userId carId createdAt
+  mutation UpdateOrder($input: UpdateOrderInput!, $condition: ModelOrderConditionInput) {
+    updateOrder(input: $input, condition: $condition) {
+      ${ORDER_FIELDS}
       car {
         id latitude longitude heading
         user { username }
@@ -116,7 +120,7 @@ const UPDATE_ORDER = /* GraphQL */ `
 const ON_CREATE_ORDER = /* GraphQL */ `
   subscription OnCreateOrder {
     onCreateOrder {
-      id type status originLatitude originLongitude destLatitude destLongitude userId carId createdAt
+      ${ORDER_FIELDS}
     }
   }
 `;
@@ -124,7 +128,7 @@ const ON_CREATE_ORDER = /* GraphQL */ `
 const ON_UPDATE_ORDER = /* GraphQL */ `
   subscription OnUpdateOrder($filter: ModelSubscriptionOrderFilterInput) {
     onUpdateOrder(filter: $filter) {
-      id type status originLatitude originLongitude destLatitude destLongitude userId carId createdAt
+      ${ORDER_FIELDS}
       car {
         id latitude longitude heading
         user { username }
@@ -160,8 +164,35 @@ export const createDriverCar = async (input: Partial<Car> & { userId: string; ty
 };
 
 export const updateDriverCar = async (input: Partial<Car> & { id: string }): Promise<Car> => {
-  const res: any = await client.graphql({ query: UPDATE_CAR, variables: { input } });
-  return res?.data?.updateCar;
+  const { isConnected, enqueue } = useOfflineQueueStore.getState();
+  if (!isConnected) {
+    console.log('[amplifyDataService] Dispositivo offline, encolando updateDriverCar:', input);
+    void enqueue('UPDATE_CAR', input);
+    return {
+      id: input.id,
+      ...input,
+    } as Car;
+  }
+
+  try {
+    const res: any = await client.graphql({ query: UPDATE_CAR, variables: { input } });
+    return res?.data?.updateCar;
+  } catch (error: any) {
+    const isNetworkError = 
+      error.message?.toLowerCase().includes('network') ||
+      error.message?.toLowerCase().includes('failed to fetch') ||
+      error.name === 'TypeError';
+
+    if (isNetworkError) {
+      console.log('[amplifyDataService] Error de red en updateDriverCar, encolando:', input);
+      void enqueue('UPDATE_CAR', input);
+      return {
+        id: input.id,
+        ...input,
+      } as Car;
+    }
+    throw error;
+  }
 };
 
 /**
@@ -191,17 +222,42 @@ export const updateDriverLocation = async (
 /**
  * Normaliza una orden del schema godeluxe-dev.
  * - Unifica los campos de coordenadas legacy (originLat/Lng) y nuevos (originLatitude/Longitude).
- * - Calcula fareTotal automáticamente desde la distancia (precio no se guarda en DynamoDB).
+ * - Usa el fareTotal del servidor si existe. Solo calcula localmente como FALLBACK cuando
+ *   el servidor genuinamente no envió precio (null o undefined), nunca para 0.
  */
 const normalizeOrder = (o: any): Order => {
-  const originLatitude  = o.originLatitude  ?? o.originLat  ?? 0;
-  const originLongitude = o.originLongitude ?? o.originLng  ?? 0;
-  const destLatitude    = o.destLatitude    ?? o.destLat    ?? 0;
-  const destLongitude   = o.destLongitude   ?? o.destLng    ?? 0;
+  const originLatitude = o.originLatitude ?? 0;
+  const originLongitude = o.originLongitude ?? 0;
+  const destLatitude = o.destLatitude ?? 0;
+  const destLongitude = o.destLongitude ?? 0;
+  const originAddress = o.originAddress ?? null;
+  const destAddress = o.destAddress ?? null;
 
-  // Calcular precio desde coordenadas (igual que Uber/Didi)
+  // PRIORIDAD: Respetar CUALQUIER precio numérico del servidor (incluyendo 0).
+  // Solo recalculamos localmente si fareTotal es null o undefined.
+  if (o.fareTotal != null) {
+    return {
+      ...o,
+      originLatitude,
+      originLongitude,
+      destLatitude,
+      destLongitude,
+      originAddress,
+      destAddress,
+    };
+  }
+
+  // FALLBACK: Calcular precio localmente cuando el servidor no envió fareTotal.
+  // Determinar multiplicador según el tipo de vehículo (Insensible a mayúsculas)
   const distKm = haversineDistanceKm(originLatitude, originLongitude, destLatitude, destLongitude);
-  const fareTotal = calculateFare(distKm, 1.0);
+  const vehicleType = (o.type || '').toLowerCase();
+  let multiplier = 1.0;
+  if (vehicleType.includes('black')) multiplier = 1.8;
+  else if (vehicleType.includes('comfort')) multiplier = 1.3;
+  else if (vehicleType.includes('xl')) multiplier = 1.5;
+
+  const fareTotal = calculateFare(distKm, multiplier);
+  console.warn('[normalizeOrder] fareTotal ausente del servidor, usando cálculo local de emergencia:', fareTotal);
 
   return {
     ...o,
@@ -209,6 +265,8 @@ const normalizeOrder = (o: any): Order => {
     originLongitude,
     destLatitude,
     destLongitude,
+    originAddress,
+    destAddress,
     fareTotal,
   };
 };
@@ -228,9 +286,36 @@ export const getUserById = async (id: string): Promise<{ id: string; username: s
   }
 };
 
-export const updateOrderData = async (input: Partial<Order> & { id: string }): Promise<Order> => {
-  const res: any = await client.graphql({ query: UPDATE_ORDER, variables: { input } });
-  return res?.data?.updateOrder;
+export const updateOrderData = async (input: Partial<Order> & { id: string }, condition?: any): Promise<Order> => {
+  const { isConnected, enqueue } = useOfflineQueueStore.getState();
+  if (!isConnected) {
+    console.log('[amplifyDataService] Dispositivo offline, encolando updateOrderData:', input);
+    void enqueue('UPDATE_ORDER', input, condition);
+    return {
+      id: input.id,
+      ...input,
+    } as Order;
+  }
+
+  try {
+    const res: any = await client.graphql({ query: UPDATE_ORDER, variables: { input, condition } });
+    return res?.data?.updateOrder;
+  } catch (error: any) {
+    const isNetworkError = 
+      error.message?.toLowerCase().includes('network') ||
+      error.message?.toLowerCase().includes('failed to fetch') ||
+      error.name === 'TypeError';
+
+    if (isNetworkError) {
+      console.log('[amplifyDataService] Error de red en updateOrderData, encolando:', input);
+      void enqueue('UPDATE_ORDER', input, condition);
+      return {
+        id: input.id,
+        ...input,
+      } as Order;
+    }
+    throw error;
+  }
 };
 
 export const fetchNewOrders = async (): Promise<Order[]> => {
@@ -238,7 +323,9 @@ export const fetchNewOrders = async (): Promise<Order[]> => {
     query: LIST_PENDING_ORDERS,
     variables: { filter: { status: { eq: 'PENDING' } } },
   });
-  return (res?.data?.listOrders?.items ?? []).map(normalizeOrder);
+  const items: Order[] = (res?.data?.listOrders?.items ?? []).map(normalizeOrder);
+  // Doble filtro de seguridad: solo permitimos lo que realmente esté PENDING
+  return items.filter(o => o.status === 'PENDING');
 };
 
 export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> => {
@@ -260,6 +347,18 @@ export const fetchCompletedOrders = async (carId: string): Promise<Order[]> => {
   });
   const items: Order[] = (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
   return items.filter((o) => o.status === 'COMPLETED');
+};
+
+/**
+ * Obtiene todas las órdenes asignadas a un vehículo (completadas, canceladas, etc.)
+ * para calcular métricas reales de analítica en el dashboard de estrategia.
+ */
+export const fetchAllOrdersByCar = async (carId: string): Promise<Order[]> => {
+  const res: any = await client.graphql({
+    query: LIST_ORDERS_BY_CAR,
+    variables: { carId, limit: 1000 },
+  });
+  return (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
 };
 
 // ─── Subscriptions ────────────────────────────────────────────────────────────
@@ -293,6 +392,20 @@ export const subscribeToOrderUpdates = (
     },
     error: (err: any) => {
       console.warn('[amplifyDataService] subscribeToOrderUpdates error:', err);
+      if (onError) onError(err);
+    },
+  });
+  return () => sub.unsubscribe();
+};
+
+export const subscribeToAllOrderUpdates = (onNext: (order: Order) => void, onError?: (err: any) => void) => {
+  const sub = (client.graphql({ query: ON_UPDATE_ORDER }) as any).subscribe({
+    next: ({ data }: any) => {
+      const raw = data?.onUpdateOrder;
+      if (raw) onNext(normalizeOrder(raw));
+    },
+    error: (err: any) => {
+      console.warn('[amplifyDataService] subscribeToAllOrderUpdates error:', err);
       if (onError) onError(err);
     },
   });

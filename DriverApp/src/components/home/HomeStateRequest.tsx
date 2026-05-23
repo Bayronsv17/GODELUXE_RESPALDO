@@ -1,212 +1,309 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import BottomSheet, { BottomSheetView } from '@gorhom/bottom-sheet';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
 import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { Order } from '../../types';
-import { getUserById } from '../../services/amplifyDataService';
 
 interface Props {
   order: Order;
-  distanceKm: number;
-  etaMinutes: number;
+  pickupDistanceKm: number;
+  pickupEtaMinutes: number;
+  tripDistanceKm: number;
+  tripEtaMinutes: number;
+  totalDistanceKm: number;
+  totalEtaMinutes: number;
   onAccept: () => void;
   onDecline: () => void;
 }
 
-const getInitials = (name: string): string => {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return name.slice(0, 2).toUpperCase();
-};
-
-export const HomeStateRequest: React.FC<Props> = ({
+export const HomeStateRequest: React.FC<Props> = React.memo(({
   order,
-  distanceKm,
-  etaMinutes,
+  pickupDistanceKm,
+  pickupEtaMinutes,
+  tripDistanceKm,
+  tripEtaMinutes,
+  totalDistanceKm,
+  totalEtaMinutes,
   onAccept,
   onDecline,
 }) => {
-  const snapPoints = useMemo(() => ['52%'], []);
-  const [passengerName, setPassengerName] = useState<string>('Pasajero');
-  const [loadingName, setLoadingName] = useState(true);
+  const insets = useSafeAreaInsets();
+  const progressAnim = useRef(new Animated.Value(1)).current;
+  const cardTranslateY = useRef(new Animated.Value(400)).current;
+  const onDeclineRef = useRef(onDecline);
+  onDeclineRef.current = onDecline;
 
   useEffect(() => {
-    let cancelled = false;
-    const fetchName = async () => {
-      if (!order.userId) { setLoadingName(false); return; }
-      try {
-        const user = await getUserById(order.userId);
-        if (!cancelled && user?.username) {
-          setPassengerName(user.username);
-        }
-      } catch {
-        // Ignorar — mostrar fallback
-      } finally {
-        if (!cancelled) setLoadingName(false);
-      }
-    };
-    fetchName();
-    return () => { cancelled = true; };
-  }, [order.userId]);
+    // Animación de entrada premium del card (Slide Up)
+    Animated.spring(cardTranslateY, {
+      toValue: 0,
+      tension: 180,
+      friction: 20,
+      useNativeDriver: true,
+    }).start();
 
-  const initials = useMemo(() => getInitials(passengerName), [passengerName]);
+    // Aseguramos que la barra de tiempo empiece desde 100%
+    progressAnim.setValue(1);
+    
+    // Animación lineal de 30 segundos para el timeout
+    const anim = Animated.timing(progressAnim, {
+      toValue: 0,
+      duration: 30000,
+      easing: Easing.linear,
+      useNativeDriver: false,
+    });
+
+    anim.start(({ finished }) => {
+      if (finished) {
+        onDeclineRef.current(); // Rechazo automático al terminar el tiempo
+      }
+    });
+
+    return () => anim.stop();
+  }, [progressAnim, cardTranslateY]);
 
   return (
-    <BottomSheet
-      index={0}
-      snapPoints={snapPoints}
-      enablePanDownToClose={false}
-      handleIndicatorStyle={styles.indicator}
-      backgroundStyle={styles.bottomSheetBackground}
+    <Animated.View
+      style={[
+        styles.bottomCard,
+        { paddingBottom: Math.max(insets.bottom, 20) },
+        { transform: [{ translateY: cardTranslateY }] },
+      ]}
+      pointerEvents="box-none"
     >
-      <BottomSheetView style={styles.content}>
+      <View style={styles.content}>
 
         {/* ── Encabezado: badge + precio ── */}
         <View style={styles.header}>
-          <View style={styles.rideTypeBadge}>
-            <Text style={styles.rideTypeText}>{(order.type || 'GoDeluxe').toUpperCase()}</Text>
+          <View>
+            <View style={styles.rideTypeBadge}>
+              <Text style={styles.rideTypeText}>{(order.type || 'Go Lite').toUpperCase()}</Text>
+            </View>
+            <Text style={styles.agreedText}>Ganancia estimada</Text>
           </View>
-          <Text style={[T.h2, styles.price]}>
-            ${(order.fareTotal || 0).toFixed(2)}
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={[T.h1, styles.price]}>
+              ${(order.fareTotal || 0).toFixed(2)}
+            </Text>
+            {order.multiplierApplied && order.multiplierApplied !== 1 && (
+              <Text style={styles.multiplierText}>x{order.multiplierApplied} aplicado</Text>
+            )}
+          </View>
+        </View>
+
+        {/* ── Resumen del viaje ── */}
+        <View style={styles.summaryRow}>
+          <Icon name="time-outline" size={18} color={C.textPrimary} />
+          <Text style={styles.summaryText}>
+            {totalEtaMinutes} min ({totalDistanceKm.toFixed(1)} km) total
           </Text>
         </View>
 
-        {/* ── Perfil del pasajero ── */}
-        <View style={styles.passengerRow}>
-          <View style={styles.avatarCircle}>
-            <Text style={styles.avatarInitials}>{initials}</Text>
-          </View>
-          <View style={styles.passengerInfo}>
-            <Text style={styles.passengerName} numberOfLines={1}>
-              {loadingName ? '...' : passengerName}
-            </Text>
-            <View style={styles.starsRow}>
-              {[1, 2, 3, 4, 5].map(s => (
-                <Icon key={s} name="star" size={12} color={C.gold} style={{ marginRight: 2 }} />
-              ))}
-              <Text style={styles.ratingText}>5.0</Text>
+        {/* ── Direcciones origen/destino (Estilo Uber Premium) ── */}
+        <View style={styles.addressesContainer}>
+          <View style={styles.addressRow}>
+            <View style={styles.dotLineCol}>
+              <View style={[styles.dot, { backgroundColor: C.success }]} />
+              <View style={styles.verticalLine} />
+            </View>
+            <View style={styles.addressTextCol}>
+              <Text style={styles.legMetricsText}>
+                {pickupEtaMinutes} min ({pickupDistanceKm.toFixed(1)} km) hacia recogida
+              </Text>
+              <Text style={styles.addressText} numberOfLines={1}>
+                {order.originAddress || 'Punto de recogida'}
+              </Text>
             </View>
           </View>
-          <View style={styles.metaCol}>
-            <View style={styles.metaItem}>
-              <Icon name="time-outline" size={14} color={C.textSecond} />
-              <Text style={styles.metaText}>{etaMinutes} min</Text>
+          <View style={styles.addressRow}>
+            <View style={styles.dotLineCol}>
+              <View style={[styles.dot, { backgroundColor: C.textPrimary }]} />
             </View>
-            <View style={styles.metaItem}>
-              <Icon name="navigate-outline" size={14} color={C.textSecond} />
-              <Text style={styles.metaText}>{distanceKm.toFixed(1)} km</Text>
+            <View style={styles.addressTextCol}>
+              <Text style={styles.legMetricsText}>
+                {tripEtaMinutes} min ({tripDistanceKm.toFixed(1)} km) de viaje
+              </Text>
+              <Text style={styles.addressText} numberOfLines={1}>
+                {order.destAddress || 'Punto de destino'}
+              </Text>
             </View>
           </View>
         </View>
 
-        {/* ── Ruta ── */}
-        <View style={styles.locationContainer}>
-          <View style={styles.locationRow}>
-            <View style={[styles.dot, { backgroundColor: C.success }]} />
-            <Text style={[T.body, styles.locationText]} numberOfLines={1}>
-              Recogida en origen
-            </Text>
-          </View>
-          <View style={styles.locationConnector} />
-          <View style={styles.locationRow}>
-            <View style={[styles.dot, { backgroundColor: C.textPrimary }]} />
-            <Text style={[T.body, styles.locationText]} numberOfLines={1}>
-              Destino del pasajero
-            </Text>
-          </View>
-        </View>
-
-        {/* ── Botones ── */}
+        {/* ── Botones de Acción ── */}
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.declineButton} onPress={onDecline}>
-            <Text style={[T.label, styles.declineText]}>RECHAZAR</Text>
+          <TouchableOpacity style={styles.declineButton} onPress={onDecline} activeOpacity={0.7}>
+            <Text style={styles.declineText}>RECHAZAR</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.acceptButton} onPress={onAccept}>
-            <Text style={[T.label, styles.acceptText]}>ACEPTAR</Text>
+          
+          <TouchableOpacity style={styles.acceptButton} onPress={onAccept} activeOpacity={0.9}>
+            {/* Capa de Progreso (Color B) que se encoge sobre el Fondo (Color A) */}
+            <Animated.View 
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: '#1C1C1E', // Color B (Negro principal)
+                  width: progressAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: ['0%', '100%']
+                  }),
+                  zIndex: 1,
+                }
+              ]} 
+            />
+            <Text style={styles.acceptText}>ACEPTAR</Text>
           </TouchableOpacity>
         </View>
 
-      </BottomSheetView>
-    </BottomSheet>
+      </View>
+    </Animated.View>
   );
-};
+});
 
 const styles = StyleSheet.create({
-  indicator: { backgroundColor: C.borderMd, width: 40 },
-  bottomSheetBackground: { borderRadius: 24, backgroundColor: 'white' },
-  content: { padding: L.spacing.lg, flex: 1 },
+  bottomCard: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    elevation: 30,
+    borderTopWidth: 1,
+    borderTopColor: '#f1f5f9',
+    zIndex: 100,
+  },
+  content: {
+    width: '100%',
+  },
 
+  // Header
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: L.spacing.md,
+    marginBottom: 16,
   },
   rideTypeBadge: {
     backgroundColor: C.goldMuted,
     paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+    alignSelf: 'flex-start',
   },
-  rideTypeText: { color: C.gold, fontWeight: '800', fontSize: 12 },
-  price: { color: C.textPrimary },
+  rideTypeText: { color: C.gold, fontWeight: '800', fontSize: 12, letterSpacing: 0.5 },
+  agreedText: { color: C.textSecond, fontSize: 13, marginTop: 6, fontWeight: '600' },
+  price: { color: C.textPrimary, fontSize: 36, fontWeight: '900', letterSpacing: -0.5 },
+  multiplierText: { color: C.gold, fontSize: 12, fontWeight: '700', marginTop: 2 },
 
-  // Passenger row
-  passengerRow: {
+  // Summary
+  summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F9F9FB',
+    backgroundColor: '#f8fafc',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     borderRadius: 16,
-    padding: 12,
-    marginBottom: L.spacing.md,
-    gap: 12,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#f1f5f9',
   },
-  avatarCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#1C1C1E',
+  summaryText: {
+    fontSize: 14,
+    color: C.textPrimary,
+    fontWeight: '700',
+    marginLeft: 8,
+  },
+
+  // Addresses
+  addressesContainer: {
+    marginBottom: 24,
+    paddingLeft: 4,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  dotLineCol: {
     alignItems: 'center',
-    justifyContent: 'center',
+    width: 20,
+    marginTop: 4,
   },
-  avatarInitials: { color: '#fff', fontSize: 18, fontWeight: '700' },
-  passengerInfo: { flex: 1 },
-  passengerName: { fontSize: 16, fontWeight: '700', color: '#1C1C1E', marginBottom: 4 },
-  starsRow: { flexDirection: 'row', alignItems: 'center' },
-  ratingText: { fontSize: 12, color: C.textSecond, marginLeft: 4 },
-
-  metaCol: { alignItems: 'flex-end', gap: 4 },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  metaText: { fontSize: 12, color: C.textSecond, fontWeight: '600' },
-
-  // Location
-  locationContainer: { marginBottom: L.spacing.xl },
-  locationRow: { flexDirection: 'row', alignItems: 'center' },
-  locationConnector: {
-    width: 2, height: 20,
-    backgroundColor: C.border,
-    marginLeft: 4, marginVertical: 2,
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
-  dot: { width: 10, height: 10, borderRadius: 5, marginRight: 12 },
-  locationText: { color: C.textPrimary, flex: 1 },
+  verticalLine: {
+    width: 2,
+    height: 36,
+    backgroundColor: '#cbd5e1',
+    marginVertical: 4,
+  },
+  addressTextCol: {
+    flex: 1,
+    paddingBottom: 12,
+    paddingLeft: 12,
+  },
+  legMetricsText: {
+    fontSize: 12,
+    color: '#64748b',
+    fontWeight: '600',
+    marginBottom: 3,
+  },
+  addressText: {
+    fontSize: 15,
+    color: C.textPrimary,
+    fontWeight: '700',
+  },
 
   // Buttons
-  actions: { flexDirection: 'row', justifyContent: 'space-between', gap: L.spacing.md },
+  actions: {
+    flexDirection: 'row',
+    gap: 16,
+    marginTop: 4,
+  },
   declineButton: {
-    flex: 1, height: 56, borderRadius: 16,
-    backgroundColor: C.bgSecondary,
-    justifyContent: 'center', alignItems: 'center',
+    flex: 1,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   acceptButton: {
-    flex: 2, height: 56, borderRadius: 16,
-    backgroundColor: C.gold,
-    justifyContent: 'center', alignItems: 'center',
-    shadowColor: C.gold, shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3, shadowRadius: 8, elevation: 8,
+    flex: 2,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: '#e2e8f0', // Fondo gris de fondo
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+    position: 'relative',
+    shadowColor: '#1C1C1E',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    elevation: 8,
   },
-  declineText: { color: C.textSecond, fontWeight: '700' },
-  acceptText: { color: C.textOnGold, fontWeight: '800' },
+  declineText: { color: '#64748b', fontWeight: '800', fontSize: 15, letterSpacing: 0.5 },
+  acceptText: { 
+    color: '#FFFFFF', 
+    fontWeight: '800', 
+    fontSize: 16,
+    letterSpacing: 0.8,
+    zIndex: 2, 
+  },
 });

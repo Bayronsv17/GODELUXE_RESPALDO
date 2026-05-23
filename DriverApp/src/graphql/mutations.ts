@@ -84,12 +84,17 @@ export const createProvider = /* GraphQL */ `
       phone
       city
       curp
+      vehicleBrand
       vehicleModel
+      vehicleYear
       vehiclePlate
       vehicleTier
       profilePhotoUri
       licensePhotoUri
+      inePhotoUri
       circulationCardPhotoUri
+      licenseNumber
+      autoColor
       reviewedAt
       rejectionReason
       createdAt
@@ -110,12 +115,17 @@ export const updateProvider = /* GraphQL */ `
       phone
       city
       curp
+      vehicleBrand
       vehicleModel
+      vehicleYear
       vehiclePlate
       vehicleTier
       profilePhotoUri
       licensePhotoUri
+      inePhotoUri
       circulationCardPhotoUri
+      licenseNumber
+      autoColor
       reviewedAt
       rejectionReason
       createdAt
@@ -140,3 +150,27 @@ export const createAdminNotification = /* GraphQL */ `
   }
 `;
 export const createMessage = `mutation CreateMessage($input: CreateMessageInput!) { createMessage(input: $input) { id orderId senderId senderRole content iv createdAt } }`;
+
+export const sendSecureChatMessage = /* GraphQL */ `
+  mutation SendSecureChatMessage(
+    $orderId: ID!
+    $senderRole: String!
+    $content: String!
+    $iv: String!
+  ) {
+    sendSecureChatMessage(
+      orderId: $orderId
+      senderRole: $senderRole
+      content: $content
+      iv: $iv
+    ) {
+      id
+      orderId
+      senderId
+      senderRole
+      content
+      iv
+      createdAt
+    }
+  }
+`;

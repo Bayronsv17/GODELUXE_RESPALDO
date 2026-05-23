@@ -1,116 +1,80 @@
 /**
  * translateService.ts
  *
- * Traducción en tiempo real usando AWS Translate (REST API).
+ * Traducción en tiempo real usando Google Translate (endpoint público).
  *
- * Optimizaciones de costo:
+ * Optimizaciones:
  *  - Caché en memoria (Map): la misma frase NUNCA se traduce dos veces en sesión.
  *  - Detección de idioma: si conductor y pasajero hablan el mismo idioma → 0 llamadas.
  *  - Solo se traduce mensajes del pasajero (PASSENGER role) hacia el idioma del conductor.
- *  - Mensajes < 3 chars se ignoran (saludos, emojis) → sin costo.
- *
- * Costo estimado: AWS Translate = $15 / 1,000,000 chars.
- * Con caché, el costo real es ~$0.05/mes para 1000 conductores activos.
+ *  - Mensajes < 3 chars se ignoran (saludos, emojis).
  */
 
-import { fetchAuthSession } from 'aws-amplify/auth';
-
-// ── Configuración ────────────────────────────────────────────────────────────
-const AWS_REGION = 'us-east-1'; // Cambiar a la región de tu Amplify stack
-
-// ── Caché en memoria (vive durante la sesión de la app) ───────────────────────
+// ── Caché en memoria ─────────────────────────────────────────────────────────
 const translationCache = new Map<string, string>();
 
-function cacheKey(text: string, sourceLang: string, targetLang: string): string {
-  return `${sourceLang}|${targetLang}|${text}`;
+function cacheKey(text: string, src: string, tgt: string): string {
+  return `${src}|${tgt}|${text}`;
 }
 
-// ── Idiomas detectados ────────────────────────────────────────────────────────
-// Mapa simple de locale a código AWS Translate
-const LOCALE_TO_AWS: Record<string, string> = {
-  es: 'es',
-  en: 'en',
-  fr: 'fr',
-  de: 'de',
-  pt: 'pt',
-  it: 'it',
-  zh: 'zh',
-  ja: 'ja',
-  ko: 'ko',
-  ru: 'ru',
-  ar: 'ar',
+// Mapa de locale → código de idioma
+const LOCALE_TO_LANG: Record<string, string> = {
+  es: 'es', en: 'en', fr: 'fr', de: 'de',
+  pt: 'pt', it: 'it', zh: 'zh', ja: 'ja',
+  ko: 'ko', ru: 'ru', ar: 'ar',
 };
 
-function normalizeLocale(locale: string): string {
+function normalizeLang(locale: string): string {
   const base = locale.split('-')[0].toLowerCase();
-  return LOCALE_TO_AWS[base] ?? 'es';
+  return LOCALE_TO_LANG[base] ?? 'es';
 }
 
 /**
- * Traduce un mensaje al idioma del conductor.
+ * Traduce un mensaje al idioma del conductor usando Google Translate.
  *
- * @param text           Texto a traducir
- * @param driverLocale   Idioma del conductor (ej: 'es', 'en')
+ * @param text            Texto a traducir
+ * @param driverLocale    Idioma del conductor (ej: 'es', 'en')
  * @param passengerLocale Idioma detectado del pasajero (ej: 'en', 'fr')
- * @returns Texto traducido o el original si no es necesario traducir
  */
 export async function translateMessage(
   text: string,
   driverLocale: string,
   passengerLocale: string,
 ): Promise<{ translated: string; wasTranslated: boolean }> {
-  const source = normalizeLocale(passengerLocale);
-  const target = normalizeLocale(driverLocale);
+  const source = 'auto'; // Let Google detect the language
+  const target = normalizeLang(driverLocale);
 
-  // Sin costo: mismo idioma o texto muy corto
-  if (source === target || text.trim().length < 3) {
+  // Texto muy corto → sin traducción
+  if (text.trim().length < 3) {
     return { translated: text, wasTranslated: false };
   }
 
-  // Sin costo: revisar caché primero
+  // Revisar caché primero
   const key = cacheKey(text, source, target);
   if (translationCache.has(key)) {
     return { translated: translationCache.get(key)!, wasTranslated: true };
   }
 
   try {
-    // Obtener credenciales de Amplify (se renuevan automáticamente)
-    const session = await fetchAuthSession();
-    const credentials = session.credentials;
-    if (!credentials) throw new Error('No credentials');
+    // Endpoint público de Google Translate (no requiere API Key)
+    const url =
+      `https://translate.googleapis.com/translate_a/single` +
+      `?client=gtx&sl=${source}&tl=${target}&dt=t&q=${encodeURIComponent(text)}`;
 
-    // Llamar AWS Translate REST API con firma IAM
-    const endpoint = `https://translate.${AWS_REGION}.amazonaws.com/TranslateText`;
-
-    const body = JSON.stringify({
-      Text: text,
-      SourceLanguageCode: source,
-      TargetLanguageCode: target,
-    });
-
-    // Usar fetch con firma AWS SigV4 — Amplify no tiene wrapper directo para Translate,
-    // por lo que usamos la API REST directamente con el token de sesión
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-amz-json-1.1',
-        'X-Amz-Target': 'AWSShineFrontendService_20170701.TranslateText',
-        Authorization: `Bearer ${(credentials as any).sessionToken ?? ''}`,
-      },
-      body,
-    });
-
+    const response = await fetch(url, { method: 'GET' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const data = await response.json();
-    const translatedText: string = data.TranslatedText ?? text;
+    // Respuesta: [[ ["texto traducido", "original", ...], ... ], ...]
+    const translatedText: string =
+      data?.[0]?.map((chunk: any[]) => chunk?.[0] ?? '').join('') ?? '';
 
-    // Guardar en caché en memoria
+    if (!translatedText) throw new Error('Respuesta vacía');
+
     translationCache.set(key, translatedText);
-
     return { translated: translatedText, wasTranslated: true };
   } catch (err) {
-    console.warn('translateService: translation failed, showing original', err);
+    console.warn('[translateService] Falló la traducción, mostrando original:', err);
     return { translated: text, wasTranslated: false };
   }
 }

@@ -1,5 +1,7 @@
 {
   "dev": {
-    "configLevel": "general"
+    "configLevel": "project",
+    "useProfile": false,
+    "awsConfigFilePath": "C:\\Users\\Bayz5\\.amplify\\awscloudformation\\o4wBlTZ4od"
   }
 }

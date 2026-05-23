@@ -1,12 +1,18 @@
 import { useState, useRef, useEffect, RefObject } from 'react';
 import { Platform, PermissionsAndroid, Linking } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Geolocation from '@react-native-community/geolocation';
 import MapView from 'react-native-maps';
 import { updateDriverCar } from '../services/amplifyDataService';
 import { Car } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
+import { APP_CONFIG } from '../config/appConfig';
 
 /** SCRUM-142: Lecturas GPS con accuracy mayor a este valor se descartan (metros) */
 const GPS_ACCURACY_THRESHOLD_M = 50;
+
+/** Clave de AsyncStorage para cachear la última ubicación conocida del conductor */
+export const LAST_LOCATION_KEY = '@godeluxe/driver_last_location';
 
 export type DriverLocation = {
     latitude: number;
@@ -14,7 +20,20 @@ export type DriverLocation = {
     heading?: number | null;
 };
 
-import { APP_CONFIG } from '../config/appConfig';
+/** Persiste la última ubicación válida localmente (estilo Uber/DiDi) */
+const saveLastLocation = (loc: DriverLocation) => {
+    AsyncStorage.setItem(LAST_LOCATION_KEY, JSON.stringify(loc)).catch(() => { });
+};
+
+/** Lee la última ubicación cacheada. Devuelve null si no existe. */
+const loadLastLocation = async (): Promise<DriverLocation | null> => {
+    try {
+        const raw = await AsyncStorage.getItem(LAST_LOCATION_KEY);
+        return raw ? (JSON.parse(raw) as DriverLocation) : null;
+    } catch {
+        return null;
+    }
+};
 
 /** SCRUM-141: Solicita permiso y retorna { granted, denied } */
 const requestLocationPermission = async (): Promise<{ granted: boolean; denied: boolean }> => {
@@ -51,6 +70,28 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
     const lastSyncRef = useRef<number>(0);
     const lastSyncedLocationRef = useRef<DriverLocation | null>(null);
 
+    // ── Al montar: carga la última ubicación cacheada (técnica Uber/DiDi) ──
+    // Esto permite que el mapa arranque instantáneamente en la posición correcta
+    // mientras el GPS en vivo converge, evitando el salto desde DEFAULT_REGION.
+    useEffect(() => {
+        loadLastLocation().then((cached) => {
+            if (cached && !hasCenteredOnGpsRef.current) {
+                setCurrentLocation(cached);
+                // Pre-centra el mapa en la última posición conocida SIN animación
+                // (ya estamos en la posición correcta desde el primer frame)
+                mapRef.current?.animateToRegion(
+                    {
+                        latitude: cached.latitude,
+                        longitude: cached.longitude,
+                        latitudeDelta: 0.03,
+                        longitudeDelta: 0.03,
+                    },
+                    0,
+                );
+            }
+        });
+    }, []);
+
     useEffect(() => {
         (async () => {
             const { granted, denied } = await requestLocationPermission();
@@ -59,65 +100,100 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
         })();
     }, []);
 
-    const handleUserLocationChange = async (event: any) => {
-        const { latitude, longitude, heading, accuracy } = event.nativeEvent.coordinate;
+    const carIdRef = useRef(car?.id);
+    useEffect(() => {
+        carIdRef.current = car?.id;
+    }, [car?.id]);
 
-        // SCRUM-142: descartar lecturas GPS con precision mayor al umbral
-        if (accuracy != null && accuracy > GPS_ACCURACY_THRESHOLD_M) {
-            return;
-        }
+    useEffect(() => {
+        if (!hasLocationPermission) return;
 
-        const nextLocation = { latitude, longitude, heading };
-        setCurrentLocation(nextLocation);
+        // Configuración nativa de Geolocation para iOS/Android
+        Geolocation.setRNConfiguration({
+            skipPermissionRequests: false,
+            authorizationLevel: 'always',
+            locationProvider: 'auto'
+        });
 
-        if (!hasCenteredOnGpsRef.current) {
-            hasCenteredOnGpsRef.current = true;
-            mapRef.current?.animateToRegion(
-                {
-                    latitude,
-                    longitude,
-                    latitudeDelta: 0.03,
-                    longitudeDelta: 0.03,
-                },
-                0,
-            );
-        }
+        const watchId = Geolocation.watchPosition(
+            async (position) => {
+                const { latitude, longitude, heading, accuracy } = position.coords;
 
-        const now = Date.now();
-        if (!car || now - lastSyncRef.current < APP_CONFIG.LOCATION.THROTTLE_MS) return;
+                // SCRUM-142: descartar lecturas GPS con precision mayor al umbral
+                if (accuracy != null && accuracy > GPS_ACCURACY_THRESHOLD_M) {
+                    return;
+                }
 
-        const lastSynced = lastSyncedLocationRef.current;
-        if (lastSynced) {
-            const deltaKm = haversineDistanceKm(
-                lastSynced.latitude,
-                lastSynced.longitude,
-                nextLocation.latitude,
-                nextLocation.longitude,
-            );
-            const headingDelta = Math.abs((nextLocation.heading ?? 0) - (lastSynced.heading ?? 0));
-            if (deltaKm < APP_CONFIG.LOCATION.MIN_DELTA_METERS && headingDelta < APP_CONFIG.LOCATION.HEADING_MIN_DELTA_DEGREES) {
-                return;
+                const nextLocation = { latitude, longitude, heading };
+                setCurrentLocation(nextLocation);
+
+                // Persiste la ubicación actual para el próximo arranque (técnica Uber/DiDi)
+                saveLastLocation(nextLocation);
+
+                if (!hasCenteredOnGpsRef.current) {
+                    hasCenteredOnGpsRef.current = true;
+                    mapRef.current?.animateToRegion(
+                        {
+                            latitude,
+                            longitude,
+                            latitudeDelta: 0.03,
+                            longitudeDelta: 0.03,
+                        },
+                        0, // Snap instantly to location (no zoom-from-space animation)
+                    );
+                }
+
+                const now = Date.now();
+                const currentCarId = carIdRef.current;
+                
+                if (!currentCarId || now - lastSyncRef.current < APP_CONFIG.LOCATION.THROTTLE_MS) return;
+
+                const lastSynced = lastSyncedLocationRef.current;
+                if (lastSynced) {
+                    const deltaKm = haversineDistanceKm(
+                        lastSynced.latitude,
+                        lastSynced.longitude,
+                        nextLocation.latitude,
+                        nextLocation.longitude,
+                    );
+                    const headingDelta = Math.abs((nextLocation.heading ?? 0) - (lastSynced.heading ?? 0));
+                    if (deltaKm < APP_CONFIG.LOCATION.MIN_DELTA_METERS && headingDelta < APP_CONFIG.LOCATION.HEADING_MIN_DELTA_DEGREES) {
+                        return;
+                    }
+                }
+
+                lastSyncRef.current = now;
+
+                try {
+                    const updatedCar = await updateDriverCar({ id: currentCarId, latitude, longitude, heading });
+                    if (updatedCar) {
+                        setCar(updatedCar);
+                        lastSyncedLocationRef.current = nextLocation;
+                    }
+                } catch (error) {
+                    console.warn('Error updating car location (AppSync)', error);
+                }
+            },
+            (error) => {
+                console.warn('Geolocation Error:', error);
+            },
+            {
+                enableHighAccuracy: true,
+                distanceFilter: 5, // Notifica cambios mayores a 5 metros
+                interval: 5000,    // Android: update interval
+                fastestInterval: 2000,
             }
-        }
+        );
 
-        lastSyncRef.current = now;
-
-        try {
-            const updatedCar = await updateDriverCar({ id: car.id, latitude, longitude, heading });
-            if (updatedCar) {
-                setCar(updatedCar);
-                lastSyncedLocationRef.current = nextLocation;
-            }
-        } catch (error) {
-            console.warn('Error updating car location (AppSync)', error);
-        }
-    };
+        return () => {
+            Geolocation.clearWatch(watchId);
+        };
+    }, [hasLocationPermission]); // Depende solo de los permisos, usa Refs para lo demás
 
     return {
         currentLocation,
         hasLocationPermission,
         locationPermissionDenied, // SCRUM-141
-        handleUserLocationChange,
+        // handleUserLocationChange, // Removido, ahora es manejado internamente
     };
 }
-

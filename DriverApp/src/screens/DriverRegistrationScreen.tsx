@@ -9,7 +9,9 @@ import {
   ScrollView,
   TextInput,
   Alert,
+  Animated,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { launchImageLibrary } from 'react-native-image-picker';
@@ -18,26 +20,29 @@ import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
+import { TIER_MOCK_DATA } from '../constants/driverConstants';
 
-const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; }> = {
-  DELUXE: { label: 'Go Deluxe', desc: 'Viajes premium' },
-  DELUXE_BLACK: { label: 'Go Black', desc: 'Autos de lujo' },
-  DELUXE_SUV: { label: 'Go SUV', desc: 'Vehículos espaciosos' }
-};
 
 export default function DriverRegistrationScreen() {
   const insets = useSafeAreaInsets();
   
-  const { setDriverAccount } = useDriverStore();
+  const { driverAccount, setDriverAccount } = useDriverStore();
   const { authUser, setAuthUser } = useAuthStore();
 
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Validaciones con RegEx
+  const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
+  const regexPhone = /^\d{10}$/;
+  const regexCurp = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
+  const regexYear = /^(19|20)\d{2}$/;
+  const regexPlate = /^[A-Z0-9-]{6,10}$/;
+
   // Step 1: Phone
   const [cellphone, setCellphone] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const isStep1Valid = cellphone.length >= 10 && acceptedTerms;
+  const isStep1Valid = regexPhone.test(cellphone) && acceptedTerms;
 
   // Step 2: Datos de la persona
   const [lastName, setLastName] = useState('');
@@ -46,10 +51,10 @@ export default function DriverRegistrationScreen() {
   const [curp, setCurp] = useState('');
 
   const isStep2Valid =
-    Boolean(lastName.trim()) &&
-    Boolean(firstName.trim()) &&
-    Boolean(city.trim()) &&
-    Boolean(curp.trim());
+    regexName.test(lastName.trim()) &&
+    regexName.test(firstName.trim()) &&
+    city.trim().length > 2 &&
+    regexCurp.test(curp.trim().toUpperCase());
 
   // Step 3: Datos del vehículo
   const [vehicleBrand, setVehicleBrand] = useState('');
@@ -57,36 +62,123 @@ export default function DriverRegistrationScreen() {
   const [vehicleYear, setVehicleYear] = useState('');
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [licenseNumberText, setLicenseNumberText] = useState('');
-  const selectedTierKey: VehicleTier = 'DELUXE';
+  const [autoColor, setAutoColor] = useState('');
+  const [selectedTier, setSelectedTier] = useState<VehicleTier>('LITE');
 
   const isStep3Valid =
-    Boolean(vehicleBrand.trim()) &&
-    Boolean(vehicleModel.trim()) &&
-    Boolean(vehicleYear.trim()) &&
-    Boolean(vehiclePlate.trim()) &&
-    Boolean(licenseNumberText.trim());
+    vehicleBrand.trim().length >= 2 &&
+    vehicleModel.trim().length >= 2 &&
+    regexYear.test(vehicleYear) &&
+    regexPlate.test(vehiclePlate.trim().toUpperCase()) &&
+    licenseNumberText.trim().length >= 5 &&
+    regexName.test(autoColor.trim()); // Validar color aquí
 
   // Step 4: Documents
   const [inePhotoUri, setInePhotoUri] = useState('');
-  const [autoColor, setAutoColor] = useState('');
   const [licensePhotoUri, setLicensePhotoUri] = useState('');
   const [profilePhotoUri, setProfilePhotoUri] = useState('');
   const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
 
   const uploadedDocsCount = [
     inePhotoUri,
-    autoColor,
     licensePhotoUri,
     profilePhotoUri,
     circulationCardPhotoUri,
   ].filter(x => x.trim().length > 0).length;
   
-  const isStep4Valid = uploadedDocsCount === 5;
+  const isStep4Valid = !!selectedTier;
+  
+  const isStep5Valid = uploadedDocsCount === 4;
 
   // Navigation
   const handleNext = () => setStep(step + 1);
   const handleBack = () => { if (step > 1) setStep(step - 1); };
   const handleExit = () => setAuthUser(null);
+
+  // Autoguardado y Carga de datos
+  React.useEffect(() => {
+    const loadSavedData = async () => {
+      try {
+        const saved = await AsyncStorage.getItem('@registration_draft');
+        let localData = saved ? JSON.parse(saved) : null;
+        
+        console.log('[Registration] Cargando datos. Status:', driverAccount?.status);
+
+        // REGLA DE ORO (Estilo Uber/Didi): 
+        // Si estamos RECHAZADOS, la verdad absoluta es lo que diga AWS (driverAccount).
+        if (driverAccount?.status === 'REJECTED') {
+          console.log('[Registration] Modo CORRECCIÓN: Usando datos de AWS.');
+          setCellphone(driverAccount.phone?.replace('+52', '') || '');
+          setLastName(driverAccount.lastName || '');
+          setFirstName(driverAccount.firstName || '');
+          setCity(driverAccount.city || '');
+          setCurp(driverAccount.curp || '');
+          
+          setVehicleBrand(driverAccount.vehicleBrand || '');
+          setVehicleModel(driverAccount.vehicleModel || '');
+          setVehicleYear(driverAccount.vehicleYear || '');
+          setAutoColor(driverAccount.autoColor || '');
+          setLicenseNumberText(driverAccount.licenseNumberText || '');
+          
+          setVehiclePlate(driverAccount.vehiclePlate || '');
+          
+          // RE-CARGA DE DOCUMENTOS: Si ya existen en AWS, los ponemos en el estado
+          if (driverAccount.documents?.profilePhotoUri) setProfilePhotoUri(driverAccount.documents.profilePhotoUri);
+          if (driverAccount.documents?.licensePhotoUri) setLicensePhotoUri(driverAccount.documents.licensePhotoUri);
+          if (driverAccount.documents?.inePhotoUri) setInePhotoUri(driverAccount.documents.inePhotoUri);
+          if (driverAccount.documents?.circulationCardPhotoUri) setCirculationCardPhotoUri(driverAccount.documents.circulationCardPhotoUri);
+          
+          if (driverAccount.vehicleTier) setSelectedTier(driverAccount.vehicleTier);
+          
+          if (localData?.autoColor) setAutoColor(localData.autoColor);
+          if (localData?.licenseNumberText) setLicenseNumberText(localData.licenseNumberText);
+          
+          return; // Salimos, ya llenamos con AWS
+        }
+
+        // Si no estamos rechazados, usamos el borrador normal (flujo de registro inicial)
+        if (localData) {
+          setCellphone(localData.cellphone || '');
+          setLastName(localData.lastName || '');
+          setFirstName(localData.firstName || '');
+          setCity(localData.city || '');
+          setCurp(localData.curp || '');
+          setVehicleBrand(localData.vehicleBrand || '');
+          setVehicleModel(localData.vehicleModel || '');
+          setVehicleYear(localData.vehicleYear || '');
+          setVehiclePlate(localData.vehiclePlate || '');
+          setLicenseNumberText(localData.licenseNumberText || '');
+          setAutoColor(localData.autoColor || '');
+          
+          if (localData.step) setStep(localData.step);
+        }
+      } catch (e) {
+        console.error('[Registration] Error loading data:', e);
+      }
+    };
+    loadSavedData();
+  }, [driverAccount]);
+
+  React.useEffect(() => {
+    const saveData = async () => {
+      const draft = {
+        cellphone, lastName, firstName, city, curp,
+        vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
+        licenseNumberText, autoColor, inePhotoUri,
+        licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
+        step
+      };
+      await AsyncStorage.setItem('@registration_draft', JSON.stringify(draft));
+    };
+    saveData();
+  }, [
+    cellphone, lastName, firstName, city, curp,
+    vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
+    licenseNumberText, autoColor, inePhotoUri,
+    licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
+    selectedTier,
+    step
+  ]);
 
   const pickDocumentImage = async (field: 'ine' | 'license' | 'profile' | 'circulation') => {
     const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
@@ -101,7 +193,7 @@ export default function DriverRegistrationScreen() {
   };
 
   const submitRegistration = async () => {
-    if (!authUser || !isStep4Valid) return;
+    if (!authUser || !isStep5Valid) return;
     setIsSubmitting(true);
     try {
       const account: DriverAccount = {
@@ -112,32 +204,42 @@ export default function DriverRegistrationScreen() {
         city: city.trim(),
         curp: curp.trim(),
         serviceType: 'AUTO',
-        vehicleModel: `${vehicleBrand.trim()} ${vehicleModel.trim()} ${vehicleYear.trim()}`,
+        vehicleBrand: vehicleBrand.trim(),
+        vehicleModel: vehicleModel.trim(),
+        vehicleYear: vehicleYear.trim(),
         vehiclePlate: vehiclePlate.trim(),
-        vehicleTier: selectedTierKey,
-        earningsMultiplier: 1.0,
+        vehicleTier: selectedTier,
+        licenseNumberText: licenseNumberText.trim(),
+        autoColor: autoColor.trim(),
+        earningsMultiplier: TIER_MOCK_DATA[selectedTier].multiplier,
         documents: {
           profilePhotoUri,
           licensePhotoUri,
+          inePhotoUri,
           circulationCardPhotoUri,
         },
         createdAt: new Date().toISOString(),
         status: 'PENDING_APPROVAL',
       };
 
-      // Registrar en AppSync (godeluxe-dev) — crea User + Provider + AdminNotification
-      await submitProviderOnboarding(authUser, account);
+      // 1. Subir archivos a S3 si es necesario
+      const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account);
 
-      // Conductor registrado → queda en revisión hasta que admin apruebe
-      const finalPayload = { ...account, status: 'PENDING_APPROVAL' } as DriverAccount;
+      // 2. Registrar/Actualizar en AppSync
+      await submitProviderOnboarding(authUser, accountWithS3Links);
+
+      // Limpiar borrador tras éxito
+      await AsyncStorage.removeItem('@registration_draft');
+      
+      const finalPayload = { ...accountWithS3Links, status: 'PENDING_APPROVAL' } as DriverAccount;
       setDriverAccount(finalPayload);
-      // Guardar sesión para que persista tras reiniciar la app
-      import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) => {
-        AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload)).catch(() => {});
-      });
+      
+      await AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
+      
     } catch (e: any) {
-      console.warn('Registro AppSync Error:', e);
-      Alert.alert('Error', e.message || 'Error en el proceso de registro.');
+      console.error('[Registration] Error:', e);
+      const gqlError = e.errors?.[0]?.message || e.message || 'Error de conexión';
+      Alert.alert('Error de Registro', gqlError);
     } finally {
       setIsSubmitting(false);
     }
@@ -164,10 +266,30 @@ export default function DriverRegistrationScreen() {
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <TopHeader />
+      
+      {/* ── Barra de Progreso VIP ────────────────── */}
+      <View style={styles.progressContainer}>
+        <View style={styles.progressTrack}>
+          <Animated.View style={[styles.progressBar, { width: `${(step / 5) * 100}%` }]} />
+        </View>
+        <Text style={styles.progressText}>Paso {step} de 5</Text>
+      </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           
+          {driverAccount?.status === 'REJECTED' && (
+            <View style={styles.rejectionBanner}>
+              <Icon name="alert-circle" size={24} color="#FF3B30" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rejectionTitle}>Documentos rechazados</Text>
+                <Text style={styles.rejectionText}>
+                  {driverAccount.rejectionReason || 'Por favor revisa tus documentos y vuelve a intentarlo.'}
+                </Text>
+              </View>
+            </View>
+          )}
+
           {step === 1 && (
             <View style={styles.stepBlock}>
               <Text style={styles.mainTitle}>Ingresa tu celular</Text>
@@ -220,7 +342,15 @@ export default function DriverRegistrationScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>CURP</Text>
-                <TextInput style={styles.cleanInput} value={curp} onChangeText={setCurp} autoCapitalize="characters" />
+                <TextInput 
+                  style={styles.cleanInput} 
+                  value={curp} 
+                  onChangeText={(txt) => setCurp(txt.toUpperCase())} 
+                  autoCapitalize="characters" 
+                  maxLength={18}
+                  placeholder="ABCD123456HXXXXX00"
+                  placeholderTextColor="#C7C7CC"
+                />
                 <Text style={styles.linkText}>Para encontrar tu CURP da click en la siguiente liga</Text>
               </View>
 
@@ -247,7 +377,12 @@ export default function DriverRegistrationScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Placas</Text>
-                <TextInput style={styles.cleanInput} value={vehiclePlate} onChangeText={setVehiclePlate} autoCapitalize="characters" />
+                <TextInput 
+                  style={styles.cleanInput} 
+                  value={vehiclePlate} 
+                  onChangeText={(txt) => setVehiclePlate(txt.toUpperCase())} 
+                  autoCapitalize="characters" 
+                />
               </View>
 
               <View style={styles.inputGroup}>
@@ -255,16 +390,67 @@ export default function DriverRegistrationScreen() {
                 <TextInput style={styles.cleanInput} value={licenseNumberText} onChangeText={setLicenseNumberText} autoCapitalize="characters" />
               </View>
 
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Color del auto</Text>
+                <TextInput style={styles.cleanInput} value={autoColor} onChangeText={setAutoColor} placeholder="Ej: Negro" placeholderTextColor="#C7C7CC" />
+              </View>
+
             </View>
           )}
 
           {step === 4 && (
             <View style={styles.stepBlock}>
+              <Text style={styles.mainTitle}>Elige tu categoría</Text>
+              <Text style={styles.stepDesc}>Selecciona el tipo de servicio que ofrecerás con tu vehículo.</Text>
+
+              <View style={styles.tierList}>
+                {(Object.keys(TIER_MOCK_DATA) as VehicleTier[]).map((key) => {
+                  const item = TIER_MOCK_DATA[key];
+                  const isActive = selectedTier === key;
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[
+                        styles.tierCard, 
+                        isActive && styles.tierCardActive,
+                        isActive && { borderColor: item.color }
+                      ]}
+                      onPress={() => setSelectedTier(key)}
+                      activeOpacity={0.8}
+                    >
+                      <View style={[styles.tierIconBox, { backgroundColor: isActive ? item.color : '#F3F4F6' }]}>
+                        <Icon name={item.icon} size={26} color={isActive ? '#FFFFFF' : '#8E8E93'} />
+                      </View>
+                      
+                      <View style={styles.tierInfo}>
+                        <View style={styles.tierHeaderRow}>
+                          <Text style={[styles.tierLabel, isActive && { color: item.color }]}>{item.label}</Text>
+                          {item.multiplier > 1 && (
+                             <View style={[styles.multiplierBadge, { backgroundColor: isActive ? item.color : '#E8F5E9' }]}>
+                               <Text style={[styles.multiplierText, isActive && { color: '#FFF' }]}>+{Math.round((item.multiplier - 1) * 100)}% ganancia</Text>
+                             </View>
+                          )}
+                        </View>
+                        <Text style={styles.tierDesc}>{item.desc}</Text>
+                      </View>
+
+                      <View style={[styles.radio, isActive && { borderColor: item.color }]}>
+                        {isActive && <View style={[styles.radioInner, { backgroundColor: item.color }]} />}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {step === 5 && (
+            <View style={styles.stepBlock}>
               <View style={styles.docHeaderTitleRow}>
                  <Text style={styles.docMainTitle}>Documentos requeridos</Text>
                  <View style={{ flex: 1, minWidth: 10 }} />
                  <Text style={styles.docCounterText}>
-                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 5 archivos
+                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 4 archivos
                  </Text>
               </View>
 
@@ -276,15 +462,6 @@ export default function DriverRegistrationScreen() {
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
               </TouchableOpacity>
-
-              <View style={styles.docItemRow}>
-                <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
-                <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>Color del auto</Text>
-                  <TextInput style={styles.inlineColorInput} placeholder="Escribe el color" placeholderTextColor="#C7C7CC" value={autoColor} onChangeText={setAutoColor} />
-                </View>
-                {!autoColor && <Text style={styles.docItemPending}>Agregar {'>'}</Text>}
-              </View>
 
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('license')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
@@ -337,13 +514,25 @@ export default function DriverRegistrationScreen() {
 
         {step === 3 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep3Valid && styles.disabledBtn]} disabled={!isStep3Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]}>Finalizar</Text>
+            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
           </TouchableOpacity>
         )}
 
         {step === 4 && (
-          <TouchableOpacity style={[styles.mainBtn, (!isStep4Valid || isSubmitting) && styles.disabledBtn]} disabled={!isStep4Valid || isSubmitting} onPress={submitRegistration}>
-            <Text style={[styles.mainBtnText, (!isStep4Valid || isSubmitting) && styles.disabledBtnText]}>Siguiente Paso</Text>
+          <TouchableOpacity style={[styles.mainBtn, !isStep4Valid && styles.disabledBtn]} disabled={!isStep4Valid} onPress={handleNext}>
+            <Text style={[styles.mainBtnText, !isStep4Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
+          </TouchableOpacity>
+        )}
+
+        {step === 5 && (
+          <TouchableOpacity 
+            style={[styles.mainBtn, (!isStep5Valid || isSubmitting) && styles.disabledBtn]} 
+            disabled={!isStep5Valid || isSubmitting} 
+            onPress={submitRegistration}
+          >
+            <Text style={[styles.mainBtnText, (!isStep5Valid || isSubmitting) && styles.disabledBtnText]}>
+              {isSubmitting ? 'Subiendo documentos...' : 'Finalizar Registro'}
+            </Text>
           </TouchableOpacity>
         )}
       </View>
@@ -385,6 +574,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
   },
   
+  rejectionBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF5F5',
+    padding: 16,
+    marginHorizontal: 24,
+    marginBottom: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FFE5E5',
+    gap: 12,
+    alignItems: 'center',
+  },
+  rejectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FF3B30',
+    marginBottom: 2,
+  },
+  rejectionText: {
+    fontSize: 13,
+    color: '#636366',
+    lineHeight: 18,
+  },
+
   mainTitle: { fontSize: 26, fontWeight: '700', color: '#1C1C1E', marginBottom: 32 },
   phoneInputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 12, marginBottom: 24 },
   countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, marginRight: 16, gap: 6 },
@@ -417,22 +630,113 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
+  stepDesc: {
+    fontSize: 14,
+    color: '#636366',
+    marginBottom: 24,
+    lineHeight: 20,
+  },
+  tierList: {
+    gap: 12,
+    marginBottom: 32,
+  },
   tierCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E5E5EA',
+    padding: 20,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: '#F3F4F6',
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 12,
+    elevation: 3,
   },
   tierCardActive: {
-    backgroundColor: '#FAFAFA',
+    backgroundColor: '#FFFFFF',
+    shadowOpacity: 0.1,
+    shadowRadius: 15,
+    elevation: 6,
   },
-  tierTitle: {
-    fontSize: 18,
+  progressContainer: {
+    paddingHorizontal: 24,
+    paddingTop: 8,
+    paddingBottom: 16,
+  },
+  progressTrack: {
+    height: 6,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 3,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  progressBar: {
+    height: '100%',
+    backgroundColor: '#1C1C1E',
+    borderRadius: 3,
+  },
+  progressText: {
+    fontSize: 12,
+    color: '#8E8E93',
+    fontWeight: '600',
+    textAlign: 'right',
+  },
+  tierIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+  },
+  tierIconBoxActive: {
+    backgroundColor: '#1C1C1E',
+  },
+  tierInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  tierHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  tierLabel: {
+    fontSize: 17,
+    fontWeight: '700',
     color: '#1C1C1E',
   },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#C7C7CC', alignItems: 'center', justifyContent: 'center' },
+  multiplierBadge: {
+    backgroundColor: '#E8F5E9',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  multiplierText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#2E7D32',
+    textTransform: 'uppercase',
+  },
+  tierDesc: {
+    fontSize: 13,
+    color: '#636366',
+    lineHeight: 18,
+  },
+  radio: { 
+    width: 22, 
+    height: 22, 
+    borderRadius: 11, 
+    borderWidth: 2, 
+    borderColor: '#C7C7CC', 
+    alignItems: 'center', 
+    justifyContent: 'center' 
+  },
   radioActive: { borderColor: '#1C1C1E' },
   radioInner: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#1C1C1E' },
 

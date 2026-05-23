@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ActivityIndicator } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { 
+    View, 
+    Text, 
+    StyleSheet, 
+    SafeAreaView, 
+    TouchableOpacity, 
+    ActivityIndicator,
+    Animated,
+    Easing
+} from 'react-native';
+import { saveSecureData } from '../utils/secureStorage';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { fetchProviderStatus } from '../services/providerOnboardingService';
+import { fetchProviderStatus, fetchFullProviderAccount } from '../services/providerOnboardingService';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -17,18 +26,29 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
     const { authUser } = useAuthStore();
     const { driverAccount, setDriverAccount } = useDriverStore();
     const [checking, setChecking] = useState(false);
-    const [lastChecked, setLastChecked] = useState<string | null>(null);
+    
+    // Animación de pulso para el icono
+    const pulseAnim = React.useRef(new Animated.Value(1)).current;
 
-    /**
-     * Consulta el backend REST para ver si el conductor fue aprobado.
-     * El backend retorna el conductor con su status actual.
-     * Si status existe y no es OFFLINE → el admin ya actualizó el perfil → conductor aprobado.
-     * 
-     * NOTA: Hasta que el backend tenga un campo "approved" explícito,
-     * interpretamos que cualquier conductor que existe en el backend
-     * y no estaba antes en estado APPROVED, puede ser aprobado manualmente
-     * via PATCH /drivers/{driverId}/status con status: "APPROVED".
-     */
+    useEffect(() => {
+        Animated.loop(
+            Animated.sequence([
+                Animated.timing(pulseAnim, {
+                    toValue: 1.1,
+                    duration: 1500,
+                    easing: Easing.inOut(Easing.ease),
+                    useNativeDriver: true,
+                }),
+                Animated.timing(pulseAnim, {
+                    toValue: 1,
+                    duration: 1500,
+                    easing: Easing.inOut(Easing.ease),
+                    useNativeDriver: true,
+                }),
+            ])
+        ).start();
+    }, [pulseAnim]);
+
     const checkApprovalStatus = useCallback(async (manual = false) => {
         if (!authUser?.userId || !driverAccount) return;
         if (manual) setChecking(true);
@@ -36,26 +56,28 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
             // Consultar el status del Provider en AppSync (godeluxe-dev)
             const status = await fetchProviderStatus(authUser.userId);
 
-            if (status === 'APPROVED' && driverAccount.status !== 'APPROVED') {
-                const updatedAccount = { ...driverAccount, status: 'APPROVED' as const };
-                setDriverAccount(updatedAccount);
-                await AsyncStorage.setItem(
-                    `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
-                    JSON.stringify(updatedAccount),
-                ).catch(() => {});
-                console.log('[PendingVerification] ¡Conductor APROBADO vía AppSync! Activando shell...');
+            if (status && status !== driverAccount.status) {
+                console.log(`[PendingVerification] ¡Cambio detectado! Descargando perfil completo...`);
+                
+                // Descargar TODO el perfil, no solo el status
+                const fullAccount = await fetchFullProviderAccount(authUser.userId);
+                
+                if (fullAccount) {
+                    setDriverAccount(fullAccount);
+                    await saveSecureData(
+                        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+                        JSON.stringify(fullAccount)
+                    );
+                }
             }
-            setLastChecked(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         } catch (err) {
-            console.warn('[PendingVerification] Error al verificar estado AppSync:', err);
+            console.warn('[PendingVerification] Error:', err);
         } finally {
             if (manual) setChecking(false);
         }
     }, [authUser?.userId, driverAccount, setDriverAccount]);
 
-    // Comprobación inicial (ahorro estricto de costos, sin polling ni AppState)
     useEffect(() => {
-        // Primera comprobación al montar
         void checkApprovalStatus();
     }, [checkApprovalStatus]);
 
@@ -67,20 +89,20 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.content}>
-                <View style={styles.iconWrap}>
-                    <Icon name="clock-time-three-outline" size={64} color="#1C1C1E" />
-                </View>
-                <Text style={styles.title}>Validando Documentos</Text>
-                <Text style={styles.message}>
-                    Hemos recibido toda tu información exitosamente. Nuestro equipo administrativo está verificando tus documentos. Te notificaremos cuando tu cuenta esté aprobada para comenzar a conducir con GODELUX.
-                </Text>
-
-                <View style={styles.pollInfo}>
-                    <Icon name="refresh" size={13} color="#6B6B6B" />
-                    <Text style={styles.pollInfoText}>
-                        {lastChecked
-                            ? `Verificado a las ${lastChecked} · Actualización manual`
-                            : 'Verificando estado...'}
+                <View style={styles.card}>
+                    <Animated.View style={[styles.iconWrap, { transform: [{ scale: pulseAnim }] }]}>
+                        <Icon name="shield-search" size={70} color="#1C1C1E" />
+                    </Animated.View>
+                    
+                    <Text style={styles.title}>Validando Documentos</Text>
+                    <Text style={styles.message}>
+                        Hemos recibido tu información. Nuestro equipo está revisando tus documentos para asegurar la calidad de <Text style={{fontWeight: '700'}}>GODELUXE</Text>.
+                    </Text>
+                    
+                    <View style={styles.divider} />
+                    
+                    <Text style={styles.subMessage}>
+                        Te notificaremos en cuanto tu cuenta sea aprobada para comenzar a generar ganancias.
                     </Text>
                 </View>
 
@@ -88,26 +110,22 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                     style={[styles.refreshBtn, checking && styles.refreshBtnDisabled]}
                     onPress={handleManualRefresh}
                     disabled={checking}
-                    accessibilityRole="button"
-                    accessibilityLabel="Verificar estado de aprobación"
-                    accessibilityState={{ busy: checking }}
                 >
                     {checking ? (
                         <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                        <Text style={styles.refreshBtnText}>Verificar estado ahora</Text>
+                        <>
+                            <Icon name="refresh" size={20} color="#FFF" style={{ marginRight: 8 }} />
+                            <Text style={styles.refreshBtnText}>Verificar estado ahora</Text>
+                        </>
                     )}
                 </TouchableOpacity>
             </View>
 
-            <TouchableOpacity
-                style={styles.signOutBtn}
-                onPress={onSignOut}
-                accessibilityRole="button"
-                accessibilityLabel="Cerrar sesión"
-            >
+            <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
                 <Text style={styles.signOutBtnText}>Cerrar sesión</Text>
             </TouchableOpacity>
+
         </SafeAreaView>
     );
 }
@@ -115,62 +133,79 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#FFFFFF',
-        justifyContent: 'space-between',
+        backgroundColor: '#F8F9FB', // Fondo suave
         padding: 24,
     },
     content: {
         flex: 1,
-        alignItems: 'center',
         justifyContent: 'center',
+        alignItems: 'center',
+    },
+    card: {
+        backgroundColor: '#FFFFFF',
+        borderRadius: 24,
+        padding: 32,
+        alignItems: 'center',
+        width: '100%',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.05,
+        shadowRadius: 20,
+        elevation: 5,
+        marginBottom: 32,
     },
     iconWrap: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        backgroundColor: 'rgba(28, 28, 30, 0.05)',
+        width: 130,
+        height: 130,
+        borderRadius: 65,
+        backgroundColor: '#F0F2F5',
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: 32,
-        borderWidth: 1,
-        borderColor: 'rgba(28, 28, 30, 0.1)',
+        marginBottom: 24,
     },
     title: {
         color: '#1C1C1E',
-        fontSize: 28,
-        fontWeight: '700',
-        marginBottom: 16,
+        fontSize: 24,
+        fontWeight: '800',
+        marginBottom: 12,
         textAlign: 'center',
     },
     message: {
         color: '#636366',
-        fontSize: 16,
+        fontSize: 15,
         textAlign: 'center',
-        lineHeight: 24,
-        marginBottom: 24,
+        lineHeight: 22,
+        marginBottom: 20,
     },
-    pollInfo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        marginBottom: 24,
+    divider: {
+        width: '40%',
+        height: 1,
+        backgroundColor: '#E5E5EA',
+        marginBottom: 20,
     },
-    pollInfoText: {
+    subMessage: {
         color: '#8E8E93',
-        fontSize: 12,
+        fontSize: 13,
+        textAlign: 'center',
+        lineHeight: 18,
+        fontStyle: 'italic',
     },
     refreshBtn: {
         backgroundColor: '#1C1C1E',
-        paddingVertical: 14,
-        paddingHorizontal: 32,
-        borderRadius: 12,
+        flexDirection: 'row',
+        height: 56,
+        borderRadius: 16,
         width: '100%',
         alignItems: 'center',
-        minHeight: 50,
         justifyContent: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.1,
+        shadowRadius: 8,
+        elevation: 3,
     },
     refreshBtnDisabled: {
-        opacity: 0.6,
+        opacity: 0.7,
     },
     refreshBtnText: {
         color: '#FFFFFF',
@@ -182,7 +217,7 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     signOutBtnText: {
-        color: '#ef4444',
+        color: '#FF3B30',
         fontSize: 15,
         fontWeight: '600',
     },

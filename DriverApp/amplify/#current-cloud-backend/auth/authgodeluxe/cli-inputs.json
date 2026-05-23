@@ -1,6 +1,8 @@
 {
   "version": "1",
   "cognitoConfig": {
+    "identityPoolName": "authgodeluxe_identitypool_e666d06f",
+    "allowUnauthenticatedIdentities": false,
     "resourceNameTruncated": "godelu68a3bcac",
     "userPoolName": "authgodeluxe_userpool_68a3bcac",
     "autoVerifiedAttributes": [
@@ -29,7 +31,7 @@
     "userpoolClientSetAttributes": false,
     "sharedId": "68a3bcac",
     "resourceName": "authgodeluxe",
-    "authSelections": "userPoolOnly",
+    "authSelections": "identityPoolAndUserPool",
     "serviceName": "Cognito",
     "usernameAttributes": [
       "email"
@@ -41,6 +43,20 @@
     "thirdPartyAuth": false,
     "authProviders": [],
     "usernameCaseSensitive": false,
-    "useEnabledMfas": true
+    "useEnabledMfas": true,
+    "authRoleArn": {
+      "Fn::GetAtt": [
+        "AuthRole",
+        "Arn"
+      ]
+    },
+    "unauthRoleArn": {
+      "Fn::GetAtt": [
+        "UnauthRole",
+        "Arn"
+      ]
+    },
+    "breakCircularDependency": true,
+    "dependsOn": []
   }
-} 
+}

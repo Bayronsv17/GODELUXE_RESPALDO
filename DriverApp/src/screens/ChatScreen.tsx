@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
     View,
     Text,
@@ -14,142 +14,31 @@ import {
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { useTranslation } from 'react-i18next';
-import { client } from '../services/amplifyConfig';
-import { messagesByOrderId } from '../graphql/queries';
-import { createMessage } from '../graphql/mutations';
-import { onCreateMessage } from '../graphql/subscriptions';
-import { deriveKey, encryptMessage, decryptMessage } from '../services/chatCryptoService';
-import { translateMessage, clearTranslationCache } from '../services/translateService';
+import { useChatScreen } from '../hooks/useChatScreen';
+import { ChatMessage } from '../store/useChatStore';
 import { DriverAccount } from '../types';
-
-interface ChatMessage {
-    id: string;
-    senderId: string;
-    senderRole: string;
-    plainText: string;
-    createdAt: string;
-}
 
 interface Props {
     orderId: string;
     driver: DriverAccount;
-    /** Locale del pasajero para traducción (ej: 'en', 'fr'). Opcional. */
     passengerLocale?: string;
     onClose: () => void;
 }
 
 export default function ChatScreen({ orderId, driver, passengerLocale, onClose }: Props) {
-    const { i18n } = useTranslation();
-    const driverLocale = i18n.language ?? 'es';
-
-    const [messages, setMessages] = useState<ChatMessage[]>([]);
-    const [inputText, setInputText] = useState('');
-    const [sending, setSending] = useState(false);
-    const [loading, setLoading] = useState(true);
-    // Traducciones en memoria: messageId → texto traducido
-    const [translatedTexts, setTranslatedTexts] = useState<Record<string, string>>({});
-    // El conductor puede activar/desactivar la traducción
-    const [translationEnabled, setTranslationEnabled] = useState(
-        !!passengerLocale && passengerLocale !== driverLocale,
-    );
-    const flatListRef = useRef<FlatList>(null);
-    const aesKey = useRef(deriveKey(orderId)).current;
-
-    const decryptAndMap = useCallback(
-        (raw: any): ChatMessage => ({
-            id: raw.id,
-            senderId: raw.senderId,
-            senderRole: raw.senderRole,
-            plainText: decryptMessage(raw.content, raw.iv, aesKey),
-            createdAt: raw.createdAt,
-        }),
-        [aesKey],
-    );
-
-    // ── Load message history ──────────────────────────────────────────────
-    useEffect(() => {
-        const loadHistory = async () => {
-            try {
-                const { data }: any = await client.graphql({
-                    query: messagesByOrderId,
-                    variables: { orderId, limit: 100 },
-                });
-                const items: ChatMessage[] = (data?.messagesByOrderId?.items ?? []).map(decryptAndMap);
-                setMessages(items);
-            } catch (e) {
-                console.warn('ChatScreen: failed to load history', e);
-            } finally {
-                setLoading(false);
-            }
-        };
-        loadHistory();
-    }, [orderId, decryptAndMap]);
-
-    // ── Real-time subscription ────────────────────────────────────────────
-    useEffect(() => {
-        const sub = (client.graphql({
-            query: onCreateMessage,
-            variables: {
-                filter: { orderId: { eq: orderId } },
-            },
-        }) as any).subscribe({
-            next: ({ data }: any) => {
-                const raw = data?.onCreateMessage;
-                if (!raw) return;
-                const msg = decryptAndMap(raw);
-                setMessages(prev => {
-                    if (prev.find(m => m.id === msg.id)) return prev;
-                    return [...prev, msg];
-                });
-                // Traducir automáticamente si viene del pasajero y la traducción está activa
-                if (translationEnabled && msg.senderRole === 'PASSENGER' && passengerLocale) {
-                    translateMessage(msg.plainText, driverLocale, passengerLocale)
-                        .then(({ translated, wasTranslated }) => {
-                            if (wasTranslated) {
-                                setTranslatedTexts(prev => ({ ...prev, [msg.id]: translated }));
-                            }
-                        })
-                        .catch(() => {});
-                }
-                setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
-            },
-            error: (err: any) => console.warn('ChatScreen sub error', err),
-        });
-        return () => sub.unsubscribe();
-    }, [orderId, decryptAndMap, translationEnabled, passengerLocale, driverLocale]);
-
-    // Limpiar caché de traducciones al desmontar (fin del viaje)
-    useEffect(() => {
-        return () => clearTranslationCache();
-    }, []);
-
-    // ── Send message ──────────────────────────────────────────────────────
-    const handleSend = async () => {
-        const text = inputText.trim();
-        if (!text || sending) return;
-        setInputText('');
-        setSending(true);
-        try {
-            const { ciphertext, iv } = encryptMessage(text, aesKey);
-            await client.graphql({
-                query: createMessage,
-                variables: {
-                    input: {
-                        orderId,
-                        senderId: driver.userId,
-                        senderRole: 'DRIVER',
-                        content: ciphertext,
-                        iv,
-                    },
-                },
-            });
-        } catch (e) {
-            console.warn('ChatScreen: failed to send', e);
-        } finally {
-            setSending(false);
-        }
-    };
+    const {
+        cachedMessages,
+        inputText,
+        setInputText,
+        isSending,
+        isLoading,
+        translationEnabled,
+        setTranslationEnabled,
+        translatedTexts,
+        handleSend,
+        handleRetry,
+        flatListRef,
+    } = useChatScreen({ orderId, driver, passengerLocale });
 
     const isMyMessage = (msg: ChatMessage) => msg.senderId === driver.userId;
 
@@ -157,121 +46,117 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
         try {
             const d = new Date(iso);
             return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
-        } catch {
-            return '';
-        }
+        } catch { return ''; }
     };
+
+    const connColor = C.success;
+    const connLabel = 'En línea';
 
     const renderMessage = ({ item }: { item: ChatMessage }) => {
         const mine = isMyMessage(item);
         const translatedText = !mine && translationEnabled ? translatedTexts[item.id] : undefined;
-        const senderLabel = mine ? 'Tú' : 'Pasajero';
-        const timeLabel = formatTime(item.createdAt);
-        const a11yLabel = `${senderLabel}: ${item.plainText}${translatedText ? `. Traducción: ${translatedText}` : ''}. ${timeLabel}`;
+        
         return (
-            <View
-                style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}
-                accessible
-                accessibilityRole="text"
-                accessibilityLabel={a11yLabel}
-            >
+            <View style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}>
                 {!mine && (
-                    <View
-                        style={styles.avatarCircle}
-                        accessible={false}
-                        importantForAccessibility="no"
-                    >
+                    <View style={styles.avatarCircle}>
                         <Icon name="person" size={14} color={C.textMuted} />
                     </View>
                 )}
-                <View
-                    style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}
-                    accessible={false}
-                    importantForAccessibility="no-hide-descendants"
-                >
-                    <Text style={mine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
-                        {item.plainText}
-                    </Text>
-                    {/* Texto traducido debajo del original */}
-                    {translatedText && (
-                        <Text style={styles.translatedText}>
-                            🌐 {translatedText}
+                <View style={[styles.bubbleWrap, mine ? styles.bubbleWrapMine : styles.bubbleWrapTheirs]}>
+                    <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs, item.status === 'FAILED' && styles.bubbleFailed]}>
+                        <Text style={mine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
+                            {item.plainText}
                         </Text>
+                        {translatedText && (
+                            <Text style={styles.translatedText}>🌐 {translatedText}</Text>
+                        )}
+                        <View style={styles.metaRow}>
+                            <Text style={styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
+                            {mine && (
+                                <View style={styles.statusIcon}>
+                                    {item.status === 'PENDING' && (
+                                        <Icon name="time-outline" size={12} color="rgba(255,255,255,0.7)" />
+                                    )}
+                                    {(item.status === 'SENT' || !item.status) && (
+                                        <Icon name="checkmark-done" size={14} color="#FFFFFF" />
+                                    )}
+                                    {item.status === 'FAILED' && (
+                                        <Icon name="alert-circle" size={14} color="#FF3B30" />
+                                    )}
+                                </View>
+                            )}
+                        </View>
+                    </View>
+                    {mine && item.status === 'FAILED' && (
+                        <TouchableOpacity
+                            style={styles.retryBtn}
+                            onPress={() => handleRetry(item)}
+                            activeOpacity={0.7}
+                            accessibilityRole="button"
+                            accessibilityLabel="Reintentar envío de mensaje fallido"
+                        >
+                            <Icon name="refresh-outline" size={14} color="#FF3B30" />
+                            <Text style={styles.retryBtnText}>Reintentar</Text>
+                        </TouchableOpacity>
                     )}
-                    <Text style={styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
                 </View>
             </View>
         );
     };
 
     return (
-        <SafeAreaView style={styles.container} accessibilityRole="none">
-            {/* ── Header ── */}
-            <View style={styles.header} accessibilityRole="header">
-                <TouchableOpacity
-                    onPress={onClose}
-                    style={styles.closeBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cerrar chat"
-                    accessibilityHint="Regresa a la pantalla anterior"
-                >
+        <SafeAreaView style={styles.container}>
+            <View style={styles.header}>
+                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                     <Icon name="chevron-back" size={24} color={C.textPrimary} />
                 </TouchableOpacity>
-                <View style={styles.headerCenter} accessible accessibilityRole="header">
+
+                <View style={styles.headerCenter}>
                     <Text style={styles.headerTitle}>Chat del Viaje</Text>
-                    <View
-                        style={styles.encryptedBadge}
-                        accessible
-                        accessibilityLabel="Cifrado extremo a extremo AES-256"
-                    >
-                        <Icon name="lock-closed" size={10} color={C.success} importantForAccessibility="no" />
-                        <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
+                    <View style={styles.statusRow}>
+                        <View style={[styles.statusDot, { backgroundColor: connColor }]} />
+                        <Text style={[styles.statusText, { color: connColor }]}>{connLabel}</Text>
                     </View>
                 </View>
-                {/* Botón de traducción — se oculta si es el mismo idioma */}
+
                 <TouchableOpacity
                     style={[styles.translateBtn, translationEnabled && styles.translateBtnActive]}
                     onPress={() => setTranslationEnabled(v => !v)}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                     accessibilityLabel="Traducción automática"
-                    accessibilityHint="Activa o desactiva la traducción de mensajes del pasajero"
-                    accessibilityState={{ checked: translationEnabled }}
                 >
                     <Icon name="language" size={18} color={translationEnabled ? C.textOnGold : C.textPrimary} />
                 </TouchableOpacity>
             </View>
 
-            {/* ── Messages ── */}
-            {loading ? (
-                <View
-                    style={styles.loadingWrap}
-                    accessible
-                    accessibilityLabel="Cargando mensajes"
-                    accessibilityRole="progressbar"
-                >
-                    <ActivityIndicator size="small" color="#1C1C1E" />
+            <View style={styles.encryptedBar}>
+                <Icon name="lock-closed" size={10} color={C.success} />
+                <Text style={styles.encryptedBarText}>Cifrado AES-256 extremo a extremo</Text>
+            </View>
+
+            {isLoading ? (
+                <View style={styles.loadingWrap}>
+                    <ActivityIndicator size="small" color={C.textPrimary} />
+                    <Text style={styles.loadingText}>Cargando mensajes...</Text>
                 </View>
             ) : (
                 <FlatList
                     ref={flatListRef}
-                    data={messages}
+                    data={cachedMessages}
                     keyExtractor={item => item.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.messageList}
-                    accessibilityLabel="Lista de mensajes del chat"
                     ListEmptyComponent={
-                        <View
-                            style={styles.emptyWrap}
-                            accessible
-                            accessibilityLabel="Sin mensajes aún. Los mensajes están cifrados extremo a extremo y solo tú y el pasajero pueden leerlos."
-                        >
-                            <View style={styles.emptyIcon} importantForAccessibility="no">
+                        <View style={styles.emptyWrap}>
+                            <View style={styles.emptyIcon}>
                                 <Icon name="chatbubbles-outline" size={36} color={C.textMuted} />
                             </View>
                             <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
                             <Text style={styles.emptySubtitle}>
-                                Los mensajes están cifrados extremo a extremo.{'\n'}Solo tú y el pasajero pueden leerlos.
+                                Los mensajes están cifrados extremo a extremo.{'\n'}
+                                Solo tú y el pasajero pueden leerlos.
                             </Text>
                         </View>
                     }
@@ -279,7 +164,6 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                 />
             )}
 
-            {/* ── Input bar ── */}
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 keyboardVerticalOffset={0}
@@ -296,25 +180,23 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         returnKeyType="send"
                         onSubmitEditing={handleSend}
                         accessibilityLabel="Campo de mensaje"
-                        accessibilityHint="Escribe tu mensaje aquí y presiona enviar"
                     />
                     <TouchableOpacity
-                        style={[styles.sendBtn, (!inputText.trim() || sending) && styles.sendBtnDisabled]}
+                        style={[styles.sendBtn, (!inputText.trim() || isSending) && styles.sendBtnDisabled]}
                         onPress={handleSend}
                         activeOpacity={0.7}
-                        disabled={!inputText.trim() || sending}
+                        disabled={!inputText.trim() || isSending}
                         accessibilityRole="button"
                         accessibilityLabel="Enviar mensaje"
-                        accessibilityState={{ disabled: !inputText.trim() || sending }}
                     >
-                        {sending ? (
-                            <ActivityIndicator
-                                size="small"
-                                color={C.textOnGold}
-                                accessibilityLabel="Enviando mensaje"
-                            />
+                        {isSending ? (
+                            <ActivityIndicator size="small" color={C.textOnGold} />
                         ) : (
-                            <Icon name="send" size={20} color={(!inputText.trim() || sending) ? C.textMuted : C.textOnGold} importantForAccessibility="no" />
+                            <Icon
+                                name="send"
+                                size={20}
+                                color={(!inputText.trim() || isSending) ? C.textMuted : C.textOnGold}
+                            />
                         )}
                     </TouchableOpacity>
                 </View>
@@ -324,10 +206,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: C.bgSecondary,
-    },
+    container: { flex: 1, backgroundColor: C.bgSecondary },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -336,188 +215,97 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         borderBottomColor: C.border,
         paddingTop: 52,
-        paddingBottom: 16,
+        paddingBottom: 12,
         paddingHorizontal: 16,
     },
     closeBtn: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+        width: 40, height: 40, borderRadius: 20,
         backgroundColor: C.bgCardLight,
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'center', justifyContent: 'center',
     },
-    headerCenter: {
-        alignItems: 'center',
-    },
-    headerTitle: {
-        color: C.textPrimary,
-        ...T.h3,
-        marginBottom: 4,
-    },
-    encryptedBadge: {
+    headerCenter: { alignItems: 'center', flex: 1 },
+    headerTitle: { color: C.textPrimary, ...T.h3, marginBottom: 4 },
+    statusRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    statusDot: { width: 7, height: 7, borderRadius: 4 },
+    statusText: { fontSize: 11, fontWeight: '600' },
+    encryptedBar: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 4,
-        backgroundColor: 'rgba(52,199,89,0.1)',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 8,
-    },
-    encryptedBadgeText: {
-        color: C.success,
-        ...T.label,
-        fontSize: 10,
-        letterSpacing: 0.5,
-    },
-    loadingWrap: {
-        flex: 1,
-        alignItems: 'center',
         justifyContent: 'center',
+        gap: 5,
+        backgroundColor: 'rgba(52,199,89,0.07)',
+        paddingVertical: 5,
+        borderBottomWidth: 1,
+        borderBottomColor: 'rgba(52,199,89,0.12)',
     },
+    encryptedBarText: { color: C.success, fontSize: 10, fontWeight: '600', letterSpacing: 0.4 },
+    loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+    loadingText: { color: C.textSecond, fontSize: 13 },
     messageList: {
-        flexGrow: 1,
-        paddingHorizontal: 16,
-        paddingTop: 20,
-        paddingBottom: 16,
-        gap: 12,
+        flexGrow: 1, paddingHorizontal: 16,
+        paddingTop: 20, paddingBottom: 16, gap: 12,
     },
-    emptyWrap: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingTop: 80,
-    },
+    emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 80 },
     emptyIcon: {
-        width: 72,
-        height: 72,
-        borderRadius: 36,
+        width: 72, height: 72, borderRadius: 36,
         backgroundColor: C.bgCardLight,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 16,
+        alignItems: 'center', justifyContent: 'center', marginBottom: 16,
     },
-    emptyTitle: {
-        color: C.textPrimary,
-        fontSize: 18,
-        fontWeight: '700',
-        marginBottom: 8,
-    },
-    emptySubtitle: {
-        color: C.textSecond,
-        fontSize: 13,
-        textAlign: 'center',
-        lineHeight: 20,
-    },
-    bubbleRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 8,
-        marginBottom: 4,
-    },
-    bubbleRowRight: {
-        justifyContent: 'flex-end',
-    },
-    bubbleRowLeft: {
-        justifyContent: 'flex-start',
-    },
+    emptyTitle: { color: C.textPrimary, fontSize: 18, fontWeight: '700', marginBottom: 8 },
+    emptySubtitle: { color: C.textSecond, fontSize: 13, textAlign: 'center', lineHeight: 20 },
+    bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginBottom: 4 },
+    bubbleRowRight: { justifyContent: 'flex-end' },
+    bubbleRowLeft: { justifyContent: 'flex-start' },
     avatarCircle: {
-        width: 28,
-        height: 28,
-        borderRadius: 14,
+        width: 28, height: 28, borderRadius: 14,
         backgroundColor: C.bgCardLight,
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'center', justifyContent: 'center',
     },
-    bubble: {
-        maxWidth: '75%',
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 18,
-    },
-    bubbleMine: {
-        backgroundColor: C.gold,
-        borderBottomRightRadius: 4,
-    },
+    bubbleWrap: { maxWidth: '75%', alignItems: 'flex-end' },
+    bubbleWrapMine: { alignItems: 'flex-end' },
+    bubbleWrapTheirs: { alignItems: 'flex-start' },
+    bubble: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 18, width: '100%' },
+    bubbleMine: { backgroundColor: C.gold, borderBottomRightRadius: 4 },
     bubbleTheirs: {
-        backgroundColor: C.bgPrimary,
+        backgroundColor: '#F3F4F6',
         borderBottomLeftRadius: 4,
-        borderWidth: 1,
-        borderColor: C.border,
+        borderWidth: 1, borderColor: '#E5E5EA',
     },
-    bubbleTextMine: {
-        color: C.textOnGold,
-        fontSize: 15,
-        fontWeight: '500',
-        lineHeight: 21,
-    },
-    bubbleTextTheirs: {
-        color: C.textPrimary,
-        ...T.body,
-        lineHeight: 21,
-    },
-    bubbleTime: {
-        color: C.textMuted,
-        fontSize: 10,
-        fontWeight: '600',
-        marginTop: 4,
-        textAlign: 'right',
+    bubbleFailed: { borderWidth: 1, borderColor: '#FF3B30', backgroundColor: 'rgba(255,59,48,0.1)' },
+    bubbleTextMine: { color: '#FFFFFF', fontSize: 15, fontWeight: '500', lineHeight: 21 },
+    bubbleTextTheirs: { color: '#1C1C1E', fontSize: 15, lineHeight: 21 },
+    metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, marginTop: 4 },
+    bubbleTime: { color: '#8E8E93', fontSize: 10, fontWeight: '600', textAlign: 'right' },
+    statusIcon: { alignItems: 'center', justifyContent: 'center' },
+    retryBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingHorizontal: 4 },
+    retryBtnText: { color: '#FF3B30', fontSize: 11, fontWeight: '600' },
+    translatedText: {
+        color: '#48484A', fontSize: 13, fontStyle: 'italic',
+        marginTop: 6, lineHeight: 18,
+        borderTopWidth: 1, borderTopColor: 'rgba(0,0,0,0.05)', paddingTop: 6,
     },
     inputBar: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 12,
+        flexDirection: 'row', alignItems: 'flex-end', gap: 12,
+        paddingHorizontal: 16, paddingVertical: 12,
         backgroundColor: C.bgPrimary,
-        borderTopWidth: 1,
-        borderTopColor: C.border,
+        borderTopWidth: 1, borderTopColor: C.border,
     },
     input: {
-        flex: 1,
-        minHeight: 44,
-        maxHeight: 120,
-        backgroundColor: C.bgCardLight,
-        borderRadius: 22,
-        paddingHorizontal: 18,
-        paddingVertical: 12,
-        color: C.textPrimary,
-        ...T.body,
+        flex: 1, minHeight: 44, maxHeight: 120,
+        backgroundColor: C.bgCardLight, borderRadius: 22,
+        paddingHorizontal: 18, paddingVertical: 12,
+        color: C.textPrimary, ...T.body,
     },
     sendBtn: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
+        width: 44, height: 44, borderRadius: 22,
         backgroundColor: C.gold,
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'center', justifyContent: 'center',
     },
-    sendBtnDisabled: {
-        backgroundColor: C.bgCardLight,
-        shadowOpacity: 0,
-        elevation: 0,
-    },
-    // ── Traducción ──────────────────────────────────────────────────────────
+    sendBtnDisabled: { backgroundColor: C.bgCardLight, shadowOpacity: 0, elevation: 0 },
     translateBtn: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
+        width: 40, height: 40, borderRadius: 20,
         backgroundColor: C.bgCardLight,
-        alignItems: 'center',
-        justifyContent: 'center',
+        alignItems: 'center', justifyContent: 'center',
     },
-    translateBtnActive: {
-        backgroundColor: C.gold,
-    },
-    translatedText: {
-        color: '#636366',
-        fontSize: 12,
-        fontStyle: 'italic',
-        marginTop: 4,
-        lineHeight: 17,
-        borderTopWidth: 1,
-        borderTopColor: '#E5E5EA',
-        paddingTop: 4,
-    },
+    translateBtnActive: { backgroundColor: C.gold },
 });
-

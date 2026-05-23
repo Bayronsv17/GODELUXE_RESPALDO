@@ -31,13 +31,14 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
     }, []);
 
     const tip = order.tipAmount ?? 0;
-    const base = order.fareBase ?? fareTotal;
-    const distanceFare = order.fareDistance ?? 0;
+    const base = order.baseFare ?? order.fareTotal ?? fareTotal;
+    const multiplier = order.multiplierApplied ?? 1;
+    const adjustment = order.quoteAdjustment ?? 0;
 
     const stats = [
         { icon: 'navigate-outline', label: 'Distancia', value: `${distanceKm.toFixed(1)} km` },
         { icon: 'time-outline', label: 'Duración', value: `${Math.round(durationMin)} min` },
-        { icon: 'car-outline', label: 'Tipo', value: order.type ?? 'Estándar' },
+        { icon: 'car-outline', label: 'Versión', value: order.pricingVersion ?? 'v1.0' },
     ];
 
     return (
@@ -68,19 +69,50 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                         <Text style={styles.breakdownLabel}>Tarifa base</Text>
                         <Text style={styles.breakdownValue}>${base.toFixed(2)}</Text>
                     </View>
-                    {distanceFare > 0 && (
+                    {multiplier !== 1 && (
                         <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Por distancia</Text>
-                            <Text style={styles.breakdownValue}>${distanceFare.toFixed(2)}</Text>
+                            <Text style={styles.breakdownLabel}>Dinámica aplicada</Text>
+                            <Text style={[styles.breakdownValue, { color: C.gold }]}>x{multiplier}</Text>
+                        </View>
+                    )}
+                    {adjustment !== 0 && (
+                        <View style={styles.breakdownRow}>
+                            <Text style={styles.breakdownLabel}>Ajuste de tarifa</Text>
+                            <Text style={styles.breakdownValue}>${adjustment.toFixed(2)}</Text>
                         </View>
                     )}
                     {tip > 0 && (
                         <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>Propina</Text>
-                            <Text style={[styles.breakdownValue, { color: '#1C1C1E' }]}>${tip.toFixed(2)}</Text>
+                            <Text style={[styles.breakdownValue, { color: C.success }]}>${tip.toFixed(2)}</Text>
                         </View>
                     )}
                 </View>
+
+                {/* Calificación recibida del pasajero */}
+                {order.providerRating != null ? (
+                    <View style={styles.ratingReceivedCard}>
+                        <Text style={styles.ratingReceivedLabel}>EL PASAJERO TE CALIFICÓ</Text>
+                        <View style={styles.starsRow}>
+                            {[1, 2, 3, 4, 5].map(i => (
+                                <Icon
+                                    key={i}
+                                    name={i <= (order.providerRating ?? 0) ? 'star' : 'star-outline'}
+                                    size={24}
+                                    color={i <= (order.providerRating ?? 0) ? C.gold : '#C7C7CC'}
+                                />
+                            ))}
+                        </View>
+                        {order.providerComment ? (
+                            <Text style={styles.ratingComment}>"{order.providerComment}"</Text>
+                        ) : null}
+                    </View>
+                ) : (
+                    <View style={styles.ratingPendingCard}>
+                        <Icon name="time-outline" size={16} color="#8E8E93" />
+                        <Text style={styles.ratingPendingText}>El pasajero aún no te ha calificado</Text>
+                    </View>
+                )}
 
                 {/* Stats row */}
                 <View style={styles.statsRow}>
@@ -213,6 +245,46 @@ const styles = StyleSheet.create({
     statLabel: {
         color: '#636366',
         fontSize: 11,
+    },
+    ratingReceivedCard: {
+        width: '100%',
+        backgroundColor: 'rgba(212,175,55,0.06)',
+        borderRadius: 18,
+        padding: 16,
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 16,
+        borderWidth: 1,
+        borderColor: 'rgba(212,175,55,0.2)',
+    },
+    ratingReceivedLabel: {
+        color: '#8E8E93',
+        fontSize: 10,
+        fontWeight: '800',
+        letterSpacing: 1,
+    },
+    starsRow: {
+        flexDirection: 'row',
+        gap: 4,
+    },
+    ratingComment: {
+        color: '#636366',
+        fontSize: 13,
+        fontStyle: 'italic',
+        textAlign: 'center',
+        marginTop: 4,
+    },
+    ratingPendingCard: {
+        width: '100%',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        marginBottom: 16,
+    },
+    ratingPendingText: {
+        color: '#8E8E93',
+        fontSize: 12,
     },
     btn: {
         width: '100%',

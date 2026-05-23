@@ -97,6 +97,7 @@ const resources = {
         completeRide: 'COMPLETE {{rideType}}',
         online: "You're online",
         offline: "You're offline",
+        offlineModeBanner: 'Offline Mode',
         go: 'GO',
         end: 'END',
         nav: {
@@ -187,6 +188,7 @@ const resources = {
         completeRide: 'COMPLETAR {{rideType}}',
         online: 'Estás en línea',
         offline: 'Estás desconectado',
+        offlineModeBanner: 'Sin Conexión',
         go: 'IR',
         end: 'FIN',
         nav: {
@@ -277,6 +279,7 @@ const resources = {
         completeRide: 'FINALIZAR {{rideType}}',
         online: 'Você está online',
         offline: 'Você está offline',
+        offlineModeBanner: 'Modo Offline',
         go: 'IR',
         end: 'FIM',
         nav: {
@@ -367,6 +370,7 @@ const resources = {
         completeRide: 'TERMINER {{rideType}}',
         online: 'Vous êtes en ligne',
         offline: 'Vous êtes hors ligne',
+        offlineModeBanner: 'Mode Hors Ligne',
         go: 'GO',
         end: 'FIN',
         nav: {
@@ -457,6 +461,7 @@ const resources = {
         completeRide: 'FAHRT BEENDEN {{rideType}}',
         online: 'Du bist online',
         offline: 'Du bist offline',
+        offlineModeBanner: 'Offline-Modus',
         go: 'LOS',
         end: 'ENDE',
         nav: {

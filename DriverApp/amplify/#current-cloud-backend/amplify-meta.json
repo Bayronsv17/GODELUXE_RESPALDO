@@ -14,70 +14,91 @@
   },
   "api": {
     "godeluxe": {
-      "service": "AppSync",
-      "providerPlugin": "awscloudformation",
       "dependsOn": [],
       "output": {
         "authConfig": {
+          "additionalAuthenticationProviders": [],
           "defaultAuthentication": {
-            "authenticationType": "API_KEY",
             "apiKeyConfig": {
-              "apiKeyExpirationDays": 60,
               "apiKeyExpirationDate": "2026-04-13T14:48:32.231Z",
+              "apiKeyExpirationDays": 60,
               "description": ""
-            }
-          },
-          "additionalAuthenticationProviders": []
+            },
+            "authenticationType": "API_KEY"
+          }
         },
         "GraphQLAPIIdOutput": "ighbnatywjdc3jucff2n4suz7u",
         "GraphQLAPIEndpointOutput": "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql",
         "GraphQLAPIKeyOutput": "da2-wmrah4mvibgjjjkhjrepkqmp4e"
       },
+      "providerPlugin": "awscloudformation",
+      "service": "AppSync",
+      "lastPushTimeStamp": "2026-05-15T17:14:36.072Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/api/cloudformation-template.json",
         "logicalId": "apigodeluxe"
       },
-      "lastPushTimeStamp": "2026-02-26T17:28:01.379Z",
-      "lastPushDirHash": "mdfDjLnQfV9wBo4I7ZxeflylF00="
+      "lastPushDirHash": "+6XTpmbkOl+F7eZQyhxyyEDKUpI="
     }
   },
   "auth": {
     "authgodeluxe": {
-      "service": "Cognito",
-      "providerPlugin": "awscloudformation",
-      "dependsOn": [],
       "customAuth": false,
+      "dependsOn": [],
       "frontendAuthConfig": {
-        "socialProviders": [],
-        "usernameAttributes": [
-          "EMAIL"
-        ],
-        "signupAttributes": [
-          "EMAIL"
+        "mfaConfiguration": "OFF",
+        "mfaTypes": [
+          "SMS"
         ],
         "passwordProtectionSettings": {
           "passwordPolicyMinLength": 8,
           "passwordPolicyCharacters": []
         },
-        "mfaConfiguration": "OFF",
-        "mfaTypes": [
-          "SMS"
+        "signupAttributes": [
+          "EMAIL"
         ],
-        "verificationMechanisms": []
+        "socialProviders": [],
+        "usernameAttributes": [
+          "EMAIL"
+        ],
+        "verificationMechanisms": [
+          "EMAIL"
+        ]
       },
-      "providerMetadata": {
-        "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/auth/authgodeluxe-cloudformation-template.json",
-        "logicalId": "authauthgodeluxe"
-      },
-      "lastPushTimeStamp": "2026-02-26T17:28:02.163Z",
+      "providerPlugin": "awscloudformation",
+      "service": "Cognito",
       "output": {
         "UserPoolId": "us-east-1_AcM4iAdY4",
         "AppClientIDWeb": "vf43e1qv1sncte6vaeua7uifn",
         "AppClientID": "53tih9aae87ph8ftmgnmd5chja",
+        "IdentityPoolId": "us-east-1:8fe028e9-beb7-46c3-b492-757d3eed4d47",
         "UserPoolArn": "arn:aws:cognito-idp:us-east-1:699167785952:userpool/us-east-1_AcM4iAdY4",
+        "IdentityPoolName": "authgodeluxe_identitypool_e666d06f__dev",
         "UserPoolName": "authgodeluxe_userpool_68a3bcac"
       },
-      "lastPushDirHash": "HnXKcrfnXkxMh07UUYi3dkRPRT4="
+      "lastPushTimeStamp": "2026-05-15T17:14:35.122Z",
+      "providerMetadata": {
+        "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/auth/authgodeluxe-cloudformation-template.json",
+        "logicalId": "authauthgodeluxe"
+      },
+      "lastPushDirHash": "ToH8D5FFUeVPpth1VoFQ8uqdx4k="
+    }
+  },
+  "storage": {
+    "driverdocuments": {
+      "service": "S3",
+      "providerPlugin": "awscloudformation",
+      "dependsOn": [],
+      "lastPushTimeStamp": "2026-05-15T17:14:35.155Z",
+      "providerMetadata": {
+        "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/storage/cloudformation-template.json",
+        "logicalId": "storagedriverdocuments"
+      },
+      "output": {
+        "BucketName": "godeluxe048f98d0a48e49a39fdb719ef4f9173f0bce8-dev",
+        "Region": "us-east-1"
+      },
+      "lastPushDirHash": "TXlMKmeydIPWv39N11odCpHX2tY="
     }
   }
 }

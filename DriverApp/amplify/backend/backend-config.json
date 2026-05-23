@@ -19,24 +19,6 @@
       "service": "AppSync"
     }
   },
-  "storage": {
-    "driverdocs": {
-      "service": "S3",
-      "providerPlugin": "awscloudformation",
-      "dependsOn": [
-        {
-          "category": "auth",
-          "resourceName": "authgodeluxe",
-          "attributes": [
-            "UserPoolId",
-            "AppClientIDWeb",
-            "AppClientID",
-            "IdentityPoolId"
-          ]
-        }
-      ]
-    }
-  },
   "auth": {
     "authgodeluxe": {
       "customAuth": false,
@@ -121,6 +103,13 @@
           "resourceName": "driverdocs"
         }
       ]
+    }
+  },
+  "storage": {
+    "driverdocuments": {
+      "dependsOn": [],
+      "providerPlugin": "awscloudformation",
+      "service": "S3"
     }
   }
 }

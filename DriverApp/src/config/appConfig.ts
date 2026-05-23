@@ -12,7 +12,7 @@ export const APP_CONFIG = {
         /** Tiempo máximo de espera por petición (ms) */
         TIMEOUT_MS: 10000,
         /** Intervalo de reporte de posición al Redis/AppSync (ms) */
-        LOCATION_REPORT_INTERVAL_MS: 5000,
+        LOCATION_REPORT_INTERVAL_MS: 10000,
     },
     LOCATION: {
         DEFAULT_REGION: {
@@ -21,7 +21,7 @@ export const APP_CONFIG = {
             latitudeDelta: 0.04,
             longitudeDelta: 0.04,
         },
-        THROTTLE_MS: 8000,
+        THROTTLE_MS: 10000,
         MIN_DELTA_METERS: 0.03,
         HEADING_MIN_DELTA_DEGREES: 15,
         NEAR_THRESHOLD_KM: 0.2,
@@ -37,7 +37,5 @@ export const APP_CONFIG = {
     },
     ORDERS: {
         ALLOW_MANUAL_COMPLETE_WHEN_STARTED: true,
-        // Keep disabled in production; enables fake trips only for local demos.
-        ALLOW_SIMULATED_ORDERS: false,
     },
 };

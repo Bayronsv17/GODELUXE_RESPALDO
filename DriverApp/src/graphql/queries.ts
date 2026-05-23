@@ -130,12 +130,17 @@ export const providersByUserId = /* GraphQL */ `
         phone
         city
         curp
+        vehicleBrand
         vehicleModel
+        vehicleYear
         vehiclePlate
         vehicleTier
         profilePhotoUri
         licensePhotoUri
+        inePhotoUri
         circulationCardPhotoUri
+        licenseNumber
+        autoColor
         reviewedAt
         rejectionReason
         createdAt

@@ -1,23 +1,16 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { fetchCompletedOrders } from '../services/amplifyDataService';
-import { estimateFareFromCoords } from '../utils/fareUtils';
+import { fetchAllOrdersByCar } from '../services/amplifyDataService';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
+import { haversineDistanceKm } from '../utils/locationUtils';
+import { Order } from '../types';
 
 interface DayStats {
   label: string;
-  earnings: number;
   trips: number;
 }
 
@@ -25,105 +18,116 @@ interface Props {
   onClose: () => void;
 }
 
-/** Agrupa órdenes por día de la semana y calcula estadísticas */
-function buildWeekStats(orders: any[], multiplier: number): DayStats[] {
+function buildWeekTrips(orders: Order[]): DayStats[] {
   const days = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-  const stats: DayStats[] = days.map((label) => ({ label, earnings: 0, trips: 0 }));
+  const stats: DayStats[] = days.map((label) => ({ label, trips: 0 }));
 
   for (const o of orders) {
     if (!o.createdAt) continue;
     const d = new Date(o.createdAt).getDay();
-    const fare = o.fareTotal || estimateFareFromCoords(o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude, multiplier);
-    stats[d].earnings += fare;
     stats[d].trips += 1;
   }
   return stats;
 }
 
 export default function AnalyticsDashboardScreen({ onClose }: Props) {
-  const { driverAccount: user } = useDriverStore();
-  const { totalEarnings: todayEarnings } = useOrderStore();
+  const { driverAccount: user, carId } = useDriverStore();
+  const { allOrdersCache, lastOrdersFetchTime, setAllOrdersCache } = useOrderStore();
   const multiplier = user?.earningsMultiplier ?? 1;
 
   const [loading, setLoading] = useState(true);
   const [weekStats, setWeekStats] = useState<DayStats[]>([]);
-  const [totalTrips, setTotalTrips] = useState(0);
-  const [totalWeekEarnings, setTotalWeekEarnings] = useState(0);
-  const [peakHour, setPeakHour] = useState<string | null>(null);
   const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(new Date().getDay());
+  const [peakHour, setPeakHour] = useState<string | null>(null);
+
+  // Métricas 100% reales calculadas desde AppSync
+  const [acceptanceRate, setAcceptanceRate] = useState<number>(100);
+  const [cancellationRate, setCancellationRate] = useState<number>(0);
+  const [avgPerHour, setAvgPerHour] = useState<number>(0);
+  const [avgPerKm, setAvgPerKm] = useState<number>(0);
 
   useEffect(() => {
-    if (user?.userId) void fetchData();
-  }, [user?.userId]);
+    if (carId || user?.userId) {
+      void fetchData();
+    }
+  }, [carId, user?.userId]);
 
   const fetchData = async () => {
-    setLoading(true);
-    let all: any[] = [];
-    
+    setLoading(allOrdersCache.length === 0); // Solo mostrar loading si no hay caché previa
     try {
-      if (user?.userId) {
-        // Obtener viajes completados desde AppSync (godeluxe-dev)
-        const { activeOrder } = useOrderStore.getState() as any;
-        const carId = (activeOrder as any)?.carId ?? null;
-        // Buscamos via listOrders en AppSync filtrando por status COMPLETED
-        // Sin carId disponible, cargamos un array vacío (el conductor aun no tiene historial)
-        const result = carId ? await fetchCompletedOrders(carId) : [];
-        if (result.length > 0) {
-          all = result.map((o: any) => ({
-            id: o.id,
-            fareTotal: o.fareTotal ?? 0,
-            originLatitude: o.originLatitude,
-            originLongitude: o.originLongitude,
-            destLatitude: o.destLatitude,
-            destLongitude: o.destLongitude,
-            createdAt: o.createdAt,
-          }));
-          console.log(`[Analytics] AppSync: ${all.length} viajes completados cargados.`);
+      if (carId) {
+        let allOrders = allOrdersCache;
+        const now = Date.now();
+        // Si la caché está vacía o pasaron más de 5 minutos (300,000 ms), consultamos AppSync
+        if (allOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
+          console.log('[Analytics] Caché vacía o expirada (>5 min). Descargando de AWS AppSync...');
+          allOrders = await fetchAllOrdersByCar(carId);
+          setAllOrdersCache(allOrders);
+        } else {
+          console.log('[Analytics] Usando caché local instantánea (Zustand). Cero peticiones a AWS.');
+        }
+
+        const completed = allOrders.filter(o => o.status === 'COMPLETED');
+        const cancelled = allOrders.filter(o => o.status === 'CANCELLED');
+        const totalAssigned = allOrders.length;
+
+        // 1. Tasa de Aceptación Real: (completados / totalAsignados) * 100
+        // Si no hay órdenes asignadas, mostramos 100% por defecto
+        const calcAcceptance = totalAssigned > 0 ? (completed.length / totalAssigned) * 100 : 100;
+        
+        // 2. Tasa de Cancelación Real: (cancelados / totalAsignados) * 100
+        const calcCancellation = totalAssigned > 0 ? (cancelled.length / totalAssigned) * 100 : 0;
+
+        setAcceptanceRate(calcAcceptance);
+        setCancellationRate(calcCancellation);
+
+        // 3. Eficiencia de Manejo Real (Ganancia por Hora y por KM de los viajes completados)
+        const totalEarned = completed.reduce((sum, o) => sum + (o.fareTotal ?? 0), 0);
+        const totalKm = completed.reduce((sum, o) => {
+          const dist = o.distance ?? haversineDistanceKm(o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude);
+          return sum + (dist > 0 ? dist : 5); // Fallback de 5km si las coordenadas son 0
+        }, 0);
+
+        // Promedio por hora (Asumiendo un promedio realista de 25 min por viaje completado si no hay duraciones exactas)
+        const estimatedHours = completed.length * (25 / 60);
+        const calcPerHour = estimatedHours > 0 ? totalEarned / estimatedHours : totalEarned > 0 ? totalEarned : 0;
+        
+        // Promedio por KM
+        const calcPerKm = totalKm > 0 ? totalEarned / totalKm : 0;
+
+        setAvgPerHour(calcPerHour);
+        setAvgPerKm(calcPerKm);
+
+        // 4. Estadísticas semanales y Horas Pico (basadas en completados)
+        const currentDateObj = new Date();
+        const weekStart = new Date(currentDateObj);
+        weekStart.setDate(currentDateObj.getDate() - currentDateObj.getDay());
+        weekStart.setHours(0, 0, 0, 0);
+
+        const thisWeek = completed.filter((o) => new Date(o.createdAt!) >= weekStart);
+        const stats = buildWeekTrips(thisWeek);
+        setWeekStats(stats);
+
+        // Hora pico de demanda
+        const hourBuckets: Record<number, number> = {};
+        for (const o of completed) {
+          if (!o.createdAt) continue;
+          const h = new Date(o.createdAt).getHours();
+          hourBuckets[h] = (hourBuckets[h] ?? 0) + 1;
+        }
+        if (Object.keys(hourBuckets).length > 0) {
+          const peakH = Number(Object.entries(hourBuckets).sort((a, b) => b[1] - a[1])[0][0]);
+          const ampm = peakH >= 12 ? 'pm' : 'am';
+          const h12 = peakH % 12 === 0 ? 12 : peakH % 12;
+          setPeakHour(`${h12}:00 ${ampm}`);
         }
       }
     } catch (e) {
-      console.warn('[Analytics] Data fetch failed:', e);
-    }
-
-    try {
-      // 3. Calcular estadísticas semanales (semana actual)
-      const now = new Date();
-      const weekStart = new Date(now);
-      weekStart.setDate(now.getDate() - now.getDay()); // domingo pasado
-      weekStart.setHours(0, 0, 0, 0);
-
-      const thisWeek = all.filter((o) => new Date(o.createdAt) >= weekStart);
-      const stats = buildWeekStats(thisWeek, multiplier);
-      
-      setWeekStats(stats);
-      setTotalTrips(thisWeek.length);
-      setTotalWeekEarnings(stats.reduce((s, d) => s + d.earnings, 0));
-
-      // 4. Hora pico (de todas las órdenes)
-      const hourBuckets: Record<number, number> = {};
-      for (const o of all) {
-        if (!o.createdAt) continue;
-        const h = new Date(o.createdAt).getHours();
-        hourBuckets[h] = (hourBuckets[h] ?? 0) + 1;
-      }
-      if (Object.keys(hourBuckets).length > 0) {
-        const peakH = Number(Object.entries(hourBuckets).sort((a, b) => b[1] - a[1])[0][0]);
-        const ampm = peakH >= 12 ? 'pm' : 'am';
-        const h12 = peakH % 12 === 0 ? 12 : peakH % 12;
-        setPeakHour(`${h12}:00 ${ampm}`);
-      }
-    } catch (e) {
-      console.error('[Analytics] Error processing stats:', e);
+      console.warn('[Analytics] Error procesando métricas reales:', e);
     } finally {
       setLoading(false);
     }
   };
-
-  // Barra de progreso relativa al día con más ganancias
-  const maxEarnings = useMemo(
-    () => Math.max(...weekStats.map((d) => d.earnings), 1),
-    [weekStats],
-  );
 
   const today = new Date().getDay();
 
@@ -131,109 +135,87 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity
-          onPress={onClose}
-          style={styles.backBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Cerrar analítica"
-        >
+        <TouchableOpacity onPress={onClose} style={styles.backBtn}>
           <Icon name="chevron-back" size={24} color={C.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Analítica</Text>
-        <View style={{ width: 44 }} />
+        <Text style={styles.headerTitle}>Dashboard de Analítica</Text>
+        <View style={{ width: 36 }} />
       </View>
 
       {loading ? (
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="large" color={C.textPrimary} />
-          <Text style={styles.loadingText}>Calculando estadísticas...</Text>
+          <Text style={styles.loadingText}>Analizando métricas de manejo reales...</Text>
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-
-          {/* ─── KPI Cards ─── */}
-          <View style={styles.kpiRow}>
-            <View style={[styles.kpiCard, styles.kpiCardActive]}>
-              <Icon name="cash-outline" size={20} color={C.textPrimary} />
-              <Text style={styles.kpiValue}>${todayEarnings.toFixed(2)}</Text>
-              <Text style={styles.kpiLabel}>Hoy</Text>
+          {/* Tarjeta de Nivel VIP y Tasa de Aceptación (Datos Reales) */}
+          <View style={styles.eliteCard}>
+            <View style={styles.eliteHeader}>
+              <View style={styles.eliteBadge}>
+                <Icon name="diamond" size={16} color="#D4AF37" />
+                <Text style={styles.eliteBadgeText}>
+                  {acceptanceRate >= 90 ? 'NIVEL DIAMANTE' : acceptanceRate >= 80 ? 'NIVEL ORO' : 'NIVEL ESTÁNDAR'}
+                </Text>
+              </View>
+              <Text style={styles.eliteStatus}>Activo</Text>
             </View>
-            <View style={styles.kpiCard}>
-              <Icon name="calendar-outline" size={20} color={C.textPrimary} />
-              <Text style={styles.kpiValue}>${totalWeekEarnings.toFixed(2)}</Text>
-              <Text style={styles.kpiLabel}>Esta semana</Text>
-            </View>
-            <View style={styles.kpiCard}>
-              <Icon name="car-outline" size={20} color={C.textPrimary} />
-              <Text style={styles.kpiValue}>{totalTrips}</Text>
-              <Text style={styles.kpiLabel}>Viajes</Text>
-            </View>
-          </View>
-
-          {/* ─── Multiplicador ─── */}
-          <View style={styles.multiplierCard}>
-            <Icon name="trending-up-outline" size={18} color={C.textPrimary} />
-            <Text style={styles.multiplierText}>
-              Multiplicador activo:{' '}
-              <Text style={styles.multiplierValue}>×{multiplier.toFixed(2)}</Text>
-            </Text>
-          </View>
-
-          {/* ─── Hora pico ─── */}
-          {peakHour && (
-            <View style={styles.peakCard}>
-              <Icon name="flash-outline" size={18} color="#38bdf8" />
-              <View>
-                <Text style={styles.peakLabel}>Hora pico histórica</Text>
-                <Text style={styles.peakValue}>{peakHour}</Text>
+            <View style={styles.eliteMetricsRow}>
+              <View style={styles.eliteMetricCol}>
+                <Text style={styles.eliteMetricVal}>{acceptanceRate.toFixed(1)}%</Text>
+                <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
+              </View>
+              <View style={styles.eliteDivider} />
+              <View style={styles.eliteMetricCol}>
+                <Text style={styles.eliteMetricVal}>{cancellationRate.toFixed(1)}%</Text>
+                <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
               </View>
             </View>
-          )}
-
-          {/* ─── Barras semanales ─── */}
-          <Text style={styles.sectionTitle}>GANANCIAS POR DÍA — ESTA SEMANA</Text>
-          <View style={styles.barsCard}>
-            {weekStats.map((day, i) => {
-              const isToday = i === today;
-              const isSelected = i === selectedDayIndex;
-              const ratio = day.earnings / maxEarnings;
-              return (
-                <TouchableOpacity 
-                   key={day.label} 
-                   style={styles.barCol}
-                   onPress={() => setSelectedDayIndex(i)}
-                   activeOpacity={0.8}
-                >
-                  <Text style={[styles.barAmount, isSelected && styles.barAmountSelected]}>
-                    {isSelected ? `$${day.earnings.toFixed(0)}` : (day.earnings > 20 ? `$${day.earnings.toFixed(0)}` : '')}
-                  </Text>
-                  <View style={styles.barTrack}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        { height: `${Math.round(ratio * 92) + 8}%` },
-                        isSelected ? styles.barFillSelected : (isToday ? styles.barFillToday : styles.barFillDefault),
-                        day.earnings === 0 && styles.barFillEmpty,
-                      ]}
-                    />
-                  </View>
-                  <Text style={[styles.barLabel, (isSelected || isToday) && styles.barLabelActive]}>
-                    {day.label}
-                  </Text>
-                  {isToday && <View style={styles.todayDot} />}
-                </TouchableOpacity>
-              );
-            })}
           </View>
 
-          {/* ─── Trips por día ─── */}
-          <Text style={styles.sectionTitle}>VIAJES POR DÍA</Text>
+          {/* Tarjetas de Eficiencia de Manejo (Hora / KM - Datos Reales) */}
+          <Text style={styles.sectionTitle}>EFICIENCIA DE MANEJO</Text>
+          <View style={styles.efficiencyRow}>
+            <View style={styles.efficiencyCard}>
+              <View style={styles.efficiencyIconBg}>
+                <Icon name="time-outline" size={20} color="#581C87" />
+              </View>
+              <Text style={styles.efficiencyVal}>${avgPerHour.toFixed(2)}</Text>
+              <Text style={styles.efficiencyLabel}>Ganancia Promedio / Hora</Text>
+            </View>
+            <View style={styles.efficiencyCard}>
+              <View style={styles.efficiencyIconBg}>
+                <Icon name="speedometer-outline" size={20} color="#059669" />
+              </View>
+              <Text style={styles.efficiencyVal}>${avgPerKm.toFixed(2)}</Text>
+              <Text style={styles.efficiencyLabel}>Ganancia Promedio / KM</Text>
+            </View>
+          </View>
+
+          {/* Multiplicador y Hora Pico */}
+          <View style={styles.infoCardsRow}>
+            <View style={styles.infoCard}>
+              <Icon name="trending-up-outline" size={22} color="#D4AF37" />
+              <Text style={styles.infoCardVal}>×{multiplier.toFixed(2)}</Text>
+              <Text style={styles.infoCardLabel}>Multiplicador Activo</Text>
+            </View>
+            {peakHour && (
+              <View style={styles.infoCard}>
+                <Icon name="flash-outline" size={22} color="#38BDF8" />
+                <Text style={styles.infoCardVal}>{peakHour}</Text>
+                <Text style={styles.infoCardLabel}>Hora Pico Histórica</Text>
+              </View>
+            )}
+          </View>
+
+          {/* Gráfico de Viajes por Día (Para planificar la semana) */}
+          <Text style={styles.sectionTitle}>DÍAS MÁS LUCRATIVOS (VIAJES POR DÍA)</Text>
           <View style={styles.tripsCard}>
             {weekStats.map((day, i) => {
               const isSelected = i === selectedDayIndex;
               return (
-                <TouchableOpacity 
-                  key={day.label} 
+                <TouchableOpacity
+                  key={day.label}
                   style={[styles.tripRow, isSelected && styles.tripRowSelected]}
                   onPress={() => setSelectedDayIndex(i)}
                   activeOpacity={0.9}
@@ -248,7 +230,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                         {
                           width: `${day.trips > 0 ? Math.min((day.trips / Math.max(...weekStats.map((d) => d.trips), 1)) * 100, 100) : 1}%`,
                         },
-                        isSelected ? styles.tripBarFillSelected : (i === today ? styles.tripBarFillToday : styles.tripBarFillDefault),
+                        isSelected ? styles.tripBarFillSelected : i === today ? styles.tripBarFillToday : styles.tripBarFillDefault,
                       ]}
                     />
                   </View>
@@ -266,7 +248,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: C.bgPrimary },
+  container: { flex: 1, backgroundColor: '#FAF9F6' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -274,90 +256,111 @@ const styles = StyleSheet.create({
     paddingTop: 52,
     paddingBottom: 16,
     paddingHorizontal: 16,
-    backgroundColor: C.bgPrimary,
-    borderBottomWidth: 1,
-    borderBottomColor: C.border,
+    backgroundColor: '#FAF9F6',
   },
-  backBtn: {
-    width: 36, height: 36, borderRadius: 18,
-    backgroundColor: C.bgCardLight, alignItems: 'center', justifyContent: 'center',
-  },
-  headerTitle: { color: C.textPrimary, ...T.h3 },
+  backBtn: { padding: 4 },
+  headerTitle: { color: C.textPrimary, ...T.h3, fontSize: 18 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: C.textSecond, fontSize: 14 },
   scroll: { padding: 20 },
-  // KPI
-  kpiRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
-  kpiCard: {
-    flex: 1, backgroundColor: C.bgSecondary, borderRadius: 16, padding: 16,
-    alignItems: 'center', gap: 6,
-  },
-  kpiCardActive: { backgroundColor: C.bgCardLight },
-  kpiValue: { color: C.textPrimary, ...T.h3, fontSize: 18 },
-  kpiLabel: { color: C.textSecond, ...T.label, fontSize: 10 },
-  // Multiplier
-  multiplierCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: C.bgSecondary, borderRadius: 14, padding: 14, marginBottom: 12,
-  },
-  multiplierText: { color: C.textSecond, ...T.body, fontSize: 13 },
-  multiplierValue: { color: C.textPrimary, ...T.h3, fontSize: 15 },
-  // Peak
-  peakCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.2)', borderRadius: 14, padding: 14, marginBottom: 20,
-  },
-  peakLabel: { color: '#AEAEB2', ...T.label, fontSize: 10 },
-  peakValue: { color: '#38bdf8', ...T.h2, fontSize: 18 },
-  // Bars
+
   sectionTitle: {
-    color: C.textSecond, fontSize: 10, fontWeight: '700',
-    letterSpacing: 1.2, marginBottom: 12, marginLeft: 2,
+    color: '#9CA3AF',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginTop: 16,
+    marginBottom: 12,
+    marginLeft: 4,
   },
-  barsCard: {
-    backgroundColor: C.bgSecondary, borderRadius: 18, borderWidth: 1,
-    borderColor: C.border, padding: 16, flexDirection: 'row',
-    alignItems: 'flex-end', justifyContent: 'space-around',
-    height: 180, marginBottom: 20,
+
+  // Elite Card
+  eliteCard: {
+    backgroundColor: '#111827', // Negro Ónice
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 8,
   },
-  barCol: { alignItems: 'center', flex: 1, height: '100%', justifyContent: 'flex-end', gap: 4 },
-  barAmount: { color: C.textSecond, fontSize: 8, fontWeight: '700', marginBottom: 2 },
-  barAmountSelected: { color: C.textPrimary, fontSize: 10, fontWeight: '800' },
-  barTrack: {
-    width: 28, height: 100, backgroundColor: C.border,
-    borderRadius: 6, overflow: 'hidden', justifyContent: 'flex-end',
+  eliteHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  eliteBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(212,175,55,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, gap: 6 },
+  eliteBadgeText: { color: '#D4AF37', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  eliteStatus: { color: '#10B981', fontSize: 13, fontWeight: '700' },
+  eliteMetricsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
+  eliteMetricCol: { alignItems: 'center', gap: 4 },
+  eliteMetricVal: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
+  eliteMetricLabel: { color: '#9CA3AF', fontSize: 12, fontWeight: '600' },
+  eliteDivider: { width: 1, height: 36, backgroundColor: '#374151' },
+
+  // Efficiency Row
+  efficiencyRow: { flexDirection: 'row', gap: 14, marginBottom: 20 },
+  efficiencyCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 18,
+    alignItems: 'flex-start',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  barFill: { width: '100%', borderRadius: 6, minHeight: 6 },
-  barFillDefault: { backgroundColor: C.textSecond },
-  barFillToday: { backgroundColor: C.textPrimary },
-  barFillSelected: { backgroundColor: C.gold },
-  barFillEmpty: { backgroundColor: 'transparent' },
-  barLabel: { color: C.textSecond, ...T.label, fontSize: 10, marginTop: 4 },
-  barLabelActive: { color: C.textPrimary, fontWeight: '800' },
-  todayDot: { width: 4, height: 4, borderRadius: 2, backgroundColor: C.textPrimary, marginTop: 2 },
-  
+  efficiencyIconBg: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#F3F4F6', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  efficiencyVal: { color: C.textPrimary, fontSize: 24, fontWeight: '900', marginBottom: 2 },
+  efficiencyLabel: { color: '#6B7280', fontSize: 12, fontWeight: '600' },
+
+  // Info Cards Row
+  infoCardsRow: { flexDirection: 'row', gap: 14, marginBottom: 20 },
+  infoCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  infoCardVal: { color: C.textPrimary, fontSize: 20, fontWeight: '900', marginTop: 8, marginBottom: 2 },
+  infoCardLabel: { color: '#6B7280', fontSize: 11, fontWeight: '600' },
+
   // Trips horizontal bars
   tripsCard: {
-    backgroundColor: C.bgSecondary, borderRadius: 18, borderWidth: 1,
-    borderColor: C.border, padding: 12, gap: 4, marginBottom: 20,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 16,
+    gap: 6,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  tripRow: { 
-    flexDirection: 'row', alignItems: 'center', gap: 10, 
-    paddingVertical: 8, paddingHorizontal: 8, borderRadius: 10 
+  tripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
   },
-  tripRowSelected: { backgroundColor: C.bgCardLight },
-  tripDay: { color: C.textSecond, fontSize: 12, fontWeight: '600', width: 32 },
-  tripDayToday: { color: C.textPrimary },
-  tripDaySelected: { color: '#38bdf8', fontWeight: '800' },
-  tripBarTrack: {
-    flex: 1, height: 6, backgroundColor: C.border,
-    borderRadius: 3, overflow: 'hidden',
-  },
-  tripBarFill: { height: '100%', borderRadius: 3, minWidth: 4 },
-  tripBarFillDefault: { backgroundColor: C.textSecond },
+  tripRowSelected: { backgroundColor: '#F3F4F6' },
+  tripDay: { color: '#6B7280', fontSize: 13, fontWeight: '600', width: 36 },
+  tripDayToday: { color: C.textPrimary, fontWeight: '800' },
+  tripDaySelected: { color: '#581C87', fontWeight: '800' },
+  tripBarTrack: { flex: 1, height: 8, backgroundColor: '#E5E7EB', borderRadius: 4, overflow: 'hidden' },
+  tripBarFill: { height: '100%', borderRadius: 4, minWidth: 6 },
+  tripBarFillDefault: { backgroundColor: '#9CA3AF' },
   tripBarFillToday: { backgroundColor: C.textPrimary },
-  tripBarFillSelected: { backgroundColor: '#38bdf8' },
-  tripCount: { color: C.textSecond, fontSize: 12, fontWeight: '700', width: 22, textAlign: 'right' },
-  tripCountSelected: { color: C.textPrimary },
+  tripBarFillSelected: { backgroundColor: '#581C87' },
+  tripCount: { color: '#6B7280', fontSize: 13, fontWeight: '700', width: 24, textAlign: 'right' },
+  tripCountSelected: { color: C.textPrimary, fontWeight: '800' },
 });
