@@ -103,16 +103,21 @@ export function DrawerMenu({
     const insets = useSafeAreaInsets();
     const [dndActive, setDndActive] = useState(isDrivingMode());
     const [stats, setStats] = useState({ rating: '5.0', completed: 0, ratedTrips: 0, totalHistory: 0 });
+    const [statsError, setStatsError] = useState(false);
     const carId = useDriverStore((s) => s.carId);
+    const car = useDriverStore((s) => s.car);
     const photoUrl = useDriverStore((s) => s.photoUrl);
     const [imgError, setImgError] = useState(false);
+
+    // Usar carId del store, con car?.id como fallback por si el store tardó en sincronizar
+    const resolvedCarId = carId ?? car?.id ?? null;
 
     useEffect(() => {
         setDndActive(isDrivingMode());
         if (visible && driverAccount?.userId) {
             void fetchMenuStats();
         }
-    }, [visible, driverAccount?.userId, carId]);
+    }, [visible, driverAccount?.userId, resolvedCarId]);
 
     useEffect(() => {
         setImgError(false);
@@ -120,8 +125,9 @@ export function DrawerMenu({
 
     const fetchMenuStats = async () => {
         try {
-            if (!carId) return;
-            const completedOrders = await fetchCompletedOrders(carId);
+            if (!resolvedCarId) return;
+            setStatsError(false);
+            const completedOrders = await fetchCompletedOrders(resolvedCarId);
             const ratedOrders = completedOrders.filter(o => o.providerRating != null && o.providerRating > 0);
             
             let avgRating = 5.0;
@@ -138,6 +144,7 @@ export function DrawerMenu({
             });
         } catch (e) {
             console.warn('[DrawerMenu] Error fetching stats:', e);
+            setStatsError(true);
         }
     };
 
@@ -326,16 +333,19 @@ export function DrawerMenu({
                                                 key={s}
                                                 name={s <= Math.floor(Number(stats.rating)) ? "star" : (s - 0.5 <= Number(stats.rating) ? "star-half" : "star-outline")}
                                                 size={12}
-                                                color={C.gold}
+                                                color={statsError ? '#C7C7CC' : C.gold}
                                                 style={{ marginRight: 2 }}
                                             />
                                         ))}
                                     </View>
                                 </View>
-                                <Text style={styles.largeRating}>{stats.rating}</Text>
+                                <Text style={styles.largeRating}>{statsError ? '--' : stats.rating}</Text>
                             </View>
                             
-                            <Text style={styles.experienceSubtext}>Basado en {stats.ratedTrips} viajes calificados</Text>
+                            {statsError
+                                ? <Text style={[styles.experienceSubtext, { color: '#EF4444' }]}>Error al cargar historial</Text>
+                                : <Text style={styles.experienceSubtext}>Basado en {stats.ratedTrips} viajes calificados</Text>
+                            }
                             
                             <View style={styles.experienceStats}>
                                 <View style={styles.statColumn}>

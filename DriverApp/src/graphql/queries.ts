@@ -23,10 +23,10 @@ export const listNewOrders = /* GraphQL */ `
         type
         status
         createdAt
-        originLat
-        originLng
-        destLat
-        destLng
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
         passengerUsername
         carId
       }
@@ -49,10 +49,10 @@ export const listUnfulfilledOrders = /* GraphQL */ `
         type
         status
         createdAt
-        originLat
-        originLng
-        destLat
-        destLng
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
         passengerUsername
         carId
       }
@@ -66,10 +66,10 @@ export const getOrderById = /* GraphQL */ `
       id
       status
       type
-      originLat
-      originLng
-      destLat
-      destLng
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
       passengerUsername
       carId
       createdAt
@@ -158,10 +158,10 @@ export const ordersByCarId = /* GraphQL */ `
         status
         type
         createdAt
-        originLat
-        originLng
-        destLat
-        destLng
+        originLatitude
+        originLongitude
+        destLatitude
+        destLongitude
         passengerUsername
         carId
       }

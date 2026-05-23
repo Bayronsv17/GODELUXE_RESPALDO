@@ -7,6 +7,7 @@ import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { Order } from '../../types';
 import { useChatStore } from '../../store/useChatStore';
+import { useAuthStore } from '../../store/useAuthStore';
 
 interface Props {
   order: Order;
@@ -22,6 +23,8 @@ interface Props {
   onOpenMenu: () => void;
   onCenterMap: () => void;
   status: string;
+  onOpenSupportChat?: () => void;
+  onTriggerSOS?: () => void;
 }
 
 export const HomeStateTrip: React.FC<Props> = React.memo(({
@@ -38,11 +41,16 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   onOpenMenu,
   onCenterMap,
   status,
+  onOpenSupportChat,
+  onTriggerSOS,
 }) => {
   const insets = useSafeAreaInsets();
   const [showSafetyModal, setShowSafetyModal] = useState(false);
   const unreadCount = useChatStore(state => state.unreadByOrder[order.id] ?? 0);
   const markRead = useChatStore(state => state.markRead);
+  const authUser = useAuthStore(state => state.authUser);
+  const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
+  const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
 
   const handleContact = () => {
     markRead(order.id); // limpiar badge al abrir el chat
@@ -131,6 +139,11 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         accessibilityLabel="Centro de seguridad"
       >
         <Icon name="shield-checkmark" size={22} color="#2563eb" />
+        {unreadSupportCount > 0 && (
+          <View style={styles.badgeContainer}>
+            <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
+          </View>
+        )}
       </TouchableOpacity>
 
       {/* MODAL CENTRO DE SEGURIDAD */}
@@ -167,11 +180,19 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                 style={[styles.safetyOptionCard, styles.emergencyCard]} 
                 onPress={() => {
                   Alert.alert(
-                    "Llamar al 911", 
-                    "¿Estás seguro de que deseas llamar a la línea de emergencias?",
+                    "Activar SOS 911", 
+                    "¿Estás seguro de que deseas activar la alerta SOS de emergencia?",
                     [
                       { text: "Cancelar", style: "cancel" },
-                      { text: "Llamar", style: "destructive", onPress: () => console.log("Llamando al 911...") }
+                      { 
+                        text: "Activar", 
+                        style: "destructive", 
+                        onPress: () => {
+                          console.log("Activando SOS 911...");
+                          setShowSafetyModal(false);
+                          onTriggerSOS?.();
+                        } 
+                      }
                     ]
                   );
                 }}
@@ -181,7 +202,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                   <Icon name="call" size={22} color="#ef4444" />
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Llamar al 911</Text>
+                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Activar SOS 911</Text>
                   <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#ef4444" />
@@ -191,12 +212,18 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
               <TouchableOpacity 
                 style={styles.safetyOptionCard} 
                 onPress={() => {
-                  Alert.alert("Soporte 24/7", "Conectando con el equipo de seguridad de GO DELUXE...");
+                  setShowSafetyModal(false);
+                  onOpenSupportChat?.();
                 }}
                 activeOpacity={0.8}
               >
                 <View style={[styles.optionIconBox, { backgroundColor: '#eff6ff' }]}>
                   <Icon name="headset" size={22} color="#3b82f6" />
+                  {unreadSupportCount > 0 && (
+                    <View style={styles.innerBadgeContainer}>
+                      <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
+                    </View>
+                  )}
                 </View>
                 <View style={styles.optionTextContainer}>
                   <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
@@ -603,5 +630,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#64748b',
     lineHeight: 16,
+  },
+  badgeContainer: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#ef4444',
+    borderRadius: 9,
+    minWidth: 18,
+    height: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
+  },
+  innerBadgeContainer: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: '#ef4444',
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1,
+    borderColor: '#eff6ff',
+  },
+  supportBadgeText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

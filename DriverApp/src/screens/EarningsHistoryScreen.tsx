@@ -9,6 +9,7 @@ import { estimateFareFromCoords } from '../utils/fareUtils';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
 import { fetchAllOrdersByCar } from '../services/amplifyDataService';
+import { reverseGeocode } from '../utils/geocodingUtils';
 
 function getDayLabel(d: Date): string {
   return d.toLocaleDateString('es-ES', { month: 'short', day: 'numeric' }).replace('.', '');
@@ -121,6 +122,30 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
         return { ...o, fareTotal: fare };
       });
       setAllOrders(parsedOrders);
+
+      // Enriquecimiento de direcciones en segundo plano
+      const needsGeocoding = parsedOrders.some(o => !o.originAddress || o.originAddress === 'Origen' || !o.destAddress || o.destAddress === 'Destino');
+      if (needsGeocoding) {
+        void (async () => {
+          try {
+            const enriched = await Promise.all(parsedOrders.map(async (o) => {
+              const hasOrigin = o.originAddress && o.originAddress !== 'Origen';
+              const hasDest = o.destAddress && o.destAddress !== 'Destino';
+              if (hasOrigin && hasDest) return o;
+
+              const [originAddr, destAddr] = await Promise.all([
+                hasOrigin ? Promise.resolve(o.originAddress) : reverseGeocode(o.originLatitude, o.originLongitude),
+                hasDest ? Promise.resolve(o.destAddress) : reverseGeocode(o.destLatitude, o.destLongitude)
+              ]);
+
+              return { ...o, originAddress: originAddr, destAddress: destAddr };
+            }));
+            setAllOrders(enriched);
+          } catch (err) {
+            console.warn('[EarningsHistory] background geocoding error:', err);
+          }
+        })();
+      }
     } catch (e) {
       console.error('Error processing history', e);
     } finally {

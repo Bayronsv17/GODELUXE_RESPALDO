@@ -47,13 +47,13 @@ describe('useChatScreen hook', () => {
     });
 
     it('debe inicializar con input vacío e isSending en false', () => {
-        renderer.create(<TestComponent />);
+        renderer.create(React.createElement(TestComponent));
         expect(hookResult.inputText).toBe('');
         expect(hookResult.isSending).toBe(false);
     });
 
     it('no debe enviar si el texto está vacío', async () => {
-        renderer.create(<TestComponent />);
+        renderer.create(React.createElement(TestComponent));
         await act(async () => {
             await hookResult.handleSend();
         });
@@ -66,7 +66,7 @@ describe('useChatScreen hook', () => {
             plainText: 'Hola',
         });
 
-        renderer.create(<TestComponent />);
+        renderer.create(React.createElement(TestComponent));
 
         act(() => {
             hookResult.setInputText('Hola pasajero');
@@ -89,7 +89,7 @@ describe('useChatScreen hook', () => {
     it('debe mostrar alerta de error si falla el envío', async () => {
         (sendDriverMessage as jest.Mock).mockRejectedValueOnce(new Error('NETWORK_ERROR'));
 
-        renderer.create(<TestComponent />);
+        renderer.create(React.createElement(TestComponent));
 
         act(() => {
             hookResult.setInputText('Fallo');

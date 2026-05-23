@@ -161,6 +161,51 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         };
     }, [activeOrder?.id]);
 
+    // ── Suscripción persistente: mensajes de soporte/emergencia ───────────────
+    const supportSubRef = useRef<{ unsubscribe: () => void } | null>(null);
+
+    useEffect(() => {
+        if (!driverId) {
+            if (supportSubRef.current) {
+                supportSubRef.current.unsubscribe();
+                supportSubRef.current = null;
+            }
+            return;
+        }
+
+        const supportChannelId = `support-${driverId}`;
+
+        if (supportSubRef.current) return;
+
+        console.log('[Chat Service] Activando escucha persistente para soporte:', supportChannelId);
+
+        try {
+            const { subscribeToOrderMessages } = require('../services/chatMessagingService');
+
+            const sub = subscribeToOrderMessages({
+                orderId: supportChannelId,
+                onMessage: (msg: any, isDriverMsg: boolean) => {
+                    useChatStore.getState().addMessage(supportChannelId, msg, isDriverMsg);
+                },
+                onError: (err: any) => {
+                    console.warn('[Chat Service] Error de suscripción soporte:', err);
+                    supportSubRef.current = null;
+                },
+            });
+
+            supportSubRef.current = sub;
+        } catch (e) {
+            console.warn('[Chat Service] No se pudo iniciar soporte:', e);
+        }
+
+        return () => {
+            if (supportSubRef.current) {
+                supportSubRef.current.unsubscribe();
+                supportSubRef.current = null;
+            }
+        };
+    }, [driverId]);
+
     // ── Estado de red ──────────────────────────────────────────────────────────
     const isNetworkConnected = useOfflineQueueStore(state => state.isConnected);
 

@@ -34,10 +34,10 @@ export const updateOrder = /* GraphQL */ `
       id
       status
       type
-      originLat
-      originLng
-      destLat
-      destLng
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
       passengerUsername
       carId
       createdAt
@@ -51,10 +51,10 @@ export const createOrder = /* GraphQL */ `
       id
       status
       type
-      originLat
-      originLng
-      destLat
-      destLng
+      originLatitude
+      originLongitude
+      destLatitude
+      destLongitude
       passengerUsername
       carId
       createdAt
@@ -144,6 +144,11 @@ export const createAdminNotification = /* GraphQL */ `
       status
       providerId
       userId
+      driverUserId
+      orderId
+      driverName
+      lat
+      lng
       createdAt
       updatedAt
     }

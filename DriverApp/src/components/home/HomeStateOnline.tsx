@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Animated, PanResponder, Modal, Alert } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOrderStore } from '../../store/useOrderStore';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useChatStore } from '../../store/useChatStore';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
@@ -9,6 +11,8 @@ interface Props {
   onDisconnect: () => void;
   onCenterMap?: () => void;
   loading?: boolean;
+  onOpenSupportChat?: () => void;
+  onTriggerSOS?: () => void;
 }
 
 // Frases cercanas, naturales y motivacionales para nuestros conductores
@@ -27,9 +31,12 @@ const VIP_PHRASES = [
 const COLLAPSED_OFFSET = 210;
 const SPRING = { tension: 180, friction: 22, useNativeDriver: true };
 
-export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCenterMap, loading }) => {
+export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCenterMap, loading, onOpenSupportChat, onTriggerSOS }) => {
   const insets = useSafeAreaInsets();
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();
+  const authUser = useAuthStore(state => state.authUser);
+  const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
+  const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
 
   // Selecciona una frase aleatoria cada vez que el componente se monta (al conectarse)
   const [quote] = useState(() => VIP_PHRASES[Math.floor(Math.random() * VIP_PHRASES.length)]);
@@ -119,6 +126,11 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
         accessibilityLabel="Centro de seguridad"
       >
         <Icon name="shield-checkmark" size={22} color="#2563eb" />
+        {unreadSupportCount > 0 && (
+          <View style={styles.badgeContainer}>
+            <Text style={styles.badgeText}>{unreadSupportCount}</Text>
+          </View>
+        )}
       </TouchableOpacity>
 
       {/* TARJETA INFERIOR (BOTTOM SHEET DRAGGABLE) */}
@@ -222,11 +234,19 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
                 style={[styles.safetyOptionCard, styles.emergencyCard]}
                 onPress={() => {
                   Alert.alert(
-                    "Llamar al 911",
-                    "¿Estás seguro de que deseas llamar a la línea de emergencias?",
+                    "Activar SOS 911",
+                    "¿Estás seguro de que deseas activar la alerta SOS de emergencia?",
                     [
                       { text: "Cancelar", style: "cancel" },
-                      { text: "Llamar", style: "destructive", onPress: () => console.log("Llamando al 911...") }
+                      { 
+                        text: "Activar", 
+                        style: "destructive", 
+                        onPress: () => {
+                          console.log("Activando SOS 911...");
+                          setShowSafetyModal(false);
+                          onTriggerSOS?.();
+                        } 
+                      }
                     ]
                   );
                 }}
@@ -236,7 +256,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
                   <Icon name="call" size={22} color="#ef4444" />
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Llamar al 911</Text>
+                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Activar SOS 911</Text>
                   <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#ef4444" />
@@ -246,12 +266,18 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
               <TouchableOpacity
                 style={styles.safetyOptionCard}
                 onPress={() => {
-                  Alert.alert("Soporte 24/7", "Conectando con el equipo de seguridad de GO DELUXE...");
+                  setShowSafetyModal(false);
+                  onOpenSupportChat?.();
                 }}
                 activeOpacity={0.8}
               >
                 <View style={[styles.optionIconBox, { backgroundColor: '#eff6ff' }]}>
                   <Icon name="headset" size={22} color="#3b82f6" />
+                  {unreadSupportCount > 0 && (
+                    <View style={styles.innerBadgeContainer}>
+                      <Text style={styles.badgeText}>{unreadSupportCount}</Text>
+                    </View>
+                  )}
                 </View>
                 <View style={styles.optionTextContainer}>
                   <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
@@ -566,5 +592,38 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontSize: 15,
     fontWeight: '700',
+  },
+  badgeContainer: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#ef4444',
+    borderRadius: 9,
+    minWidth: 18,
+    height: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#ffffff',
+  },
+  innerBadgeContainer: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: '#ef4444',
+    borderRadius: 8,
+    minWidth: 16,
+    height: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1,
+    borderColor: '#eff6ff',
+  },
+  badgeText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '800',
   },
 });

@@ -21,7 +21,12 @@ interface Props {
 export default function InboxScreen({ activeOrder, onBack }: Props) {
     const { driverAccount: user } = useDriverStore();
     const [chatOpen, setChatOpen] = useState(false);
+    const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
+    const openChat = (orderId: string) => {
+        setSelectedOrderId(orderId);
+        setChatOpen(true);
+    };
 
     return (
         <View style={styles.container}>
@@ -36,42 +41,64 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                 <View style={styles.headerRight} />
             </View>
 
-            {/* Active ride chat entry */}
-            {activeOrder ? (
-                <TouchableOpacity style={styles.activeCard} onPress={() => setChatOpen(true)} activeOpacity={0.8}>
+            <View style={{ flex: 1 }}>
+                {/* Active ride chat entry */}
+                {activeOrder && (
+                    <TouchableOpacity 
+                        style={styles.activeCard} 
+                        onPress={() => openChat(activeOrder.id)} 
+                        activeOpacity={0.8}
+                    >
+                        <View style={styles.activeCardLeft}>
+                            <View style={styles.activeAvatar}>
+                                <Icon name="account" size={22} color="#F5C518" />
+                            </View>
+                            <View>
+                                <Text style={styles.activeCardTitle}>Pasajero — Viaje activo</Text>
+                                <Text style={styles.activeCardSub} numberOfLines={1}>
+                                    Toca para abrir el chat cifrado con el pasajero
+                                </Text>
+                            </View>
+                        </View>
+                        <View style={styles.activeCardRight}>
+                            <View style={styles.liveDot} />
+                            <Icon name="chevron-right" size={20} color="#5A5A5A" />
+                        </View>
+                    </TouchableOpacity>
+                )}
+
+                {/* Support Chat entry */}
+                <TouchableOpacity 
+                    style={[styles.activeCard, { borderColor: 'rgba(59,130,246,0.2)', shadowColor: '#3b82f6' }]} 
+                    onPress={() => openChat(`support-${user?.userId}`)} 
+                    activeOpacity={0.8}
+                >
                     <View style={styles.activeCardLeft}>
-                        <View style={styles.activeAvatar}>
-                            <Icon name="account" size={22} color="#F5C518" />
+                        <View style={[styles.activeAvatar, { backgroundColor: 'rgba(59,130,246,0.1)', borderColor: 'rgba(59,130,246,0.3)' }]}>
+                            <Icon name="headphones" size={22} color="#3b82f6" />
                         </View>
                         <View>
-                            <Text style={styles.activeCardTitle}>Pasajero — Viaje activo</Text>
+                            <Text style={styles.activeCardTitle}>Soporte GO DELUXE 24/7</Text>
                             <Text style={styles.activeCardSub} numberOfLines={1}>
-                                Toca para abrir el chat cifrado
+                                Chat de ayuda y alertas de emergencias
                             </Text>
                         </View>
                     </View>
                     <View style={styles.activeCardRight}>
-                        <View style={styles.liveDot} />
                         <Icon name="chevron-right" size={20} color="#5A5A5A" />
                     </View>
                 </TouchableOpacity>
-            ) : (
-                /* Empty state */
-                <View style={styles.emptyState}>
-                    <View style={styles.emptyIcon}>
-                        <Icon name="chat-outline" size={40} color="#F5C518" />
-                    </View>
-                    <Text style={styles.emptyTitle}>Sin conversaciones</Text>
-                    <Text style={styles.emptySubtitle}>
-                        El chat aparecerá aquí automáticamente cuando tengas un viaje activo.{'\n\n'}
-                        Los mensajes están cifrados extremo a extremo con AES-256.
-                    </Text>
+
+                <View style={{ marginTop: 24, alignItems: 'center', paddingHorizontal: 32 }}>
                     <View style={styles.encryptedBadge}>
                         <Icon name="lock" size={12} color="#F5C518" />
                         <Text style={styles.encryptedBadgeText}>Cifrado AES-256</Text>
                     </View>
+                    <Text style={[styles.emptySubtitle, { marginTop: 12 }]}>
+                        Tus conversaciones están protegidas con criptografía de grado militar. Nadie fuera de este chat, incluyendo a GO DELUXE, puede leer tus mensajes.
+                    </Text>
                 </View>
-            )}
+            </View>
 
             {/* Chat modal */}
             <Modal
@@ -80,15 +107,14 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                 presentationStyle="fullScreen"
                 onRequestClose={() => setChatOpen(false)}
             >
-                {activeOrder && user && (
+                {selectedOrderId && user && (
                     <ChatScreen
-                        orderId={activeOrder.id}
+                        orderId={selectedOrderId}
                         driver={user}
-                        passengerLocale={(activeOrder as any).passengerLocale ?? 'en'}
+                        passengerLocale={selectedOrderId.startsWith('support-') ? 'es' : ((activeOrder as any)?.passengerLocale ?? 'en')}
                         onClose={() => setChatOpen(false)}
                     />
                 )}
-
             </Modal>
         </View>
     );

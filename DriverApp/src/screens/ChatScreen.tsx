@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
     View,
     Text,
@@ -40,6 +40,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
         flatListRef,
     } = useChatScreen({ orderId, driver, passengerLocale });
 
+
     const isMyMessage = (msg: ChatMessage) => msg.senderId === driver.userId;
 
     const formatTime = (iso: string) => {
@@ -49,8 +50,9 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
         } catch { return ''; }
     };
 
+    const isSupport = orderId.startsWith('support-');
     const connColor = C.success;
-    const connLabel = 'En línea';
+    const connLabel = isSupport ? 'Soporte 24/7' : 'En línea';
 
     const renderMessage = ({ item }: { item: ChatMessage }) => {
         const mine = isMyMessage(item);
@@ -59,12 +61,22 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
         return (
             <View style={[styles.bubbleRow, mine ? styles.bubbleRowRight : styles.bubbleRowLeft]}>
                 {!mine && (
-                    <View style={styles.avatarCircle}>
-                        <Icon name="person" size={14} color={C.textMuted} />
+                    <View style={[styles.avatarCircle, isSupport && { backgroundColor: '#eff6ff' }]}>
+                        <Icon 
+                            name={isSupport ? "headset" : "person"} 
+                            size={14} 
+                            color={isSupport ? "#3b82f6" : C.textMuted} 
+                        />
                     </View>
                 )}
                 <View style={[styles.bubbleWrap, mine ? styles.bubbleWrapMine : styles.bubbleWrapTheirs]}>
-                    <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs, item.status === 'FAILED' && styles.bubbleFailed]}>
+                    <View style={[
+                        styles.bubble, 
+                        mine 
+                            ? styles.bubbleMine 
+                            : (isSupport ? styles.bubbleSupport : styles.bubbleTheirs), 
+                        item.status === 'FAILED' && styles.bubbleFailed
+                    ]}>
                         <Text style={mine ? styles.bubbleTextMine : styles.bubbleTextTheirs}>
                             {item.plainText}
                         </Text>
@@ -105,6 +117,10 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
         );
     };
 
+    const reversedMessages = React.useMemo(() => {
+        return [...cachedMessages].reverse();
+    }, [cachedMessages]);
+
     return (
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
@@ -113,22 +129,28 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                 </TouchableOpacity>
 
                 <View style={styles.headerCenter}>
-                    <Text style={styles.headerTitle}>Chat del Viaje</Text>
+                    <Text style={styles.headerTitle}>
+                        {isSupport ? 'Soporte GO DELUXE' : 'Chat del Viaje'}
+                    </Text>
                     <View style={styles.statusRow}>
                         <View style={[styles.statusDot, { backgroundColor: connColor }]} />
                         <Text style={[styles.statusText, { color: connColor }]}>{connLabel}</Text>
                     </View>
                 </View>
 
-                <TouchableOpacity
-                    style={[styles.translateBtn, translationEnabled && styles.translateBtnActive]}
-                    onPress={() => setTranslationEnabled(v => !v)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Traducción automática"
-                >
-                    <Icon name="language" size={18} color={translationEnabled ? C.textOnGold : C.textPrimary} />
-                </TouchableOpacity>
+                {!isSupport ? (
+                    <TouchableOpacity
+                        style={[styles.translateBtn, translationEnabled && styles.translateBtnActive]}
+                        onPress={() => setTranslationEnabled(v => !v)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Traducción automática"
+                    >
+                        <Icon name="language" size={18} color={translationEnabled ? C.textOnGold : C.textPrimary} />
+                    </TouchableOpacity>
+                ) : (
+                    <View style={{ width: 40 }} />
+                )}
             </View>
 
             <View style={styles.encryptedBar}>
@@ -144,23 +166,32 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
             ) : (
                 <FlatList
                     ref={flatListRef}
-                    data={cachedMessages}
+                    inverted
+                    data={reversedMessages}
                     keyExtractor={item => item.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.messageList}
                     ListEmptyComponent={
-                        <View style={styles.emptyWrap}>
+                        <View style={[
+                            styles.emptyWrap, 
+                            { 
+                                transform: Platform.OS === 'android' 
+                                    ? [{ scaleY: -1 }, { scaleX: -1 }] 
+                                    : [{ scaleY: -1 }] 
+                            }
+                        ]}>
                             <View style={styles.emptyIcon}>
                                 <Icon name="chatbubbles-outline" size={36} color={C.textMuted} />
                             </View>
                             <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
                             <Text style={styles.emptySubtitle}>
-                                Los mensajes están cifrados extremo a extremo.{'\n'}
-                                Solo tú y el pasajero pueden leerlos.
+                                Los mensajes están cifrados extremo a extremo.{"\n"}
+                                {isSupport
+                                    ? "Solo tú y el equipo de soporte pueden leerlos."
+                                    : "Solo tú y el pasajero pueden leerlos."}
                             </Text>
                         </View>
                     }
-                    onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: false })}
                 />
             )}
 
@@ -179,6 +210,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                         maxLength={500}
                         returnKeyType="send"
                         onSubmitEditing={handleSend}
+                        blurOnSubmit={false}
                         accessibilityLabel="Campo de mensaje"
                     />
                     <TouchableOpacity
@@ -270,6 +302,11 @@ const styles = StyleSheet.create({
         backgroundColor: '#F3F4F6',
         borderBottomLeftRadius: 4,
         borderWidth: 1, borderColor: '#E5E5EA',
+    },
+    bubbleSupport: {
+        backgroundColor: '#EFF6FF',
+        borderBottomLeftRadius: 4,
+        borderWidth: 1, borderColor: '#DBEAFE',
     },
     bubbleFailed: { borderWidth: 1, borderColor: '#FF3B30', backgroundColor: 'rgba(255,59,48,0.1)' },
     bubbleTextMine: { color: '#FFFFFF', fontSize: 15, fontWeight: '500', lineHeight: 21 },

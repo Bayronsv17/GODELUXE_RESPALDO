@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Alert, FlatList } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useChatStore, ChatMessage } from '../store/useChatStore';
-import { enqueueDriverMessage, retryFailedMessage, fetchOrderMessages } from '../services/chatMessagingService';
+import { enqueueDriverMessage, retryFailedMessage, fetchOrderMessages, subscribeToOrderMessages } from '../services/chatMessagingService';
 import { translateMessage, clearTranslationCache } from '../services/translateService';
 import { DriverAccount } from '../types';
 
@@ -46,16 +46,20 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
         };
     }, [orderId]);
 
+    // Cargar historial con estrategia Stale-While-Revalidate para sincronizar la caché
     useEffect(() => {
-        if (isLoaded(orderId)) {
+        let active = true;
+        const alreadyLoaded = isLoaded(orderId);
+        if (alreadyLoaded) {
             setIsLoading(false);
-            return;
+        } else {
+            setIsLoading(true);
         }
 
         const loadHistory = async () => {
             try {
                 const items = await fetchOrderMessages({ orderId });
-                if (isMounted.current) {
+                if (active && isMounted.current) {
                     setMessages(orderId, items);
                     markLoaded(orderId);
                 }
@@ -64,11 +68,44 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
                     console.warn('[useChatScreen] Error cargando historial:', error);
                 }
             } finally {
-                if (isMounted.current) setIsLoading(false);
+                if (active && isMounted.current) setIsLoading(false);
             }
         };
         loadHistory();
+
+        return () => {
+            active = false;
+        };
     }, [orderId, isLoaded, markLoaded, setMessages]);
+
+    // Suscripción en tiempo real activa mientras la pantalla de chat esté montada
+    useEffect(() => {
+        if (__DEV__) {
+            console.log('[useChatScreen] Activando suscripción realtime para canal:', orderId);
+        }
+
+        const sub = subscribeToOrderMessages({
+            orderId,
+            onMessage: (msg: ChatMessage, isDriverMsg: boolean) => {
+                if (isMounted.current) {
+                    addMessage(orderId, msg, isDriverMsg);
+                    setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
+                }
+            },
+            onError: (err: any) => {
+                if (__DEV__) {
+                    console.warn('[useChatScreen] Error en suscripción:', err);
+                }
+            }
+        });
+
+        return () => {
+            if (__DEV__) {
+                console.log('[useChatScreen] Cancelando suscripción realtime para canal:', orderId);
+            }
+            sub.unsubscribe();
+        };
+    }, [orderId, addMessage]);
 
     useEffect(() => {
         if (!translationEnabled) return;
@@ -95,7 +132,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
         };
 
         translateAll();
-        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 250);
+        setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 250);
     }, [translationEnabled, cachedMessages.length, driverLocale, passengerLocale]);
 
     useEffect(() => {
@@ -124,7 +161,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
 
         setInputText('');
         addMessage(orderId, optimisticMsg, true);
-        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+        setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
 
         try {
             await enqueueDriverMessage({

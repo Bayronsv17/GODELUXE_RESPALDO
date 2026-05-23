@@ -45,6 +45,7 @@ import { HomeStateOffline } from '../components/home/HomeStateOffline';
 import { HomeStateOnline } from '../components/home/HomeStateOnline';
 import { HomeStateRequest } from '../components/home/HomeStateRequest';
 import { HomeStateTrip } from '../components/home/HomeStateTrip';
+import { sendSOSAlert } from '../services/emergencyService';
 
 type HomeUIState = 'OFFLINE' | 'ONLINE' | 'REQUEST' | 'TRIP';
 
@@ -187,7 +188,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   const [loadingCar, setLoadingCar] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
   const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
-  const [isChatVisible, setIsChatVisible] = useState(false);
+  const [chatOrderId, setChatOrderId] = useState<string | null>(null);
   const [showRatingScreen, setShowRatingScreen] = useState(false);
   const earningsMultiplier = user?.earningsMultiplier ?? 1;
 
@@ -228,11 +229,36 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   // ─── Cierre automático de modales si el viaje activo es cancelado externamente ───
   useEffect(() => {
     if (!activeOrder) {
-      setIsChatVisible(false);
+      setChatOrderId(prev => (prev && !prev.startsWith('support-') ? null : prev));
       setIsCancelModalVisible(false);
       setShowPreferences(false);
     }
   }, [activeOrder]);
+
+  const handleTriggerSOS = useCallback(async () => {
+    if (!user) return;
+    try {
+      console.log('[HomeScreen] Dispatching E2E SOS Alert...');
+      await sendSOSAlert({
+        driverUserId: user.userId,
+        driverName: `${user.firstName} ${user.lastName}`.trim() || 'Conductor',
+        providerId: user.userId,
+        orderId: activeOrder?.id || null,
+        lat: currentLocation?.latitude || null,
+        lng: currentLocation?.longitude || null,
+      });
+      Alert.alert(
+        "Alerta de Emergencia",
+        "Se ha enviado tu ubicación y datos de emergencia en tiempo real al equipo de seguridad de GO DELUXE. Te contactaremos de inmediato."
+      );
+    } catch (e) {
+      console.error("[HomeScreen] Failed to send SOS alert:", e);
+      Alert.alert(
+        "Error de red",
+        "No se pudo enviar la alerta digital a soporte, pero por favor continúa con tu llamada telefónica al 911."
+      );
+    }
+  }, [user, activeOrder?.id, currentLocation]);
 
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
@@ -870,6 +896,8 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
             onDisconnect={toggleAvailability}
             loading={isTogglingAvailability}
             onCenterMap={handleCenterMap}
+            onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
+            onTriggerSOS={handleTriggerSOS}
           />
         )}
 
@@ -898,11 +926,13 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
             onArrived={markOrderArrived}
             onStart={markOrderStarted}
             onComplete={markOrderCompleted}
-            onContact={() => setIsChatVisible(true)}
+            onContact={() => setChatOrderId(activeOrder.id)}
             onCancel={handleOpenCancelModal}
             onOpenMenu={openMainMenu}
             onNavigate={handleNavigate}
             onCenterMap={handleCenterMap}
+            onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
+            onTriggerSOS={handleTriggerSOS}
           />
         )}
       </View>
@@ -924,16 +954,16 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
       />
 
       <Modal
-        visible={isChatVisible}
+        visible={chatOrderId !== null}
         animationType="slide"
         presentationStyle="fullScreen"
-        onRequestClose={() => setIsChatVisible(false)}
+        onRequestClose={() => setChatOrderId(null)}
       >
-        {activeOrder && user && (
+        {chatOrderId && user && (
           <ChatScreen
-            orderId={activeOrder.id}
+            orderId={chatOrderId}
             driver={user}
-            onClose={() => setIsChatVisible(false)}
+            onClose={() => setChatOrderId(null)}
           />
         )}
       </Modal>

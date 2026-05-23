@@ -50,6 +50,11 @@ type AdminNotification @model @auth(rules: [{allow: public}]) {
   status: String!
   providerId: ID @index(name: "byProvider", queryField: "adminNotificationsByProvider")
   userId: ID @index(name: "byUser", queryField: "adminNotificationsByUser")
+  driverUserId: String
+  orderId: String
+  driverName: String
+  lat: Float
+  lng: Float
   createdAt: AWSDateTime
 }
 
@@ -97,6 +102,7 @@ type Order @model @auth(rules: [{allow: public}]) {
   passengerRating: Int
   passengerComment: String
   passengerReviewedAt: AWSDateTime
+  scheduledFor: AWSDateTime
 }
 
 type Message @model @auth(rules: [{allow: public}]) {

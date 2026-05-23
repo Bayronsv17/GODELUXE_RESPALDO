@@ -33,12 +33,12 @@
       },
       "providerPlugin": "awscloudformation",
       "service": "AppSync",
-      "lastPushTimeStamp": "2026-05-15T17:14:36.072Z",
+      "lastPushTimeStamp": "2026-05-23T16:41:07.582Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/api/cloudformation-template.json",
         "logicalId": "apigodeluxe"
       },
-      "lastPushDirHash": "+6XTpmbkOl+F7eZQyhxyyEDKUpI="
+      "lastPushDirHash": "VBiTzKKvAQi/hnzYDjZTQ+tHjm8="
     }
   },
   "auth": {
@@ -76,7 +76,7 @@
         "IdentityPoolName": "authgodeluxe_identitypool_e666d06f__dev",
         "UserPoolName": "authgodeluxe_userpool_68a3bcac"
       },
-      "lastPushTimeStamp": "2026-05-15T17:14:35.122Z",
+      "lastPushTimeStamp": "2026-05-23T16:41:06.750Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/auth/authgodeluxe-cloudformation-template.json",
         "logicalId": "authauthgodeluxe"
@@ -89,7 +89,7 @@
       "service": "S3",
       "providerPlugin": "awscloudformation",
       "dependsOn": [],
-      "lastPushTimeStamp": "2026-05-15T17:14:35.155Z",
+      "lastPushTimeStamp": "2026-05-23T16:41:06.768Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/storage/cloudformation-template.json",
         "logicalId": "storagedriverdocuments"

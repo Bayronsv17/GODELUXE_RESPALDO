@@ -96,10 +96,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     updateMessageId: (orderId, oldId, newId, status) =>
         set(state => {
             const existing = state.messagesByOrder[orderId] ?? [];
+            const alreadyHasNewId = existing.some(m => m.id === newId);
+
+            // Si el mensaje real ya llegó por suscripción, eliminamos el optimista temporal (oldId)
+            const updated = alreadyHasNewId
+                ? existing.filter(m => m.id !== oldId)
+                : existing.map(m => m.id === oldId ? { ...m, id: newId, status: status ?? m.status } : m);
+
             return {
                 messagesByOrder: {
                     ...state.messagesByOrder,
-                    [orderId]: existing.map(m => m.id === oldId ? { ...m, id: newId, status: status ?? m.status } : m),
+                    [orderId]: updated,
                 },
             };
         }),
