@@ -85,6 +85,37 @@ const getInitials = (account: DriverAccount) => {
     return `${first}${last}` || 'D';
 };
 
+/** Deduplicates driver names — fixes "Juan Manuel Juan Manuel" → "Juan Manuel" */
+const cleanDriverName = (account: DriverAccount): string => {
+    const clean = (s?: string) => {
+        if (!s) return '';
+        const t = s.replace(/\s+/g, ' ').trim();
+        const ws = t.split(/\s+/);
+        // Remove intra-field duplicates: "Juan Manuel Juan Manuel" → "Juan Manuel"
+        if (ws.length > 1 && ws.length % 2 === 0) {
+            const h = ws.length / 2;
+            if (ws.slice(0, h).join(' ').toLowerCase() === ws.slice(h).join(' ').toLowerCase()) {
+                return ws.slice(0, h).join(' ');
+            }
+        }
+        return t;
+    };
+    const fn = clean(account.firstName);
+    const ln = clean(account.lastName);
+    // Only skip lastName if it is EXACTLY equal to firstName (full duplicate)
+    if (!ln || fn.toLowerCase() === ln.toLowerCase()) return fn;
+    const full = `${fn} ${ln}`.trim();
+    // Check if the concatenation itself is a repeated half (e.g. fn="Juan Manuel", ln="Juan Manuel")
+    const ws = full.split(/\s+/);
+    if (ws.length > 1 && ws.length % 2 === 0) {
+        const h = ws.length / 2;
+        if (ws.slice(0, h).join(' ').toLowerCase() === ws.slice(h).join(' ').toLowerCase()) {
+            return ws.slice(0, h).join(' ');
+        }
+    }
+    return full;
+};
+
 export function DrawerMenu({
     visible,
     slideAnim,
@@ -293,7 +324,7 @@ export function DrawerMenu({
                             style={[styles.avatarContainer]}
                             accessible={true}
                             accessibilityRole="image"
-                            accessibilityLabel={`Foto de perfil de ${driverAccount.firstName} ${driverAccount.lastName}`}
+                            accessibilityLabel={`Foto de perfil de ${cleanDriverName(driverAccount)}`}
                         >
                             <View style={styles.avatar} accessible={false}>
                                 {photoUrl && !imgError ? (
@@ -316,7 +347,7 @@ export function DrawerMenu({
                         
                         <View style={styles.headerInfoVertical}>
                             <Text style={styles.drawerName} numberOfLines={2}>
-                                {driverAccount.firstName} {driverAccount.lastName}
+                                {cleanDriverName(driverAccount)}
                             </Text>
                             <Text style={styles.drawerEmail} numberOfLines={1} ellipsizeMode="tail">
                                 {email || 'conductor@godeluxe.mx'}

@@ -75,6 +75,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     const isOnline = driverStatus !== 'OFFLINE';
 
+    const isCriticalTripSyncError = (error: unknown, code: string) =>
+        error instanceof Error && error.message === code;
+
     // ── Timer GPS (30 segundos) — actualiza posición vía AppSync ──────────────
     const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const declineTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -375,7 +378,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 id: currentCar.id,
                 isActive: nextActive,
                 userId: driverId // Asegura que el cliente pueda encontrar nuestro nombre
-            });
+            }, { allowOfflineQueue: false });
 
             if (updatedCar) {
                 setCar(updatedCar);
@@ -398,7 +401,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setCar(previousCar);
             setDriverStatus(previousStatus);
             if (!nextActive) stopGpsTimer();
-            Alert.alert('Error de conexión', 'No pudimos actualizar tu estado de disponibilidad. Verifica tu conexión a internet.');
+            Alert.alert('Error de conexión', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexión a internet e inténtalo de nuevo.');
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -428,11 +431,31 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 }
 
                 // Actualizar orden y vehículo en AppSync de manera atómica (SCRUM-137)
-                await updateOrderData(
+                const acceptedRemoteOrder = await updateOrderData(
                     { id: selectedOrder.id, status: 'ACCEPTED', carId: car.id },
-                    { carId: { attributeExists: false } }
+                    { carId: { attributeExists: false } },
+                    { allowOfflineQueue: false }
                 );
-                await updateDriverCar({ id: car.id, orderID: selectedOrder.id });
+                await updateDriverCar(
+                    { id: car.id, orderID: selectedOrder.id },
+                    { allowOfflineQueue: false }
+                );
+
+                const acceptedOrder = {
+                    ...selectedOrder,
+                    ...currentOrder,
+                    ...acceptedRemoteOrder,
+                    status: 'ACCEPTED' as const,
+                    carId: car.id,
+                    fareTotal: acceptedRemoteOrder?.fareTotal ?? currentOrder?.fareTotal ?? selectedOrder.fareTotal,
+                };
+
+                setActiveOrder(acceptedOrder);
+                clearTravelInfo();
+                setOrdersQueue([]);
+                void enterDrivingMode();
+                setDriverStatus('PICKING_UP_CLIENT');
+                return;
             }
 
             // Enriquecemos la orden localmente para la UI.
@@ -450,6 +473,11 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus('PICKING_UP_CLIENT');
         } catch (error) {
             console.warn('Error accepting order', error);
+            const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
+                isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
+                ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
+                : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
+            Alert.alert('No se pudo aceptar el viaje', message);
         } finally {
             isAcceptingRef.current = false;
         }
@@ -500,24 +528,40 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const markOrderArrived = async () => {
         if (!activeOrder) return;
         try {
-            const updated = await updateOrderData({ id: activeOrder.id, status: 'ARRIVED' });
+            const updated = await updateOrderData(
+                { id: activeOrder.id, status: 'ARRIVED' },
+                undefined,
+                { allowOfflineQueue: false }
+            );
             if (updated) setActiveOrder(updated);
             setDriverStatus('ARRIVED');
             console.log('[useOrderManagement] Orden marcada como ARRIVED');
         } catch (error) {
             console.warn('Error marking arrived', error);
+            Alert.alert(
+                'No se pudo actualizar el viaje',
+                'No logramos confirmar con el servidor que ya llegaste. El pasajero aún no verá ese cambio.'
+            );
         }
     };
 
     const markOrderStarted = async () => {
         if (!activeOrder) return;
         try {
-            const updated = await updateOrderData({ id: activeOrder.id, status: 'IN_PROGRESS' });
+            const updated = await updateOrderData(
+                { id: activeOrder.id, status: 'IN_PROGRESS' },
+                undefined,
+                { allowOfflineQueue: false }
+            );
             if (updated) setActiveOrder(updated);
             setDriverStatus('STARTED');
             console.log('[useOrderManagement] Orden marcada como IN_PROGRESS');
         } catch (error) {
             console.warn('Error marking started', error);
+            Alert.alert(
+                'No se pudo iniciar el viaje',
+                'No logramos confirmar con el servidor que el viaje comenzó. El pasajero aún no verá ese cambio.'
+            );
         }
     };
 
@@ -569,8 +613,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 status: 'COMPLETED',
                 paymentIntentId: paymentIntentId || undefined,
                 paymentStatus: paymentStatus
-            });
-            await updateDriverCar({ id: car.id, orderID: null });
+            }, undefined, { allowOfflineQueue: false });
+            await updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false });
 
             setTotalEarnings((prev) => prev + completedFare, driverId);
             setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
@@ -594,6 +638,10 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             useChatStore.getState().clearChat(completedId);
         } catch (error) {
             console.warn('Error completing order', error);
+            Alert.alert(
+                'No se pudo completar el viaje',
+                'No logramos cerrar el viaje en el servidor. No se aplicarán cambios visibles al cliente hasta que se confirme la operación.'
+            );
         }
     };
 
@@ -609,8 +657,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const cancelledId = activeOrder.id;
         try {
             // Cancelar en AppSync
-            await updateOrderData({ id: cancelledId, status: 'CANCELLED' });
-            await updateDriverCar({ id: car.id, orderID: null });
+            await updateOrderData(
+                { id: cancelledId, status: 'CANCELLED' },
+                undefined,
+                { allowOfflineQueue: false }
+            );
+            await updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false });
 
             setActiveOrder(null);
             void exitDrivingMode();
@@ -623,6 +675,10 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             void fetchNewOrders();
         } catch (error) {
             console.warn('Error cancelling trip', error);
+            Alert.alert(
+                'No se pudo cancelar el viaje',
+                'No logramos actualizar la cancelación en el servidor. El cliente todavía no verá este cambio.'
+            );
         }
     };
 

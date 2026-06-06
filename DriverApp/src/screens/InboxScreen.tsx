@@ -48,10 +48,10 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
             <View style={styles.body}>
 
                 {/* Sección de conversaciones */}
-                <Text style={styles.sectionLabel}>CONVERSACIONES</Text>
+                {activeOrder ? <Text style={styles.sectionLabel}>CONVERSACIONES</Text> : null}
 
-                {/* Viaje activo */}
-                {activeOrder && (
+                {/* Viaje activo o Estado vacío */}
+                {activeOrder ? (
                     <TouchableOpacity
                         style={styles.chatCard}
                         onPress={() => openChat(activeOrder.id)}
@@ -69,9 +69,17 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                             <Icon name="chevron-right" size={20} color="#C7C7CC" />
                         </View>
                     </TouchableOpacity>
+                ) : (
+                    <View style={styles.emptyContainer}>
+                        <View style={styles.emptyIconCircle}>
+                            <Icon name="chat-processing-outline" size={36} color="#AEAEB2" />
+                        </View>
+                        <Text style={styles.emptyTitle}>Sin mensajes activos</Text>
+                        <Text style={styles.emptySubtitle}>
+                            Los canales de chat se habilitarán de forma automática aquí cuando tengas un viaje en progreso.
+                        </Text>
+                    </View>
                 )}
-
-
 
             </View>
 
@@ -212,6 +220,37 @@ const styles = StyleSheet.create({
         height: 8,
         borderRadius: 4,
         backgroundColor: '#34C759',
+    },
+
+    // ── Empty State ──
+    emptyContainer: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 24,
+        paddingBottom: 80,
+    },
+    emptyIconCircle: {
+        width: 72,
+        height: 72,
+        borderRadius: 36,
+        backgroundColor: '#F2F2F7',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 16,
+    },
+    emptyTitle: {
+        fontSize: 18,
+        fontWeight: '600',
+        color: '#1C1C1E',
+        marginBottom: 8,
+        textAlign: 'center',
+    },
+    emptySubtitle: {
+        fontSize: 14,
+        color: '#8E8E93',
+        textAlign: 'center',
+        lineHeight: 20,
     },
 
     // ── Security footer ──

@@ -39,8 +39,8 @@ import { fetchProviderStatus, fetchFullProviderAccount, subscribeToProviderStatu
 import { listUserCars, createDriverCar, fetchCompletedOrders } from './services/amplifyDataService';
 import { LAST_LOCATION_KEY } from './hooks/useDriverLocation';
 import { TIER_MOCK_DATA } from './constants/driverConstants';
-import { initializePushNotifications, registerForegroundMessageHandler, registerTokenRefreshListener } from './services/pushNotificationService';
-import { updateProviderFcmToken } from './services/providerOnboardingService';
+import { initializePushNotifications, registerForegroundMessageHandler, registerTokenRefreshListener, revokeFCMToken } from './services/pushNotificationService';
+import { clearProviderFcmToken, updateProviderFcmToken } from './services/providerOnboardingService';
 import { AuthSessionUser, DriverAccount, VehicleTier } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
@@ -131,7 +131,7 @@ function AppContent() {
   const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
   const { driverAccount, setDriverAccount, setCar, setPhotoUrl, setLastLocation } = useDriverStore();
   // SCRUM-140: para limpiar suscripciones al cerrar sesión
-  const { resetOrderState, setTotalEarnings, activeOrder } = useOrderStore();
+  const { resetOrderState, setTotalEarnings, activeOrder, driverStatus } = useOrderStore();
 
   const [alertConfig, setAlertConfig] = useState<{
     title: string;
@@ -342,7 +342,18 @@ function AppContent() {
 
   // ─── Push Notifications: foreground listener + token refresh ────────────────
   useEffect(() => {
-    if (!authUser?.userId || !driverAccount || driverAccount.status !== 'APPROVED') return;
+    if (!authUser?.userId || !driverAccount) return;
+
+    const shouldEnablePush =
+      driverAccount.status === 'APPROVED' &&
+      driverStatus === 'ONLINE' &&
+      !activeOrder;
+
+    if (!shouldEnablePush) {
+      void revokeFCMToken();
+      void clearProviderFcmToken(authUser.userId);
+      return;
+    }
 
     // Listener de mensajes en foreground (mientras el conductor usa la app)
     const unsubForeground = registerForegroundMessageHandler();
@@ -364,8 +375,10 @@ function AppContent() {
     return () => {
       unsubForeground();
       unsubRefresh();
+      void revokeFCMToken();
+      void clearProviderFcmToken(authUser.userId);
     };
-  }, [authUser?.userId, driverAccount?.status]);
+  }, [authUser?.userId, driverAccount?.status, driverStatus, activeOrder?.id]);
 
 
   // Fetch driver account dynamically if user signs in without reloading the app

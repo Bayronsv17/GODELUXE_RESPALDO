@@ -23,7 +23,8 @@ interface Props {
 // Cuánto se mueve el card hacia abajo cuando está colapsado
 const COLLAPSED_OFFSET = 170;
 
-const SPRING = { tension: 180, friction: 22, useNativeDriver: true };
+// JS driver avoids Fabric reconnect issues when the card unmounts during state changes.
+const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
 
 export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpenMenu, loading }) => {
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();

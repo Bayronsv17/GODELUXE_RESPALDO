@@ -133,6 +133,25 @@ export async function clearCachedFCMToken(): Promise<void> {
   await AsyncStorage.removeItem(FCM_TOKEN_KEY);
 }
 
+/**
+ * Revoca el token FCM local del dispositivo.
+ *
+ * Se usa cuando el conductor se desconecta para evitar que el backend siga
+ * teniendo un token válido y pueda seguir enviando notificaciones.
+ */
+export async function revokeFCMToken(): Promise<void> {
+  const messaging = getMessaging();
+  try {
+    if (messaging?.deleteToken) {
+      await messaging.deleteToken();
+    }
+  } catch (e) {
+    console.warn('[PushNotification] revokeFCMToken deleteToken error:', e);
+  } finally {
+    await clearCachedFCMToken();
+  }
+}
+
 // ── Mostrar notificación local ────────────────────────────────────────────────
 
 export async function showLocalNotification(payload: PushNotificationPayload): Promise<void> {

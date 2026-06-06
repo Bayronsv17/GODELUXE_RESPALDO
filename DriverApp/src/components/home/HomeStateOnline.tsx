@@ -29,7 +29,8 @@ const VIP_PHRASES = [
 
 // Cuánto se mueve el card hacia abajo cuando está colapsado (oculta estadísticas y botón)
 const COLLAPSED_OFFSET = 170;
-const SPRING = { tension: 180, friction: 22, useNativeDriver: true };
+// JS driver here is safer under Fabric when these cards mount/unmount rapidly.
+const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
 
 
 // Borde giratorio 360° alrededor de la tarjeta
@@ -37,14 +38,21 @@ const SpinningBorder: React.FC<{ width: number; height: number }> = ({ width, he
   const rotation = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.loop(
+    const loop = Animated.loop(
       Animated.timing(rotation, {
         toValue: 1,
         duration: 2800,
         easing: Easing.linear,
-        useNativeDriver: true,
+        useNativeDriver: false,
       })
-    ).start();
+    );
+
+    loop.start();
+
+    return () => {
+      loop.stop();
+      rotation.stopAnimation();
+    };
   }, [rotation]);
 
   const rotate = rotation.interpolate({
@@ -158,6 +166,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
   const [showSOSConfirm, setShowSOSConfirm] = useState(false);
   const sosScaleAnim = useRef(new Animated.Value(0)).current;
   const sosPulse = useRef(new Animated.Value(1)).current;
+  const sosPulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
 
   const openSafetyModal = () => {
     setShowSafetyModal(true);
@@ -166,7 +175,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
       toValue: 0,
       tension: 110,
       friction: 14,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   };
 
@@ -175,7 +184,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
       toValue: 350,
       duration: 220,
       easing: Easing.bezier(0.25, 1, 0.5, 1),
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start(() => {
       setShowSafetyModal(false);
     });
@@ -188,17 +197,23 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
       toValue: 1,
       tension: 140,
       friction: 10,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
-    Animated.loop(
+
+    sosPulseLoopRef.current?.stop();
+    const pulseLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(sosPulse, { toValue: 1.15, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(sosPulse, { toValue: 1, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(sosPulse, { toValue: 1.15, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
+        Animated.timing(sosPulse, { toValue: 1, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
       ])
-    ).start();
+    );
+    sosPulseLoopRef.current = pulseLoop;
+    pulseLoop.start();
   };
 
   const closeSOSConfirm = () => {
+    sosPulseLoopRef.current?.stop();
+    sosPulseLoopRef.current = null;
     sosPulse.stopAnimation();
     Animated.timing(sosScaleAnim, {
       toValue: 0,
@@ -207,6 +222,16 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
       useNativeDriver: true,
     }).start(() => setShowSOSConfirm(false));
   };
+
+  useEffect(() => {
+    return () => {
+      sosPulseLoopRef.current?.stop();
+      translateY.stopAnimation();
+      safetySlideAnim.stopAnimation();
+      sosScaleAnim.stopAnimation();
+      sosPulse.stopAnimation();
+    };
+  }, [safetySlideAnim, sosPulse, sosScaleAnim, translateY]);
 
   const snapToExpanded = () => {
     isCollapsed.current = false;

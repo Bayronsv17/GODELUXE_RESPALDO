@@ -70,6 +70,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
     const lastSyncRef = useRef<number>(0);
     const lastSyncedLocationRef = useRef<DriverLocation | null>(null);
 
+    
     // ── Al montar: carga la última ubicación cacheada (técnica Uber/DiDi) ──
     // Esto permite que el mapa arranque instantáneamente en la posición correcta
     // mientras el GPS en vivo converge, evitando el salto desde DEFAULT_REGION.

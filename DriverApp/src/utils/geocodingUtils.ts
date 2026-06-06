@@ -1,9 +1,16 @@
 import { GOOGLE_MAPS_API_KEY } from '@env';
 
+const geocodeCache: Record<string, string> = {};
+
 /**
  * Convierte coordenadas (lat, lng) en una dirección legible usando la API de Google Maps.
  */
 export async function reverseGeocode(lat: number, lng: number): Promise<string> {
+  const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
+  if (geocodeCache[key]) {
+    return geocodeCache[key];
+  }
+
   if (!GOOGLE_MAPS_API_KEY) {
     console.warn('[geocodingUtils] No Google Maps API Key found');
     return 'Ubicación desconocida';
@@ -26,15 +33,23 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
       // Limpiamos un poco para que no sea excesivamente largo
       // Si el resultado empieza por un código raro, intentamos el siguiente split
       const parts = fullAddress.split(',');
+      let resultAddress = '';
       if (parts[0].includes('+') && parts.length > 1) {
-        return parts.slice(1, 3).join(',').trim();
+        resultAddress = parts.slice(1, 3).join(',').trim();
+      } else {
+        resultAddress = parts.slice(0, 2).join(',').trim();
       }
-      return parts.slice(0, 2).join(',').trim();
+      
+      geocodeCache[key] = resultAddress;
+      return resultAddress;
     }
     
-    return `${lat.toFixed(4)}, ${lng.toFixed(4)}`; // Fallback a coordenadas
+    const fallback = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+    geocodeCache[key] = fallback;
+    return fallback;
   } catch (error) {
     console.warn('[geocodingUtils] Error:', error);
     return 'Error al obtener dirección';
   }
 }
+

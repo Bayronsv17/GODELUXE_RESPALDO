@@ -231,6 +231,35 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
   }
 };
 
+/**
+ * Elimina el token FCM persistido en DynamoDB cuando el conductor se desconecta.
+ * Así evitamos que el backend siga enviando notificaciones a un conductor
+ * que ya no está buscando viajes.
+ */
+export const clearProviderFcmToken = async (userId: string): Promise<void> => {
+  try {
+    const existing = await getProviderByUserId(userId);
+    if (!existing?.id) {
+      console.warn('[providerOnboardingService] clearProviderFcmToken: Provider no encontrado para userId:', userId);
+      return;
+    }
+
+    await client.graphql({
+      query: UPDATE_PROVIDER_FCM_TOKEN,
+      variables: {
+        input: {
+          id: existing.id,
+          fcmToken: null,
+        },
+      },
+    });
+
+    console.log('[providerOnboardingService] FCM token borrado en DynamoDB para userId:', userId);
+  } catch (err) {
+    console.warn('[providerOnboardingService] clearProviderFcmToken error:', err);
+  }
+};
+
 export const subscribeToProviderStatus = (
   userId: string,
   onStatusChange: (status: ProviderStatus, rejectionReason?: string | null) => void,

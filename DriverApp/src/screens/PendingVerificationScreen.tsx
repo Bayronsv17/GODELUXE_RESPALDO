@@ -37,13 +37,13 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                     toValue: 1.1,
                     duration: 1500,
                     easing: Easing.inOut(Easing.ease),
-                    useNativeDriver: true,
+                    useNativeDriver: false,
                 }),
                 Animated.timing(pulseAnim, {
                     toValue: 1,
                     duration: 1500,
                     easing: Easing.inOut(Easing.ease),
-                    useNativeDriver: true,
+                    useNativeDriver: false,
                 }),
             ])
         ).start();

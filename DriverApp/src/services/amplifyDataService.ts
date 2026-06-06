@@ -17,6 +17,34 @@ import { calculateFare } from '../utils/fareUtils';
 import { APP_CONFIG } from '../config/appConfig';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 
+interface MutationExecutionOptions {
+  allowOfflineQueue?: boolean;
+}
+
+const getGraphQLErrorMessage = (result: any, fallback: string) => {
+  const errors = result?.errors;
+  if (!Array.isArray(errors) || errors.length === 0) {
+    return fallback;
+  }
+
+  return errors
+    .map((error: any) => error?.message || error?.errorType || 'GraphQL error')
+    .join(' | ');
+};
+
+const requireGraphQLField = <T,>(result: any, fieldName: string, fallbackMessage: string): T => {
+  if (Array.isArray(result?.errors) && result.errors.length > 0) {
+    throw new Error(getGraphQLErrorMessage(result, fallbackMessage));
+  }
+
+  const value = result?.data?.[fieldName];
+  if (value == null) {
+    throw new Error(fallbackMessage);
+  }
+
+  return value as T;
+};
+
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
 const LIST_CARS_BY_USER = /* GraphQL */ `
@@ -152,22 +180,36 @@ const ON_UPDATE_CAR = /* GraphQL */ `
 
 export const listUserCars = async (userId: string): Promise<Car[]> => {
   const res: any = await client.graphql({ query: LIST_CARS_BY_USER, variables: { userId } });
+  if (Array.isArray(res?.errors) && res.errors.length > 0) {
+    throw new Error(getGraphQLErrorMessage(res, 'No se pudieron listar los vehículos del conductor.'));
+  }
   return res?.data?.carsByUserId?.items ?? [];
 };
 
 export const getCarById = async (id: string): Promise<Car | null> => {
   const res: any = await client.graphql({ query: GET_CAR, variables: { id } });
+  if (Array.isArray(res?.errors) && res.errors.length > 0) {
+    throw new Error(getGraphQLErrorMessage(res, 'No se pudo obtener el vehículo.'));
+  }
   return res?.data?.getCar ?? null;
 };
 
 export const createDriverCar = async (input: Partial<Car> & { userId: string; type: string; isActive: boolean }): Promise<Car> => {
   const res: any = await client.graphql({ query: CREATE_CAR, variables: { input } });
-  return res?.data?.createCar;
+  return requireGraphQLField<Car>(res, 'createCar', 'No se pudo crear el vehículo del conductor.');
 };
 
-export const updateDriverCar = async (input: Partial<Car> & { id: string }): Promise<Car> => {
+export const updateDriverCar = async (
+  input: Partial<Car> & { id: string },
+  options: MutationExecutionOptions = {},
+): Promise<Car> => {
   const { isConnected, enqueue } = useOfflineQueueStore.getState();
+  const allowOfflineQueue = options.allowOfflineQueue ?? true;
+
   if (!isConnected) {
+    if (!allowOfflineQueue) {
+      throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_CAR');
+    }
     console.log('[amplifyDataService] Dispositivo offline, encolando updateDriverCar:', input);
     void enqueue('UPDATE_CAR', input);
     return {
@@ -177,7 +219,7 @@ export const updateDriverCar = async (input: Partial<Car> & { id: string }): Pro
 
   try {
     const res: any = await client.graphql({ query: UPDATE_CAR, variables: { input } });
-    return res?.data?.updateCar;
+    return requireGraphQLField<Car>(res, 'updateCar', 'No se pudo actualizar el vehículo del conductor.');
   } catch (error: any) {
     const isNetworkError =
       error.message?.toLowerCase().includes('network') ||
@@ -185,6 +227,9 @@ export const updateDriverCar = async (input: Partial<Car> & { id: string }): Pro
       error.name === 'TypeError';
 
     if (isNetworkError) {
+      if (!allowOfflineQueue) {
+        throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_CAR');
+      }
       console.log('[amplifyDataService] Error de red en updateDriverCar, encolando:', input);
       void enqueue('UPDATE_CAR', input);
       return {
@@ -273,6 +318,9 @@ const normalizeOrder = (o: any): Order => {
 
 export const getOrder = async (id: string): Promise<Order | null> => {
   const res: any = await client.graphql({ query: GET_ORDER, variables: { id } });
+  if (Array.isArray(res?.errors) && res.errors.length > 0) {
+    throw new Error(getGraphQLErrorMessage(res, 'No se pudo obtener la orden.'));
+  }
   const o = res?.data?.getOrder;
   return o ? normalizeOrder(o) : null;
 };
@@ -286,9 +334,18 @@ export const getUserById = async (id: string): Promise<{ id: string; username: s
   }
 };
 
-export const updateOrderData = async (input: Partial<Order> & { id: string }, condition?: any): Promise<Order> => {
+export const updateOrderData = async (
+  input: Partial<Order> & { id: string },
+  condition?: any,
+  options: MutationExecutionOptions = {},
+): Promise<Order> => {
   const { isConnected, enqueue } = useOfflineQueueStore.getState();
+  const allowOfflineQueue = options.allowOfflineQueue ?? true;
+
   if (!isConnected) {
+    if (!allowOfflineQueue) {
+      throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER');
+    }
     console.log('[amplifyDataService] Dispositivo offline, encolando updateOrderData:', input);
     void enqueue('UPDATE_ORDER', input, condition);
     return {
@@ -298,7 +355,7 @@ export const updateOrderData = async (input: Partial<Order> & { id: string }, co
 
   try {
     const res: any = await client.graphql({ query: UPDATE_ORDER, variables: { input, condition } });
-    return res?.data?.updateOrder;
+    return requireGraphQLField<Order>(res, 'updateOrder', 'No se pudo actualizar la orden.');
   } catch (error: any) {
     const isNetworkError =
       error.message?.toLowerCase().includes('network') ||
@@ -306,6 +363,9 @@ export const updateOrderData = async (input: Partial<Order> & { id: string }, co
       error.name === 'TypeError';
 
     if (isNetworkError) {
+      if (!allowOfflineQueue) {
+        throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER');
+      }
       console.log('[amplifyDataService] Error de red en updateOrderData, encolando:', input);
       void enqueue('UPDATE_ORDER', input, condition);
       return {
