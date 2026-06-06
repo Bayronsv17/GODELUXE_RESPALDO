@@ -215,15 +215,9 @@ export function DrawerMenu({
             onPress: () => { onClose(); setTimeout(onNavigateWallet, 220); },
         },
         {
-            id: 'earnings',
-            icon: 'cash-outline',
-            label: 'Ganancias',
-            onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
-        },
-        {
             id: 'analytics',
             icon: 'stats-chart-outline',
-            label: 'Analítica',
+            label: 'Mi Rendimiento',
             onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
         },
         {

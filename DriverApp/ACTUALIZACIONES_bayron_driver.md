@@ -21,6 +21,7 @@ Se construyó desde cero el sistema de "Billetera" (Wallet) que le permite a los
 *   **Historial Híbrido Unificado:** Se creó una función de mapeo (`orderToWalletTransaction`) que combina las órdenes completadas de **AWS AppSync** (ingresos) con los `payouts` de **Stripe** (retiros). Todo se ordena cronológicamente (del más reciente al más antiguo) en una única lista (`FlatList`) sin fricción.
 *   **Cálculo de Comisiones:** La UI ahora muestra las métricas de negocio reales, calculando en tiempo real las ganancias netas del conductor (80%) contra la tarifa de la plataforma (20% por viaje), evitando porcentajes estáticos (hardcodeados).
 *   **Backend Seguro (DynamoDB):** Se actualizó el proxy lambda de Stripe (`backend-lambdas/stripe-wallet/index.js`) para que al conectar la cuenta, el `stripeAccountId` se guarde como atributo en la tabla principal de **`Provider`** de DynamoDB, vinculándose mediante el GSI `byUserId`.
+*   **Limpieza de Menú Lateral (Drawer):** Se removió la opción redundante de "Ganancias" en el DrawerMenu ya que su funcionalidad está 100% cubierta por el historial de la Billetera. También se renombró la opción "Analítica" a **"Mi Rendimiento"** para alinearla mejor con el lenguaje del conductor.
 
 ---
 
