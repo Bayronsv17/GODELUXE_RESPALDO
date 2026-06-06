@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert } from 'react-native';
+import React, { useState, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert, Animated, Easing } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
@@ -46,6 +46,29 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 }) => {
   const insets = useSafeAreaInsets();
   const [showSafetyModal, setShowSafetyModal] = useState(false);
+  const safetySlideAnim = useRef(new Animated.Value(350)).current;
+
+  const openSafetyModal = () => {
+    setShowSafetyModal(true);
+    safetySlideAnim.setValue(350);
+    Animated.spring(safetySlideAnim, {
+      toValue: 0,
+      tension: 110,
+      friction: 14,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const closeSafetyModal = () => {
+    Animated.timing(safetySlideAnim, {
+      toValue: 350,
+      duration: 220,
+      easing: Easing.bezier(0.25, 1, 0.5, 1),
+      useNativeDriver: true,
+    }).start(() => {
+      setShowSafetyModal(false);
+    });
+  };
   const unreadCount = useChatStore(state => state.unreadByOrder[order.id] ?? 0);
   const markRead = useChatStore(state => state.markRead);
   const authUser = useAuthStore(state => state.authUser);
@@ -121,24 +144,26 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       </View>
 
       {/* BOTÓN RECENTRAR GPS ("Mi ubicación") */}
-      <TouchableOpacity 
-        style={styles.floatingPillBtn} 
+      <TouchableOpacity
+        style={styles.floatingPillBtn}
         onPress={onCenterMap}
         activeOpacity={0.7}
       >
-        <Icon name="locate-outline" size={18} color="#2563eb" />
+        <View style={styles.yellowIconContainer}>
+          <Icon name="navigate" size={12} color="#0f172a" style={{ transform: [{ rotate: '45deg' }] }} />
+        </View>
         <Text style={styles.floatingPillText}>Mi ubicación</Text>
       </TouchableOpacity>
 
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
-      <TouchableOpacity 
-        style={styles.floatingCircleBtn} 
-        onPress={() => setShowSafetyModal(true)}
+      <TouchableOpacity
+        style={styles.floatingCircleBtn}
+        onPress={openSafetyModal}
         activeOpacity={0.7}
         accessibilityRole="button"
         accessibilityLabel="Centro de seguridad"
       >
-        <Icon name="shield-checkmark" size={22} color="#2563eb" />
+        <Icon name="shield-checkmark" size={22} color="#fbbf24" />
         {unreadSupportCount > 0 && (
           <View style={styles.badgeContainer}>
             <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
@@ -150,21 +175,27 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       <Modal
         visible={showSafetyModal}
         transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowSafetyModal(false)}
+        animationType="fade"
+        onRequestClose={closeSafetyModal}
       >
         <View style={styles.modalOverlay}>
-          <View style={[styles.safetyModalContainer, { paddingBottom: Math.max(insets.bottom, 24) }]}>
+          <Animated.View style={[styles.safetyModalContainer, { paddingBottom: Math.max(insets.bottom, 24), transform: [{ translateY: safetySlideAnim }] }]}>
             {/* Header del Modal */}
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderLeft}>
                 <View style={styles.shieldIconBg}>
-                  <Icon name="shield-checkmark" size={24} color="#3b82f6" />
+                  <Icon name="shield-checkmark" size={24} color="#fbbf24" />
                 </View>
-                <Text style={styles.modalTitle}>Centro de Seguridad</Text>
+                <View>
+                  <Text style={styles.modalTitle}>Centro de Seguridad</Text>
+                  <View style={styles.modalBadge}>
+                    <View style={styles.activeDot} />
+                    <Text style={styles.modalBadgeText}>SISTEMA DE ASISTENCIA VIP</Text>
+                  </View>
+                </View>
               </View>
-              <TouchableOpacity onPress={() => setShowSafetyModal(false)} style={styles.closeModalBtn}>
-                <Icon name="close" size={24} color="#64748b" />
+              <TouchableOpacity onPress={closeSafetyModal} style={styles.closeModalBtn}>
+                <Icon name="close" size={22} color="#0f172a" />
               </TouchableOpacity>
             </View>
 
@@ -174,24 +205,24 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
             {/* Opciones de Seguridad */}
             <View style={styles.safetyOptionsList}>
-              
+
               {/* 1. Botón 911 Emergencias */}
-              <TouchableOpacity 
-                style={[styles.safetyOptionCard, styles.emergencyCard]} 
+              <TouchableOpacity
+                style={[styles.safetyOptionCard, styles.emergencyCard]}
                 onPress={() => {
                   Alert.alert(
-                    "Activar SOS 911", 
+                    "Activar SOS 911",
                     "¿Estás seguro de que deseas activar la alerta SOS de emergencia?",
                     [
                       { text: "Cancelar", style: "cancel" },
-                      { 
-                        text: "Activar", 
-                        style: "destructive", 
+                      {
+                        text: "Activar",
+                        style: "destructive",
                         onPress: () => {
                           console.log("Activando SOS 911...");
                           setShowSafetyModal(false);
                           onTriggerSOS?.();
-                        } 
+                        }
                       }
                     ]
                   );
@@ -199,26 +230,26 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                 activeOpacity={0.8}
               >
                 <View style={[styles.optionIconBox, styles.emergencyIconBox]}>
-                  <Icon name="call" size={22} color="#ef4444" />
+                  <Icon name="call" size={22} color="#ffffff" />
                 </View>
                 <View style={styles.optionTextContainer}>
                   <Text style={[styles.optionTitle, styles.emergencyTitle]}>Activar SOS 911</Text>
                   <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
                 </View>
-                <Icon name="chevron-forward" size={20} color="#ef4444" />
+                <Icon name="chevron-forward" size={20} color="#e11d48" />
               </TouchableOpacity>
 
               {/* 2. Soporte GO DELUXE 24/7 */}
-              <TouchableOpacity 
-                style={styles.safetyOptionCard} 
+              <TouchableOpacity
+                style={styles.safetyOptionCard}
                 onPress={() => {
-                  setShowSafetyModal(false);
+                  closeSafetyModal();
                   onOpenSupportChat?.();
                 }}
                 activeOpacity={0.8}
               >
-                <View style={[styles.optionIconBox, { backgroundColor: '#eff6ff' }]}>
-                  <Icon name="headset" size={22} color="#3b82f6" />
+                <View style={[styles.optionIconBox, styles.supportIconBox]}>
+                  <Icon name="headset" size={22} color="#fbbf24" />
                   {unreadSupportCount > 0 && (
                     <View style={styles.innerBadgeContainer}>
                       <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
@@ -229,11 +260,11 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                   <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
                   <Text style={styles.optionDescription}>Línea prioritaria para incidentes de plataforma</Text>
                 </View>
-                <Icon name="chevron-forward" size={20} color="#64748b" />
+                <Icon name="chevron-forward" size={20} color="#0f172a" />
               </TouchableOpacity>
 
             </View>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
 
@@ -280,7 +311,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             <Icon name="navigate-circle-outline" size={24} color="white" accessible={false} />
             <Text style={styles.navActionText} accessible={false}>NAVEGAR</Text>
           </TouchableOpacity>
-          
+
           {renderMainButton()}
         </View>
       </View>
@@ -485,12 +516,12 @@ const styles = StyleSheet.create({
     bottom: 265, // Posicionado encima del botón escudo
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    backgroundColor: '#0f172a',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#1e293b',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -500,10 +531,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   floatingPillText: {
-    color: '#334155',
-    fontWeight: '700',
+    color: '#ffffff',
+    fontWeight: '800',
     fontSize: 13,
     letterSpacing: 0.3,
+  },
+  yellowIconContainer: {
+    backgroundColor: '#fbbf24',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   floatingCircleBtn: {
     position: 'absolute',
@@ -512,11 +551,11 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0f172a',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderWidth: 1.5,
+    borderColor: '#fbbf24',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -527,7 +566,7 @@ const styles = StyleSheet.create({
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'flex-end',
   },
   safetyModalContainer: {
@@ -538,15 +577,15 @@ const styles = StyleSheet.create({
     paddingTop: 28,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.15,
     shadowRadius: 24,
     elevation: 30,
   },
   modalHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 16,
   },
   modalHeaderLeft: {
     flexDirection: 'row',
@@ -556,16 +595,39 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#0f172a',
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 14,
   },
   modalTitle: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '800',
     color: '#0f172a',
-    letterSpacing: -0.4,
+    letterSpacing: -0.5,
+  },
+  modalBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  activeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#10b981',
+    marginRight: 5,
+  },
+  modalBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#475569',
+    letterSpacing: 0.8,
   },
   closeModalBtn: {
     width: 36,
@@ -583,7 +645,7 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   safetyOptionsList: {
-    gap: 14,
+    gap: 12,
     marginBottom: 28,
   },
   safetyOptionCard: {
@@ -597,9 +659,9 @@ const styles = StyleSheet.create({
     borderColor: '#f1f5f9',
   },
   emergencyCard: {
-    backgroundColor: '#fef2f2',
-    borderColor: '#fee2e2',
-    borderWidth: 1.5,
+    backgroundColor: '#fff5f5',
+    borderColor: '#fecdd3',
+    borderWidth: 1.2,
   },
   optionIconBox: {
     width: 46,
@@ -610,20 +672,23 @@ const styles = StyleSheet.create({
     marginRight: 16,
   },
   emergencyIconBox: {
-    backgroundColor: '#fee2e2',
+    backgroundColor: '#e11d48',
+  },
+  supportIconBox: {
+    backgroundColor: '#0f172a',
   },
   optionTextContainer: {
     flex: 1,
     marginRight: 12,
   },
   optionTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
     color: '#0f172a',
     marginBottom: 3,
   },
   emergencyTitle: {
-    color: '#ef4444',
+    color: '#e11d48',
     fontWeight: '800',
   },
   optionDescription: {

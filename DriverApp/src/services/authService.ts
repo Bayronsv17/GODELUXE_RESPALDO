@@ -50,6 +50,17 @@ export const restoreCurrentSession = async (): Promise<AuthSessionUser | null> =
   };
 };
 
+export const getAuthBearerToken = async (): Promise<string | null> => {
+  try {
+    const session = await fetchAuthSession();
+    return session.tokens?.idToken?.toString() ?? session.tokens?.accessToken?.toString() ?? null;
+  } catch (err) {
+    console.error('[authService] Error retrieving session token:', err);
+    return null;
+  }
+};
+
+
 export const registerWithEmail = async (email: string, password: string) => {
   if (!isAuthConfigured()) throw new Error(authNotConfiguredError);
 

@@ -17,6 +17,8 @@ export interface DriverDocuments {
   circulationCardPhotoUri: string;
 }
 
+export type DriverDocumentKey = keyof DriverDocuments;
+
 export interface DriverAccount {
   userId: string;
   phone: string;

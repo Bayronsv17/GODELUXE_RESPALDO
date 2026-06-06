@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import MapView, { Marker, Polygon, Polyline, PROVIDER_GOOGLE, Region } from 'react-native-maps';
+import MapView, { Marker, Polygon, Polyline, PROVIDER_GOOGLE, Region, Circle } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
@@ -128,14 +128,19 @@ const getInstructionIconName = (maneuver?: string) => {
 const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: number, longitude: number, heading?: number }) => (
   <Marker
     coordinate={{ latitude, longitude }}
-    anchor={{ x: 0.5, y: 0.5 }}
-    flat
-    rotation={heading ?? 0}
-    tracksViewChanges={false}
+    anchor={{ x: 0.5, y: 0.67 }}
+    tracksViewChanges={true}
   >
-    <View style={{ alignItems: 'center', justifyContent: 'center', width: 40, height: 40 }}>
-      <View style={localStyles.driverCarMarker}>
-        <Icon name="car" size={18} color="#ffffff" />
+    <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'flex-start', backgroundColor: 'transparent', paddingTop: 2 }}>
+      {/* Contenedor del pin unificado con elevación y amplios márgenes laterales para evitar recortes de sombra */}
+      <View style={{ alignItems: 'center', justifyContent: 'flex-start', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 3, shadowOffset: { width: 0, height: 1.5 }, elevation: 4 }}>
+        {/* Círculo */}
+        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#0f172a', borderWidth: 1.5, borderColor: '#fbbf24', justifyContent: 'center', alignItems: 'center' }}>
+          <Text style={{ fontSize: 8, fontWeight: '900', color: '#fbbf24', letterSpacing: 0.2, lineHeight: 9 }}>GO</Text>
+          <MaterialCommunityIcon name="crown" size={7} color="#fbbf24" style={{ marginTop: -1 }} />
+        </View>
+        {/* Puntero */}
+        <View style={{ width: 0, height: 0, backgroundColor: 'transparent', borderStyle: 'solid', borderLeftWidth: 3, borderRightWidth: 3, borderTopWidth: 4.5, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: '#fbbf24', alignSelf: 'center', marginTop: -0.5 }} />
       </View>
     </View>
   </Marker>
@@ -147,8 +152,71 @@ const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: numb
 
 
 const localStyles = StyleSheet.create({
+  markerContainer: {
+    width: 64,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  haloPulse: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: 'rgba(251, 191, 36, 0.12)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(251, 191, 36, 0.3)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'visible',
+  },
+  pinWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  pinCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#0f172a',
+    borderWidth: 2,
+    borderColor: '#fbbf24',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  pinText: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: '#fbbf24',
+    letterSpacing: 0.5,
+    lineHeight: 11,
+  },
+  crownIcon: {
+    marginTop: 0,
+  },
+  pinPointer: {
+    width: 0,
+    height: 0,
+    backgroundColor: 'transparent',
+    borderStyle: 'solid',
+    borderLeftWidth: 4,
+    borderRightWidth: 4,
+    borderTopWidth: 5,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderTopColor: '#fbbf24',
+    alignSelf: 'center',
+    marginTop: -1,
+  },
   driverCarMarker: {
-    backgroundColor: '#1C1C1E', // Match client highlight
+    backgroundColor: '#1C1C1E',
     padding: 6,
     borderRadius: 20,
     borderWidth: 2,
@@ -701,7 +769,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
-        showsUserLocation={hasLocationPermission}
+        showsUserLocation={false}
         followsUserLocation={false}
         showsMyLocationButton={false}
         initialRegion={mapInitialRegion}
@@ -847,7 +915,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
       {showPreferences && activeOrder && (
         <PassengerPreferencesCard
           preferences={activeOrder.preferences ?? ['quiet_ride']}
-          passengerName={activeOrder.passengerUsername}
+          passengerName={activeOrder.passengerUsername ?? undefined}
           onDismiss={() => setShowPreferences(false)}
         />
       )}

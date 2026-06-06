@@ -8,9 +8,8 @@ import {
     Animated,
     Dimensions,
     Image,
-    Linking,
-    Alert,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
@@ -50,13 +49,15 @@ interface Props {
     onNavigateAccount: () => void;
     onNavigateEarnings: () => void;
     onNavigateAnalytics: () => void;
+    onNavigateSupport: () => void;
+    onNavigateWallet: () => void;
     onSignOut: () => void;
     /** Modo prueba: ignora el filtro de tier y acepta todos los tipos de servicio */
     acceptAllTypes?: boolean;
     onToggleAcceptAllTypes?: () => void;
 }
 
-const getTierBadgeConfig = (tier?: DriverAccount['vehicleTier']) => {
+const getTierBadgeConfig = (tier?: string) => {
     const t = tier || 'LITE';
     switch (t) {
         case 'BLACK':
@@ -96,13 +97,15 @@ export function DrawerMenu({
     onNavigateAccount,
     onNavigateEarnings,
     onNavigateAnalytics,
+    onNavigateSupport,
+    onNavigateWallet,
     onSignOut,
     acceptAllTypes = false,
     onToggleAcceptAllTypes,
 }: Props) {
     const insets = useSafeAreaInsets();
     const [dndActive, setDndActive] = useState(isDrivingMode());
-    const [stats, setStats] = useState({ rating: '5.0', completed: 0, ratedTrips: 0, totalHistory: 0 });
+    const [stats, setStats] = useState<{ rating: string; completed: number; ratedTrips: number; totalHistory: number } | null>(null);
     const [statsError, setStatsError] = useState(false);
     const carId = useDriverStore((s) => s.carId);
     const car = useDriverStore((s) => s.car);
@@ -115,7 +118,7 @@ export function DrawerMenu({
     useEffect(() => {
         setDndActive(isDrivingMode());
         if (visible && driverAccount?.userId) {
-            void fetchMenuStats();
+            void loadStatsWithCache(driverAccount.userId);
         }
     }, [visible, driverAccount?.userId, resolvedCarId]);
 
@@ -123,27 +126,45 @@ export function DrawerMenu({
         setImgError(false);
     }, [photoUrl, driverAccount?.documents?.profilePhotoUri]);
 
-    const fetchMenuStats = async () => {
-        try {
-            if (!resolvedCarId) return;
-            setStatsError(false);
-            const completedOrders = await fetchCompletedOrders(resolvedCarId);
-            const ratedOrders = completedOrders.filter(o => o.providerRating != null && o.providerRating > 0);
-            
-            let avgRating = 5.0;
-            if (ratedOrders.length > 0) {
-                const totalRating = ratedOrders.reduce((acc, curr) => acc + (curr.providerRating || 0), 0);
-                avgRating = totalRating / ratedOrders.length;
-            }
+    const CACHE_KEY = `drawer_stats_${driverAccount?.userId ?? 'unknown'}`;
 
-            setStats({
-                rating: avgRating.toFixed(1),
+    const loadStatsWithCache = async (userId: string) => {
+        // 1. Leer caché y mostrar INMEDIATAMENTE — sin ningún estado de carga visible
+        try {
+            const cached = await AsyncStorage.getItem(`drawer_stats_${userId}`);
+            if (cached) {
+                setStats(JSON.parse(cached));
+            }
+        } catch { /* ignorar */ }
+        // 2. Refrescar SOLO el caché en background — nunca toca la UI mientras el drawer está abierto
+        //    La próxima vez que se abra el drawer verá los datos frescos de forma instantánea
+        void refreshCacheInBackground();
+    };
+
+    const refreshCacheInBackground = async () => {
+        try {
+            const storeState = useDriverStore.getState();
+            const currentCarId = storeState.carId ?? storeState.car?.id ?? null;
+            if (!currentCarId) return;
+
+            const completedOrders = await fetchCompletedOrders(currentCarId);
+            const ratedOrders = completedOrders.filter(o => o.providerRating != null && o.providerRating > 0);
+            const avgRating = ratedOrders.length > 0
+                ? ratedOrders.reduce((acc, curr) => acc + (curr.providerRating || 0), 0) / ratedOrders.length
+                : null;
+
+            const freshStats = {
+                rating: avgRating !== null ? avgRating.toFixed(1) : '--',
                 completed: completedOrders.length,
                 totalHistory: completedOrders.length,
                 ratedTrips: ratedOrders.length,
-            });
-        } catch (e) {
-            console.warn('[DrawerMenu] Error fetching stats:', e);
+            };
+            // Actualizar el caché y la UI de inmediato
+            await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(freshStats));
+            setStats(freshStats);
+            setStatsError(false);
+        } catch (e: any) {
+            console.warn('[DrawerMenu] Background cache refresh error:', e);
             setStatsError(true);
         }
     };
@@ -177,68 +198,56 @@ export function DrawerMenu({
             icon: 'home-outline',
             label: 'Inicio',
             onPress: () => { onClose(); setTimeout(onNavigateHome, 220); },
-            iconBg: 'rgba(212, 175, 55, 0.12)',
-            iconColor: '#D4AF37',
         },
         {
             id: 'inbox',
             icon: 'mail-outline',
             label: 'Inbox',
             onPress: () => { onClose(); setTimeout(onNavigateInbox, 220); },
-            iconBg: 'rgba(59, 130, 246, 0.12)',
-            iconColor: '#3B82F6',
         },
     ];
 
     const driverItems: MenuItem[] = [
         {
+            id: 'wallet',
+            icon: 'wallet-outline',
+            label: 'Mi Billetera',
+            onPress: () => { onClose(); setTimeout(onNavigateWallet, 220); },
+        },
+        {
             id: 'earnings',
             icon: 'cash-outline',
             label: 'Ganancias',
             onPress: () => { onClose(); setTimeout(onNavigateEarnings, 220); },
-            iconBg: 'rgba(16, 185, 129, 0.12)',
-            iconColor: '#10B981',
         },
         {
             id: 'analytics',
             icon: 'stats-chart-outline',
             label: 'Analítica',
             onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
-            iconBg: 'rgba(16, 185, 129, 0.12)',
-            iconColor: '#10B981',
         },
         {
             id: 'account',
             icon: 'person-outline',
             label: 'Mi Perfil',
             onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
-            iconBg: 'rgba(147, 51, 234, 0.12)',
-            iconColor: '#9333EA',
         },
-    ];
-
-    const supportItems: MenuItem[] = [
         {
-            id: 'help',
-            icon: 'help-circle-outline',
-            label: 'Ayuda',
+            id: 'support',
+            icon: 'headset-outline',
+            label: 'Soporte',
             onPress: () => {
                 onClose();
-                Linking.openURL('https://wa.me/5215500000000?text=Hola%2C%20necesito%20ayuda').catch(() => {
-                    Alert.alert('Soporte', 'Comunícate a soporte@godeluxe.mx');
-                });
+                setTimeout(onNavigateSupport, 220);
             },
-            iconBg: 'rgba(245, 158, 11, 0.12)',
-            iconColor: '#F59E0B',
         },
     ];
 
     const renderItem = (item: MenuItem) => {
-        const isActive = activeRouteId === item.id;
         return (
             <TouchableOpacity
                 key={item.id}
-                style={[styles.menuItem, isActive && styles.menuItemActive]}
+                style={styles.menuItem}
                 onPress={item.onPress}
                 activeOpacity={0.7}
                 accessibilityRole="menuitem"
@@ -247,19 +256,17 @@ export function DrawerMenu({
                         ? `${item.label}, ${item.badge} notificaciones sin leer`
                         : item.label
                 }
-                accessibilityState={{ selected: isActive }}
                 accessibilityHint={`Navegar a ${item.label}`}
             >
-                {isActive && <View style={styles.activeBar} accessible={false} />}
-                <View style={[styles.menuItemIcon, { backgroundColor: isActive ? 'transparent' : (item.iconBg || '#F2F2F7') }]} accessible={false}>
+                <View style={styles.menuItemIcon} accessible={false}>
                     <Icon
                         name={item.icon}
                         size={20}
-                        color={isActive ? C.gold : (item.iconColor || '#8E8E93')}
+                        color="#3C3C43"
                         accessible={false}
                     />
                 </View>
-                <Text style={[styles.menuItemText, isActive && styles.menuItemTextActive]} accessible={false}>
+                <Text style={styles.menuItemText} accessible={false}>
                     {item.label}
                 </Text>
                 {item.badge != null && item.badge > 0 && (
@@ -296,7 +303,7 @@ export function DrawerMenu({
                         >
                             <View style={styles.avatar} accessible={false}>
                                 {photoUrl && !imgError ? (
-                                    <Image source={{ uri: photoUrl }} style={styles.avatarImage} resizeMode="cover" onError={() => setImgError(true)} />
+                                    <Image source={{ uri: photoUrl, cache: 'force-cache' }} style={styles.avatarImage} resizeMode="cover" onError={() => setImgError(true)} />
                                 ) : driverAccount.documents?.profilePhotoUri && !imgError ? (
                                     <S3Image path={driverAccount.documents.profilePhotoUri} style={styles.avatarImage} resizeMode="cover" fallbackInitials={getInitials(driverAccount)} />
                                 ) : (
@@ -331,30 +338,33 @@ export function DrawerMenu({
                                         {[1, 2, 3, 4, 5].map((s) => (
                                             <Icon
                                                 key={s}
-                                                name={s <= Math.floor(Number(stats.rating)) ? "star" : (s - 0.5 <= Number(stats.rating) ? "star-half" : "star-outline")}
+                                                name={!stats || stats.rating === '--' ? 'star-outline' : (s <= Math.floor(Number(stats.rating)) ? 'star' : (s - 0.5 <= Number(stats.rating) ? 'star-half' : 'star-outline'))}
                                                 size={12}
-                                                color={statsError ? '#C7C7CC' : C.gold}
+                                                color={statsError ? '#C7C7CC' : (!stats || stats.rating === '--' ? '#C7C7CC' : C.gold)}
                                                 style={{ marginRight: 2 }}
+                                                accessible={false}
                                             />
                                         ))}
                                     </View>
                                 </View>
-                                <Text style={styles.largeRating}>{statsError ? '--' : stats.rating}</Text>
+                                <Text style={styles.largeRating}>
+                                    {statsError ? '--' : (stats?.rating ?? '--')}
+                                </Text>
                             </View>
-                            
+
                             {statsError
-                                ? <Text style={[styles.experienceSubtext, { color: '#EF4444' }]}>Error al cargar historial</Text>
-                                : <Text style={styles.experienceSubtext}>Basado en {stats.ratedTrips} viajes calificados</Text>
+                                ? <Text style={[styles.experienceSubtext, { color: '#EF4444' }]}>Sin datos disponibles</Text>
+                                : <Text style={styles.experienceSubtext}>Basado en {stats?.ratedTrips ?? '--'} viajes calificados</Text>
                             }
-                            
+
                             <View style={styles.experienceStats}>
                                 <View style={styles.statColumn}>
-                                    <Text style={styles.statNumber}>{stats.completed}</Text>
+                                    <Text style={styles.statNumber}>{stats?.completed ?? '--'}</Text>
                                     <Text style={styles.statLabel}>finalizados</Text>
                                 </View>
                                 <View style={styles.statDivider} />
                                 <View style={styles.statColumn}>
-                                    <Text style={styles.statNumber}>{stats.totalHistory}</Text>
+                                    <Text style={styles.statNumber}>{stats?.totalHistory ?? '--'}</Text>
                                     <Text style={styles.statLabel}>en historial</Text>
                                 </View>
                             </View>
@@ -366,12 +376,9 @@ export function DrawerMenu({
                             {navItems.map(renderItem)}
                         </View>
 
-                        <View style={styles.sectionDivider}>
-                            <Text style={styles.sectionTitle}>CONDUCTOR</Text>
-                        </View>
                         <View style={styles.section}>
                             {driverItems.map(renderItem)}
-                            
+
                             <TouchableOpacity
                                 style={styles.menuItem}
                                 onPress={toggleDnd}
@@ -385,7 +392,7 @@ export function DrawerMenu({
                                     <Icon
                                         name={dndActive ? 'notifications-off-outline' : 'notifications-outline'}
                                         size={20}
-                                        color={dndActive ? C.gold : '#8E8E93'}
+                                        color={dndActive ? C.gold : '#3C3C43'}
                                         accessible={false}
                                     />
                                 </View>
@@ -413,7 +420,7 @@ export function DrawerMenu({
                                     <Icon
                                         name="options-outline"
                                         size={20}
-                                        color={acceptAllTypes ? '#FF9500' : '#8E8E93'}
+                                        color={acceptAllTypes ? '#FF9500' : '#3C3C43'}
                                         accessible={false}
                                     />
                                 </View>
@@ -429,16 +436,8 @@ export function DrawerMenu({
                             </TouchableOpacity>
                         </View>
 
-                        <View style={styles.sectionDivider}>
-                            <Text style={styles.sectionTitle}>SOPORTE</Text>
-                        </View>
-                        <View style={styles.section}>
-                            {supportItems.map(renderItem)}
-                        </View>
-
-                        <View style={{ flex: 1 }} />
-
-                        <View style={styles.footer}>
+                        {/* Cerrar sesión: inline en la lista, igual que app cliente */}
+                        <View style={styles.signOutSection}>
                             <TouchableOpacity
                                 style={styles.signOutButton}
                                 onPress={onSignOut}
@@ -447,10 +446,11 @@ export function DrawerMenu({
                                 accessibilityLabel="Cerrar sesión"
                                 accessibilityHint="Cierra tu sesión actual y regresa a la pantalla de inicio de sesión"
                             >
-                                <Icon name="log-out-outline" size={20} color={C.error} accessible={false} />
+                                <View style={styles.signOutIcon}>
+                                    <Icon name="log-out-outline" size={20} color={C.error} accessible={false} />
+                                </View>
                                 <Text style={styles.signOutText} accessible={false}>Cerrar sesión</Text>
                             </TouchableOpacity>
-                            <Text style={styles.versionText}>v{require('../../package.json').version} · GoDeluxe Driver</Text>
                         </View>
                     </View>
                 </ScrollView>
@@ -473,26 +473,28 @@ const styles = StyleSheet.create({
         backgroundColor: '#FFFFFF',
         zIndex: L.layer.sidebar,
     },
+    // ── Header: fondo oscuro, igual que app cliente ──
     drawerHeader: {
         backgroundColor: '#1C1C1E',
         paddingBottom: 20,
         paddingHorizontal: 20,
+        borderBottomWidth: 0,
     },
     avatarContainer: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'flex-start',
-        marginBottom: 16,
+        marginBottom: 14,
     },
     avatar: {
-        width: 60,
-        height: 60,
-        borderRadius: 30,
+        width: 64,
+        height: 64,
+        borderRadius: 32,
         backgroundColor: '#2C2C2E',
         alignItems: 'center',
         justifyContent: 'center',
         borderWidth: 2,
-        borderColor: 'rgba(255,255,255,0.1)',
+        borderColor: 'rgba(255,255,255,0.15)',
         overflow: 'hidden',
     },
     avatarImage: {
@@ -505,17 +507,17 @@ const styles = StyleSheet.create({
         fontWeight: '700',
     },
     headerInfoVertical: {
-        marginBottom: 24,
-        marginTop: 4,
+        marginBottom: 16,
+        marginTop: 2,
     },
     drawerName: {
         color: '#FFFFFF',
         fontSize: 18,
         fontWeight: '700',
-        marginBottom: 4,
+        marginBottom: 3,
     },
     drawerEmail: {
-        color: '#8E8E93',
+        color: 'rgba(255,255,255,0.55)',
         fontSize: 13,
     },
     premiumTierBadge: {
@@ -527,15 +529,16 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.3,
+        shadowOpacity: 0.15,
         shadowRadius: 4,
-        elevation: 4,
+        elevation: 3,
     },
     premiumTierText: {
         fontSize: 10,
         fontWeight: '800',
         letterSpacing: 0.5,
     },
+    // ── Tarjeta de Experiencia (original) ──
     experienceCard: {
         backgroundColor: '#FFFFFF',
         borderRadius: 12,
@@ -602,59 +605,62 @@ const styles = StyleSheet.create({
     },
     menuContent: {
         flex: 1,
-        paddingTop: 10,
+        paddingTop: 8,
     },
     section: {
-        paddingHorizontal: 8,
+        paddingHorizontal: 0,
     },
     sectionDivider: {
-        paddingHorizontal: 24,
-        paddingTop: 20,
-        paddingBottom: 8,
+        paddingHorizontal: 20,
+        paddingTop: 18,
+        paddingBottom: 6,
     },
     sectionTitle: {
-        color: '#8E8E93',
+        color: '#AEAEB2',
         fontSize: 10,
         fontWeight: '700',
-        letterSpacing: 1,
+        letterSpacing: 1.2,
     },
+    // ── Items: igual que app cliente — sin borderRadius, con separador ──
     menuItem: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderRadius: 12,
-        marginVertical: 1,
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#E5E5EA',
+        marginVertical: 0,
     },
     menuItemActive: {
-        backgroundColor: 'rgba(212, 175, 55, 0.08)',
+        backgroundColor: '#FAFAF5',
     },
     activeBar: {
         position: 'absolute',
         left: 0,
-        top: 12,
-        bottom: 12,
+        top: 10,
+        bottom: 10,
         width: 3,
         borderTopRightRadius: 4,
         borderBottomRightRadius: 4,
         backgroundColor: C.gold,
     },
+    // ── Iconos circulares, igual que app cliente (gris uniforme, sin colores) ──
     menuItemIcon: {
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        backgroundColor: '#F2F2F7',
+        width: 38,
+        height: 38,
+        borderRadius: 19,
+        backgroundColor: '#F0F0F3',
         alignItems: 'center',
         justifyContent: 'center',
-        marginRight: 12,
+        marginRight: 14,
     },
     menuItemIconActive: {
-        backgroundColor: 'transparent',
+        backgroundColor: 'rgba(212, 175, 55, 0.1)',
     },
     menuItemText: {
         flex: 1,
         color: '#1C1C1E',
-        fontSize: 15,
+        fontSize: 16,
         fontWeight: '500',
     },
     menuItemTextActive: {
@@ -677,7 +683,7 @@ const styles = StyleSheet.create({
     },
     dndPill: {
         paddingHorizontal: 8,
-        paddingVertical: 3,
+        paddingVertical: 4,
         borderRadius: 12,
         backgroundColor: '#F2F2F7',
     },
@@ -693,43 +699,47 @@ const styles = StyleSheet.create({
         color: '#FFFFFF',
     },
     menuItemIconTestActive: {
-        backgroundColor: 'rgba(255, 149, 0, 0.1)',
+        backgroundColor: 'rgba(255, 149, 0, 0.12)',
+        borderColor: 'rgba(255, 149, 0, 0.3)',
     },
     menuItemSubtext: {
-        color: '#8E8E93',
+        color: '#AEAEB2',
         fontSize: 11,
         marginTop: 1,
     },
     testPillActive: {
         backgroundColor: '#FF9500',
     },
-    footer: {
-        padding: 24,
-        borderTopWidth: 1,
-        borderTopColor: '#F2F2F7',
+    // ── Cerrar sesión: inline en la lista, separador arriba, igual que cliente ──
+    signOutSection: {
+        marginTop: 8,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: '#E5E5EA',
+        paddingBottom: 12,
     },
     signOutButton: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        gap: 12,
-        marginBottom: 16,
-        paddingVertical: 12,
-        paddingHorizontal: 16,
+        paddingHorizontal: 20,
+        paddingVertical: 16,
+    },
+    signOutIcon: {
+        width: 38,
+        height: 38,
+        borderRadius: 19,
         backgroundColor: 'rgba(255, 59, 48, 0.08)',
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: 'rgba(255, 59, 48, 0.2)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: 14,
     },
     signOutText: {
         color: C.error,
-        fontSize: 15,
-        fontWeight: '700',
+        fontSize: 16,
+        fontWeight: '600',
+        flex: 1,
     },
     versionText: {
-        color: '#C7C7CC',
-        fontSize: 11,
-        textAlign: 'center',
+        display: 'none', // eliminado por diseño
     },
 });
 

@@ -9,7 +9,7 @@ import { haversineDistanceKm } from '../utils/locationUtils';
 import { APP_CONFIG } from '../config/appConfig';
 
 /** SCRUM-142: Lecturas GPS con accuracy mayor a este valor se descartan (metros) */
-const GPS_ACCURACY_THRESHOLD_M = 50;
+const GPS_ACCURACY_THRESHOLD_M = 250;
 
 /** Clave de AsyncStorage para cachear la última ubicación conocida del conductor */
 export const LAST_LOCATION_KEY = '@godeluxe/driver_last_location';
@@ -60,7 +60,7 @@ export function openLocationSettings(): void {
     Linking.openSettings();
 }
 
-export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.SetStateAction<Car | null>>, mapRef: RefObject<MapView | null>, _driverId?: string) {
+export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => void, mapRef: RefObject<MapView | null>, _driverId?: string) {
     const [currentLocation, setCurrentLocation] = useState<DriverLocation | null>(null);
     const [hasLocationPermission, setHasLocationPermission] = useState(Platform.OS !== 'android');
     // SCRUM-141: true cuando el conductor denegó el permiso con "No preguntar más"
@@ -93,11 +93,17 @@ export function useDriverLocation(car: Car | null, setCar: React.Dispatch<React.
     }, []);
 
     useEffect(() => {
-        (async () => {
-            const { granted, denied } = await requestLocationPermission();
-            setHasLocationPermission(granted);
-            setLocationPermissionDenied(denied);
-        })();
+        const timer = setTimeout(async () => {
+            try {
+                const { granted, denied } = await requestLocationPermission();
+                setHasLocationPermission(granted);
+                setLocationPermissionDenied(denied);
+            } catch (err) {
+                console.warn('[useDriverLocation] Error checking location permission on startup:', err);
+            }
+        }, 500);
+
+        return () => clearTimeout(timer);
     }, []);
 
     const carIdRef = useRef(car?.id);

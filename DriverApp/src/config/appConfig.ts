@@ -1,3 +1,5 @@
+import { STRIPE_PAYMENTS_API_URL, STRIPE_PUBLISHABLE_KEY } from '@env';
+
 export const APP_CONFIG = {
     /**
      * REST API — nueva infraestructura GoDeluxe (API Gateway + Lambda + RDS/Redis)
@@ -9,6 +11,12 @@ export const APP_CONFIG = {
         GEO_BASE_URL: 'https://fpnzev698k.execute-api.us-east-2.amazonaws.com',
         /** Endpoint principal para viajes, conductores cercanos, estimaciones → RDS */
         MAIN_BASE_URL: 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com',
+        /** Endpoint para el proxy de pagos (Stripe create/capture) */
+        PAYMENTS_API_URL: STRIPE_PAYMENTS_API_URL || 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com/payments',
+        /** Clave pública de Stripe */
+        STRIPE_PUBLISHABLE_KEY: STRIPE_PUBLISHABLE_KEY || 'pk_test_51TZgVfEzGjlNGMlKDkT7CaRGpUnLz66Uyv2qfI6yBpNQhrT0UEfvrY6JCh7PhJXXH2YWfRsQeLfuzdezgPy9imNb00virJLPsE',
+
+
         /** Tiempo máximo de espera por petición (ms) */
         TIMEOUT_MS: 10000,
         /** Intervalo de reporte de posición al Redis/AppSync (ms) */

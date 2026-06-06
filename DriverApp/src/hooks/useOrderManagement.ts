@@ -27,6 +27,8 @@ import { useChatStore } from '../store/useChatStore';
 import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { APP_CONFIG } from '../config/appConfig';
 import { reverseGeocode } from '../utils/geocodingUtils';
+import { capturePaymentIntent } from '../services/paymentService';
+
 
 /** Radio máximo en km — el conductor solo ve órdenes dentro de este radio. */
 const GEOFENCE_RADIUS_KM = 20;
@@ -38,7 +40,7 @@ interface DriverPosition {
 
 interface UseOrderManagementProps {
     car: Car | null;
-    setCar: React.Dispatch<React.SetStateAction<Car | null>>;
+    setCar: (car: Car | null) => void;
     earningsMultiplier: number;
     /** Tier del conductor — determina qué tipos de viaje puede aceptar */
     vehicleTier?: VehicleTier;
@@ -209,12 +211,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     // ── Estado de red ──────────────────────────────────────────────────────────
     const isNetworkConnected = useOfflineQueueStore(state => state.isConnected);
 
-    useEffect(() => {
-        if (isNetworkConnected && isOnline) {
-            console.log('[useOrderManagement] Red recuperada — refetcheando órdenes...');
-            void fetchNewOrders();
-        }
-    }, [isNetworkConnected, isOnline, fetchNewOrders]);
+
 
     /** Filtra una orden por radio geográfico. */
     const isWithinRadius = useCallback((order: Order): boolean => {
@@ -284,7 +281,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         }
     }, [setOrdersQueue, isWithinRadius, isCompatibleTier, declinedOrderTimestamps, enrichOrders]);
 
+    useEffect(() => {
+        if (isNetworkConnected && isOnline) {
+            console.log('[useOrderManagement] Red recuperada — refetcheando órdenes...');
+            void fetchNewOrders();
+        }
+    }, [isNetworkConnected, isOnline, fetchNewOrders]);
+
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
+
         try {
             const openOrders = await apiFetchUnfulfilledOrders(resolvedCar.id);
 
@@ -335,7 +340,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     // Si realmente no existe, intentar crear uno con los datos del registro (Auto-Healing)
                     const created = await createDriverCar({
                         userId: driverId,
-                        type: user?.vehicleTier || 'LITE',
+                        type: vehicleTier || 'LITE',
                         isActive: false,
                         latitude: driverLocation?.latitude ?? 0,
                         longitude: driverLocation?.longitude ?? 0,
@@ -371,7 +376,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 isActive: nextActive,
                 userId: driverId // Asegura que el cliente pueda encontrar nuestro nombre
             });
-            
+
             if (updatedCar) {
                 setCar(updatedCar);
             } else {
@@ -435,8 +440,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             // preservamos el fareTotal normalizado de selectedOrder para no mostrar $0.00.
             const baseFare = currentOrder?.fareTotal ?? selectedOrder.fareTotal;
             const acceptedOrder = currentOrder
-                ? { ...currentOrder, status: 'ACCEPTED', carId: car.id, fareTotal: baseFare }
-                : { ...selectedOrder, status: 'ACCEPTED', carId: car.id };
+                ? { ...currentOrder, status: 'ACCEPTED' as const, carId: car.id, fareTotal: baseFare }
+                : { ...selectedOrder, status: 'ACCEPTED' as const, carId: car.id };
 
             setActiveOrder(acceptedOrder);
             clearTravelInfo();
@@ -462,7 +467,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
             declineTimersRef.current[orderId] = setTimeout(async () => {
                 delete declineTimersRef.current[orderId];
-                
+
                 // Si el conductor ya no está online, o está en medio de un viaje, no hacemos nada
                 const currentStatus = useOrderStore.getState().driverStatus;
                 const currentActive = useOrderStore.getState().activeOrder;
@@ -473,12 +478,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 try {
                     console.log(`[useOrderManagement] Cooldown de 2m expiró para viaje ${orderId}. Verificando disponibilidad...`);
                     const freshOrder = await getOrder(orderId);
-                    
+
                     if (
-                        freshOrder && 
-                        freshOrder.status === 'PENDING' && 
-                        !freshOrder.carId && 
-                        isWithinRadius(freshOrder) && 
+                        freshOrder &&
+                        freshOrder.status === 'PENDING' &&
+                        !freshOrder.carId &&
+                        isWithinRadius(freshOrder) &&
                         isCompatibleTier(freshOrder)
                     ) {
                         const [enriched] = await enrichOrders([freshOrder]);
@@ -521,9 +526,50 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         try {
             const completedFare = activeOrder.fareTotal || 0;
             const completedId = activeOrder.id;
+            const paymentIntentId = activeOrder.paymentIntentId;
 
-            // Actualizar orden y vehículo en AppSync
-            const finishedOrder = await updateOrderData({ id: completedId, status: 'COMPLETED' });
+            let paymentStatus = 'NO_PAYMENT_INTENT';
+
+            if (paymentIntentId) {
+                const amountCents = Math.round(completedFare * 100);
+                console.log(`[useOrderManagement] Iniciando captura de pago para orden ${completedId}. Intent: ${paymentIntentId}, Monto: ${amountCents} centavos.`);
+                
+                try {
+                    const result = await capturePaymentIntent(paymentIntentId, amountCents);
+                    if (result.success) {
+                        paymentStatus = 'SUCCEEDED';
+                        console.log(`[useOrderManagement] Pago capturado con éxito para orden ${completedId}. Estado: ${result.status}`);
+                    } else {
+                        paymentStatus = result.status || 'FAILED_CAPTURE';
+                        console.warn(`[useOrderManagement] Falló la captura del pago: ${result.error}. Estado guardado: ${paymentStatus}`);
+                        
+                        // Alerta no-bloqueante para informar al conductor del problema con el cobro automático
+                        Alert.alert(
+                            'Cobro Automático Fallido',
+                            'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se ha marcado como completado en el sistema, pero el cobro quedará bajo revisión administrativa.',
+                            [{ text: 'Entendido' }]
+                        );
+                    }
+                } catch (captureErr: any) {
+                    console.error('[useOrderManagement] Error capturando el pago:', captureErr);
+                    paymentStatus = 'FAILED_CAPTURE';
+                    Alert.alert(
+                        'Pago en Revisión',
+                        'Ocurrió un error de conexión al procesar el pago. El viaje se completará y el cobro será auditado por el equipo de soporte.',
+                        [{ text: 'Entendido' }]
+                    );
+                }
+            } else {
+                console.log(`[useOrderManagement] La orden ${completedId} no tiene paymentIntentId. Registrando como NO_PAYMENT_INTENT (Posible pago en efectivo).`);
+            }
+
+            // Actualizar orden en AppSync con estado COMPLETED y estado del pago
+            const finishedOrder = await updateOrderData({ 
+                id: completedId, 
+                status: 'COMPLETED',
+                paymentIntentId: paymentIntentId || undefined,
+                paymentStatus: paymentStatus
+            });
             await updateDriverCar({ id: car.id, orderID: null });
 
             setTotalEarnings((prev) => prev + completedFare, driverId);
@@ -624,14 +670,16 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     if (currentQueue.length <= 1) {
                         useOrderStore.getState().forceResetToOnline();
                     } else {
-                        setOrdersQueue((prev) => prev.filter(o => o.id !== updated.id));
+                        const current = useOrderStore.getState().ordersQueue;
+                        setOrdersQueue(current.filter(o => o.id !== updated.id));
                     }
                     console.log(`[useOrderManagement] Orden ${updated.id} removida de la cola (Status: ${updated.status})`);
                 } else {
-                    // Sigue PENDING pero sus datos cambiaron (ej. Lambda actualizó fareTotal).
-                    // Actualizar el item en cola para mostrar el precio correcto al conductor.
-                    setOrdersQueue((prev) =>
-                        prev.map(o => o.id === updated.id ? { ...o, ...updated } : o)
+                    // Sigue en PENDING pero sus datos cambiaron (ej. Lambda actualizó fareTotal).
+                    // Actualizar el item en la cola para mostrar el precio correcto al conductor.
+                    const current = useOrderStore.getState().ordersQueue;
+                    setOrdersQueue(
+                        current.map(o => o.id === updated.id ? { ...o, ...updated } : o)
                     );
                     console.log(`[useOrderManagement] Orden ${updated.id} actualizada en cola (fareTotal: ${updated.fareTotal})`);
                 }

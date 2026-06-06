@@ -1,3 +1,4 @@
+declare const process: any;
 import { sendDriverMessage, enqueueDriverMessage, retryFailedMessage } from '../chatMessagingService';
 import { client, authClient } from '../amplifyConfig';
 import { useChatStore } from '../../store/useChatStore';

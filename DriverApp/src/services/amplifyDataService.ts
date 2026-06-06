@@ -42,7 +42,9 @@ const ORDER_FIELDS = `id type status
       userId carId createdAt fareTotal distance passengerUsername preferences
       baseFare multiplierApplied quoteAdjustment pricingVersion currency lockedAt
       providerRating providerComment providerReviewedAt originAddress destAddress
-      passengerRating passengerComment passengerReviewedAt`;
+      passengerRating passengerComment passengerReviewedAt
+      paymentIntentId paymentStatus`;
+
 
 const GET_ORDER = /* GraphQL */ `
   query GetOrder($id: ID!) {
@@ -169,7 +171,6 @@ export const updateDriverCar = async (input: Partial<Car> & { id: string }): Pro
     console.log('[amplifyDataService] Dispositivo offline, encolando updateDriverCar:', input);
     void enqueue('UPDATE_CAR', input);
     return {
-      id: input.id,
       ...input,
     } as Car;
   }
@@ -178,7 +179,7 @@ export const updateDriverCar = async (input: Partial<Car> & { id: string }): Pro
     const res: any = await client.graphql({ query: UPDATE_CAR, variables: { input } });
     return res?.data?.updateCar;
   } catch (error: any) {
-    const isNetworkError = 
+    const isNetworkError =
       error.message?.toLowerCase().includes('network') ||
       error.message?.toLowerCase().includes('failed to fetch') ||
       error.name === 'TypeError';
@@ -187,7 +188,6 @@ export const updateDriverCar = async (input: Partial<Car> & { id: string }): Pro
       console.log('[amplifyDataService] Error de red en updateDriverCar, encolando:', input);
       void enqueue('UPDATE_CAR', input);
       return {
-        id: input.id,
         ...input,
       } as Car;
     }
@@ -292,7 +292,6 @@ export const updateOrderData = async (input: Partial<Order> & { id: string }, co
     console.log('[amplifyDataService] Dispositivo offline, encolando updateOrderData:', input);
     void enqueue('UPDATE_ORDER', input, condition);
     return {
-      id: input.id,
       ...input,
     } as Order;
   }
@@ -301,7 +300,7 @@ export const updateOrderData = async (input: Partial<Order> & { id: string }, co
     const res: any = await client.graphql({ query: UPDATE_ORDER, variables: { input, condition } });
     return res?.data?.updateOrder;
   } catch (error: any) {
-    const isNetworkError = 
+    const isNetworkError =
       error.message?.toLowerCase().includes('network') ||
       error.message?.toLowerCase().includes('failed to fetch') ||
       error.name === 'TypeError';
@@ -310,7 +309,6 @@ export const updateOrderData = async (input: Partial<Order> & { id: string }, co
       console.log('[amplifyDataService] Error de red en updateOrderData, encolando:', input);
       void enqueue('UPDATE_ORDER', input, condition);
       return {
-        id: input.id,
         ...input,
       } as Order;
     }
@@ -341,12 +339,21 @@ export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> =>
  * Historial de viajes completados del conductor (reemplaza getDriverTripHistory REST).
  */
 export const fetchCompletedOrders = async (carId: string): Promise<Order[]> => {
-  const res: any = await client.graphql({
-    query: LIST_COMPLETED_ORDERS_BY_CAR,
-    variables: { carId },
-  });
-  const items: Order[] = (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
-  return items.filter((o) => o.status === 'COMPLETED');
+  console.log('[fetchCompletedOrders] Invocado con carId:', carId);
+  try {
+    const res: any = await client.graphql({
+      query: LIST_COMPLETED_ORDERS_BY_CAR,
+      variables: { carId },
+    });
+    console.log('[fetchCompletedOrders] Resultado GraphQL exitoso para carId:', carId, 'Items:', res?.data?.ordersByCarId?.items?.length ?? 0);
+    const items: Order[] = (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
+    const completed = items.filter((o) => o.status === 'COMPLETED');
+    console.log('[fetchCompletedOrders] Total completados filtrados:', completed.length);
+    return completed;
+  } catch (error: any) {
+    console.error('[fetchCompletedOrders] Error en query GraphQL:', error);
+    throw error;
+  }
 };
 
 /**

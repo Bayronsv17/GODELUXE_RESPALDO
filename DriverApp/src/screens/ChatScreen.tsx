@@ -9,8 +9,8 @@ import {
     KeyboardAvoidingView,
     Platform,
     ActivityIndicator,
-    SafeAreaView,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
@@ -26,6 +26,7 @@ interface Props {
 }
 
 export default function ChatScreen({ orderId, driver, passengerLocale, onClose }: Props) {
+    const insets = useSafeAreaInsets();
     const {
         cachedMessages,
         inputText,
@@ -84,7 +85,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
                             <Text style={styles.translatedText}>🌐 {translatedText}</Text>
                         )}
                         <View style={styles.metaRow}>
-                            <Text style={styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
+                            <Text style={mine ? styles.bubbleTimeMine : styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
                             {mine && (
                                 <View style={styles.statusIcon}>
                                     {item.status === 'PENDING' && (
@@ -122,8 +123,8 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
     }, [cachedMessages]);
 
     return (
-        <SafeAreaView style={styles.container}>
-            <View style={styles.header}>
+        <SafeAreaView style={styles.container} edges={['bottom']}>
+            <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
                 <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
                     <Icon name="chevron-back" size={24} color={C.textPrimary} />
                 </TouchableOpacity>
@@ -238,15 +239,14 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: C.bgSecondary },
+    container: { flex: 1, backgroundColor: '#F2F2F7' },
     header: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: C.bgPrimary,
-        borderBottomWidth: 1,
-        borderBottomColor: C.border,
-        paddingTop: 52,
+        backgroundColor: '#FFFFFF',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#E5E5EA',
         paddingBottom: 12,
         paddingHorizontal: 16,
     },
@@ -265,12 +265,12 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         justifyContent: 'center',
         gap: 5,
-        backgroundColor: 'rgba(52,199,89,0.07)',
+        backgroundColor: '#F9F9FB',
         paddingVertical: 5,
-        borderBottomWidth: 1,
-        borderBottomColor: 'rgba(52,199,89,0.12)',
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: '#E5E5EA',
     },
-    encryptedBarText: { color: C.success, fontSize: 10, fontWeight: '600', letterSpacing: 0.4 },
+    encryptedBarText: { color: '#AEAEB2', fontSize: 10, fontWeight: '600', letterSpacing: 0.4 },
     loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
     loadingText: { color: C.textSecond, fontSize: 13 },
     messageList: {
@@ -313,6 +313,7 @@ const styles = StyleSheet.create({
     bubbleTextTheirs: { color: '#1C1C1E', fontSize: 15, lineHeight: 21 },
     metaRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, marginTop: 4 },
     bubbleTime: { color: '#8E8E93', fontSize: 10, fontWeight: '600', textAlign: 'right' },
+    bubbleTimeMine: { color: 'rgba(255,255,255,0.65)', fontSize: 10, fontWeight: '600', textAlign: 'right' },
     statusIcon: { alignItems: 'center', justifyContent: 'center' },
     retryBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingHorizontal: 4 },
     retryBtnText: { color: '#FF3B30', fontSize: 11, fontWeight: '600' },
@@ -324,8 +325,14 @@ const styles = StyleSheet.create({
     inputBar: {
         flexDirection: 'row', alignItems: 'flex-end', gap: 12,
         paddingHorizontal: 16, paddingVertical: 12,
-        backgroundColor: C.bgPrimary,
-        borderTopWidth: 1, borderTopColor: C.border,
+        backgroundColor: '#FFFFFF',
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderTopColor: '#E5E5EA',
+        shadowColor: '#000',
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: -2 },
+        elevation: 4,
     },
     input: {
         flex: 1, minHeight: 44, maxHeight: 120,

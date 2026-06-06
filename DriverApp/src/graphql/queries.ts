@@ -29,6 +29,8 @@ export const listNewOrders = /* GraphQL */ `
         destLongitude
         passengerUsername
         carId
+        paymentIntentId
+        paymentStatus
       }
     }
   }
@@ -55,6 +57,8 @@ export const listUnfulfilledOrders = /* GraphQL */ `
         destLongitude
         passengerUsername
         carId
+        paymentIntentId
+        paymentStatus
       }
     }
   }
@@ -73,6 +77,8 @@ export const getOrderById = /* GraphQL */ `
       passengerUsername
       carId
       createdAt
+      paymentIntentId
+      paymentStatus
     }
   }
 `;
@@ -111,6 +117,7 @@ export const getProviderById = /* GraphQL */ `
       circulationCardPhotoUri
       reviewedAt
       rejectionReason
+      fcmToken
       createdAt
       updatedAt
     }
@@ -143,6 +150,7 @@ export const providersByUserId = /* GraphQL */ `
         autoColor
         reviewedAt
         rejectionReason
+        fcmToken
         createdAt
         updatedAt
       }
@@ -164,6 +172,8 @@ export const ordersByCarId = /* GraphQL */ `
         destLongitude
         passengerUsername
         carId
+        paymentIntentId
+        paymentStatus
       }
     }
   }

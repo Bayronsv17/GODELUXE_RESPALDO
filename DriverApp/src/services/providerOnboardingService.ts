@@ -1,4 +1,14 @@
 import { client } from './amplifyConfig';
+
+// ── Mutación específica para actualizar solo el FCM token (campo ligero) ───────
+const UPDATE_PROVIDER_FCM_TOKEN = /* GraphQL */ `
+  mutation UpdateProvider($input: UpdateProviderInput!) {
+    updateProvider(input: $input) {
+      id
+      userId
+    }
+  }
+`;
 import { createAdminNotification, createProvider, createUser, updateProvider } from '../graphql/mutations';
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
@@ -187,6 +197,38 @@ export const updateProviderMultiplier = async (userId: string, multiplier: numbe
   // Desactivado temporalmente para evitar errores de esquema hasta que se haga push
   console.log('[Service] Multiplier update skipped to avoid schema error:', multiplier);
   return null;
+};
+
+/**
+ * Guarda o actualiza el FCM token del dispositivo en el registro del Provider.
+ * Llamar al ponerse ONLINE o cuando Firebase rote el token.
+ *
+ * @param userId  - Cognito userId del conductor
+ * @param fcmToken - Token FCM obtenido de @react-native-firebase/messaging
+ */
+export const updateProviderFcmToken = async (userId: string, fcmToken: string): Promise<void> => {
+  try {
+    const existing = await getProviderByUserId(userId);
+    if (!existing?.id) {
+      console.warn('[providerOnboardingService] updateProviderFcmToken: Provider no encontrado para userId:', userId);
+      return;
+    }
+
+    await client.graphql({
+      query: UPDATE_PROVIDER_FCM_TOKEN,
+      variables: {
+        input: {
+          id: existing.id,
+          fcmToken,
+        },
+      },
+    });
+
+    console.log('[providerOnboardingService] FCM token guardado en DynamoDB para userId:', userId);
+  } catch (err) {
+    // Non-blocking: el conductor puede operar sin push notifications
+    console.warn('[providerOnboardingService] updateProviderFcmToken error:', err);
+  }
 };
 
 export const subscribeToProviderStatus = (

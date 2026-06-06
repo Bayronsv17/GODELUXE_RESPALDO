@@ -21,7 +21,7 @@ interface Props {
 }
 
 // Cuánto se mueve el card hacia abajo cuando está colapsado
-const COLLAPSED_OFFSET = 320;
+const COLLAPSED_OFFSET = 170;
 
 const SPRING = { tension: 180, friction: 22, useNativeDriver: true };
 
@@ -71,12 +71,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
     })
   ).current;
 
-  // Desvanece el contenido mientras se arrastra hacia abajo
-  const contentOpacity = translateY.interpolate({
-    inputRange: [0, COLLAPSED_OFFSET * 0.5],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
+
 
   return (
     <View style={[StyleSheet.absoluteFill, styles.wrapper]} pointerEvents="box-none">
@@ -98,40 +93,40 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
           { transform: [{ translateY }] },
         ]}
       >
-        {/* ── Handle: área de arrastre ── */}
+        {/* Área de cabecera arrastrable (Handle + Tarjeta Estado) */}
         <View style={styles.handleArea} {...panResponder.panHandlers}>
-          <View style={styles.handle} />
-        </View>
-
-        {/* ── Contenido que se desvanece al colapsar ── */}
-        <Animated.View style={[styles.content, { opacity: contentOpacity }]}>
-
-          {/* Fila de Estado Desconectado (Estilo idéntico a Online) */}
-          <View style={styles.statusRow}>
-            <View style={styles.carIconBox}>
-              <AntDesign name="disconnect" size={28} color="#94a3b8" />
-            </View>
-            <View style={styles.statusTextCol}>
-              <Text style={styles.title}>Estás desconectado</Text>
-              <Text style={styles.subtitle}>Actívate para comenzar a recibir viajes</Text>
-            </View>
+          <View style={styles.handleContainer}>
+            <View style={styles.handle} />
           </View>
 
-          {/* Contenedor de Estadísticas estilo Widget Premium */}
-          <View style={styles.statsCard}>
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>HOY</Text>
-              <Text style={styles.statValue}>${totalEarnings.toFixed(2)}</Text>
+          {/* Tarjeta de estado oscura premium estilo cliente */}
+          <View style={styles.darkStatusCard}>
+            <View style={styles.darkCardDecorCircle} />
+            <View style={styles.darkCardHeaderRow}>
+              <Text style={styles.darkCardBrand}>GO DELUXE</Text>
             </View>
-            <View style={styles.divider} />
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>VIAJES</Text>
-              <Text style={styles.statValue}>{totalTrips}</Text>
+            <Text style={styles.darkCardTitle}>Estás desconectado</Text>
+            <Text style={styles.darkCardSub}>Actívate para comenzar a recibir viajes</Text>
+          </View>
+        </View>
+
+        {/* ── Contenido colapsable (Estadísticas y Botón) ── */}
+        <View style={styles.content}>
+          {/* Strip de estadísticas unificado */}
+          <View style={styles.statStrip}>
+            <View style={styles.statStripItem}>
+              <Text style={styles.statStripValue}>${totalEarnings.toFixed(2)}</Text>
+              <Text style={styles.statStripLabel}>GANANCIAS</Text>
             </View>
-            <View style={styles.divider} />
-            <View style={styles.statBox}>
-              <Text style={styles.statLabel}>HORAS</Text>
-              <Text style={styles.statValue}>{totalHours}h</Text>
+            <View style={styles.statStripDivider} />
+            <View style={styles.statStripItem}>
+              <Text style={styles.statStripValue}>{totalTrips}</Text>
+              <Text style={styles.statStripLabel}>VIAJES</Text>
+            </View>
+            <View style={styles.statStripDivider} />
+            <View style={styles.statStripItem}>
+              <Text style={styles.statStripValue}>{totalHours}h</Text>
+              <Text style={styles.statStripLabel}>EN TURNO</Text>
             </View>
           </View>
 
@@ -145,13 +140,10 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
             {loading ? (
               <ActivityIndicator color="#ffffff" size="small" />
             ) : (
-              <>
-                <Icon name="flash" size={20} color="#ffffff" style={styles.buttonIcon} />
-                <Text style={styles.buttonText}>CONECTARME</Text>
-              </>
+              <Text style={styles.buttonText}>INICIAR TURNO</Text>
             )}
           </TouchableOpacity>
-        </Animated.View>
+        </View>
       </Animated.View>
     </View>
   );
@@ -197,7 +189,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -6 },
@@ -209,9 +201,11 @@ const styles = StyleSheet.create({
   },
   handleArea: {
     width: '100%',
-    paddingVertical: 16,
+  },
+  handleContainer: {
+    width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: 10,
   },
   handle: {
     width: 48,
@@ -223,101 +217,133 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
   },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 24,
+  darkStatusCard: {
+    backgroundColor: '#0f172a',
+    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    marginBottom: 16,
+    position: 'relative',
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
     width: '100%',
   },
-  carIconBox: {
-    width: 52,
-    height: 52,
+  darkCardDecorCircle: {
+    position: 'absolute',
+    right: -40,
+    bottom: -40,
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: '#1e293b',
+    opacity: 0.45,
+  },
+  darkCardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  darkCardBrand: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#fbbf24',
+    letterSpacing: 0.6,
+  },
+  darkCardTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#ffffff',
+    letterSpacing: -0.4,
+    marginBottom: 4,
+    textAlign: 'left',
+  },
+  darkCardSub: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#94a3b8',
+    lineHeight: 18,
+    textAlign: 'left',
+  },
+  offlineBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#451d1d',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 20,
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    gap: 6,
+  },
+  offlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#ef4444',
+  },
+  offlineBadgeText: {
+    color: '#fca5a5',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  statStrip: {
+    flexDirection: 'row',
+    width: '100%',
+    backgroundColor: '#f8fafc',
     borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    marginBottom: 14,
+    paddingVertical: 14,
+  },
+  statStripItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statStripValue: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: -0.5,
+  },
+  statStripLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#94a3b8',
+    letterSpacing: 0.8,
+    marginTop: 3,
+  },
+  statStripDivider: {
+    width: 1,
+    height: '60%',
+    backgroundColor: '#e2e8f0',
+    alignSelf: 'center',
+  },
+  connectButton: {
     backgroundColor: '#0f172a',
+    width: '100%',
+    height: 48,
+    borderRadius: 14,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 16,
+    marginBottom: 6,
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 6,
   },
-  statusTextCol: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0f172a',
-    marginBottom: 4,
-    letterSpacing: -0.3,
-    textAlign: 'left',
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#64748b',
-    lineHeight: 20,
-    textAlign: 'left',
-  },
-  statsCard: {
-    flexDirection: 'row',
-    width: '100%',
-    backgroundColor: '#f8fafc',
-    borderRadius: 20,
-    paddingVertical: 18,
-    paddingHorizontal: 16,
-    marginBottom: 26,
-    borderWidth: 1,
-    borderColor: '#f1f5f9',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  statBox: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  divider: {
-    width: 1,
-    height: 32,
-    backgroundColor: '#e2e8f0',
-  },
-  statLabel: {
-    fontSize: 11,
-    color: '#64748b',
-    fontWeight: '700',
-    marginBottom: 6,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-  },
-  statValue: {
-    fontSize: 17,
-    color: '#0f172a',
-    fontWeight: '800',
-  },
-  connectButton: {
-    backgroundColor: '#0f172a',
-    width: '100%',
-    height: 56,
-    borderRadius: 16,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 8,
-  },
-  buttonIcon: {
-    marginRight: 10,
-  },
   buttonText: {
     color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0.8,
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 1.2,
   },
 });

@@ -38,10 +38,10 @@ export function NewOrderPopup({
   // Animations
   const slideAnim = useRef(new Animated.Value(300)).current; // Starts below screen
   const glowAnim = useRef(new Animated.Value(0)).current;
-  const countdownAnim = useRef(new Animated.Value(1)).current;  useEffect(() => {
+  const countdownAnim = useRef(new Animated.Value(1)).current; useEffect(() => {
     // 0. VIBRACIÓN NATIVA PARA SIMULAR PUSH (Hacer ruido/vibrar)
     Vibration.vibrate([0, 500, 200, 500, 200, 1000]); // Patrón de vibración largo
-    
+
     // 1. Bounce in from bottom
     Animated.spring(slideAnim, {
       toValue: 0,
@@ -135,7 +135,7 @@ export function NewOrderPopup({
             <Icon name="arrow-down" size={12} color="#FFFFFF" />
           </View>
           <Text style={styles.infoText} numberOfLines={2}>
-            <Text style={styles.infoBold}>({order.fareDistance ? formatNumber(order.fareDistance) + ' km' : 'Destino'}) </Text>
+            <Text style={styles.infoBold}>({order.distance ? formatNumber(order.distance) + ' km' : 'Destino'}) </Text>
             Punto de entrega
           </Text>
         </View>

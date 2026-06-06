@@ -44,6 +44,37 @@ const isStoredKeyReference = (value: string, userId: string) => {
   return value.includes(`providers/${userId}/`);
 };
 
+const base64ToUint8Array = (base64: string): Uint8Array => {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(256);
+  for (let i = 0; i < chars.length; i++) {
+    lookup[chars.charCodeAt(i)] = i;
+  }
+  let bufferLength = base64.length * 0.75;
+  if (base64[base64.length - 1] === '=') {
+    bufferLength--;
+    if (base64[base64.length - 2] === '=') {
+      bufferLength--;
+    }
+  }
+  const bytes = new Uint8Array(bufferLength);
+  let p = 0;
+  for (let i = 0; i < base64.length; i += 4) {
+    const encoded1 = lookup[base64.charCodeAt(i)];
+    const encoded2 = lookup[base64.charCodeAt(i + 1)];
+    const encoded3 = lookup[base64.charCodeAt(i + 2)];
+    const encoded4 = lookup[base64.charCodeAt(i + 3)];
+    bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
+    if (p < bufferLength) {
+      bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
+    }
+    if (p < bufferLength) {
+      bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
+    }
+  }
+  return bytes;
+};
+
 const uploadLocalAssetToS3 = async (
   sessionUser: AuthSessionUser,
   field: DriverDocumentKey,
@@ -70,13 +101,8 @@ const uploadLocalAssetToS3 = async (
   const extension = getExtensionFromUri(assetUri);
   const contentType = MIME_BY_EXTENSION[extension] ?? 'image/jpeg';
   
-  // Convertir Base64 a Uint8Array de forma segura
-  const binaryString = atob(base64Data);
-  const len = binaryString.length;
-  const data = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    data[i] = binaryString.charCodeAt(i);
-  }
+  // Convertir Base64 a Uint8Array de forma segura sin depender de atob
+  const data = base64ToUint8Array(base64Data);
   
   const timestamp = Date.now();
   const s3Key = `providers/${sessionUser.userId}/${mapFieldToPrefix(field)}-${timestamp}.${extension}`;

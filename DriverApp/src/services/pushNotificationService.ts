@@ -3,27 +3,24 @@
  *
  * Servicio de notificaciones push para Android (FCM) e iOS (APNs).
  *
- * Estrategia:
- *   1. Al ponerse ONLINE, solicitar permisos de notificación.
- *   2. Obtener el FCM token del dispositivo.
- *   3. Guardar el token en DynamoDB (campo `fcmToken` del Provider).
- *   4. El backend (Lambda/AppSync) usa ese token para enviar notificaciones
- *      cuando hay una nueva orden cerca del conductor.
+ * Usa imports dinámicos (require dentro de try/catch) para ser tolerante
+ * a fallos cuando Firebase no está completamente configurado.
+ * Con el google-services.json placeholder, los permisos y token
+ * fallaran silenciosamente — la app funciona con normalidad.
  *
- * Requisito previo:
- *   - Agregar @notifee/react-native y @react-native-firebase/messaging:
- *     npm install @notifee/react-native @react-native-firebase/app @react-native-firebase/messaging
- *   - Configurar google-services.json en android/app/
- *   - Agregar el plugin de Firebase en android/build.gradle
- *
- * Mientras tanto, este archivo provee un mock funcional que registra
- * el token localmente y está listo para conectar cuando se configure Firebase.
+ * Para activar push notifications reales:
+ *   1. Obtener google-services.json real de Firebase Console
+ *   2. Reemplazar android/app/google-services.json
+ *   3. Ejecutar: npx react-native run-android
  */
 
-import { Platform, PermissionsAndroid } from 'react-native';
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+// ── Constantes ─────────────────────────────────────────────────────────────────
+
 const FCM_TOKEN_KEY = '@godeluxe_fcm_token';
+export const ORDERS_CHANNEL_ID = 'godeluxe_orders';
 
 // ── Tipos ──────────────────────────────────────────────────────────────────────
 
@@ -33,110 +30,219 @@ export interface PushNotificationPayload {
   data?: Record<string, string>;
 }
 
-// ── Solicitar permisos ─────────────────────────────────────────────────────────
+// ── Helpers de import dinámico (resistentes a errores de native module) ─────────
 
-export async function requestNotificationPermission(): Promise<boolean> {
-  if (Platform.OS === 'android') {
-    if (Platform.Version >= 33) {
-      // Android 13+ requiere permiso explícito
-      const granted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
-      );
-      return granted === PermissionsAndroid.RESULTS.GRANTED;
-    }
-    // Android < 13 no requiere permiso explícito
-    return true;
+const getMessaging = (): any | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('@react-native-firebase/messaging').default();
+  } catch (err) {
+    console.warn('[PushNotification] getMessaging error:', err);
+    return null;
   }
+};
 
-  // iOS: usar @react-native-firebase/messaging cuando esté instalado
-  // const authStatus = await messaging().requestPermission();
-  // return authStatus === messaging.AuthorizationStatus.AUTHORIZED;
-  return true;
+const getNotifee = (): any | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    return require('@notifee/react-native').default;
+  } catch (err) {
+    console.warn('[PushNotification] getNotifee error:', err);
+    return null;
+  }
+};
+
+const getNotifeeEnums = (): { AndroidImportance: any; AndroidVisibility: any; EventType: any } | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('@notifee/react-native');
+    return {
+      AndroidImportance: mod.AndroidImportance,
+      AndroidVisibility: mod.AndroidVisibility,
+      EventType: mod.EventType,
+    };
+  } catch (err) {
+    console.warn('[PushNotification] getNotifeeEnums error:', err);
+    return null;
+  }
+};
+
+// ── Canal Android ─────────────────────────────────────────────────────────────
+
+export async function ensureAndroidChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  const notifee = getNotifee();
+  const enums = getNotifeeEnums();
+  if (!notifee || !enums) return;
+
+  try {
+    await notifee.createChannel({
+      id: ORDERS_CHANNEL_ID,
+      name: 'Nuevos Viajes',
+      description: 'Notificaciones de alta prioridad para nuevas solicitudes de viaje',
+      importance: enums.AndroidImportance.HIGH,
+      visibility: enums.AndroidVisibility.PUBLIC,
+      sound: 'default',
+      vibration: true,
+      vibrationPattern: [300, 500, 300, 500],
+    });
+  } catch (e) {
+    console.warn('[PushNotification] ensureAndroidChannel error:', e);
+  }
 }
 
-// ── Obtener y cachear el FCM token ─────────────────────────────────────────────
+// ── Permisos ──────────────────────────────────────────────────────────────────
 
-/**
- * Obtiene el FCM token del dispositivo.
- *
- * Cuando @react-native-firebase/messaging esté instalado, descomentar:
- *   import messaging from '@react-native-firebase/messaging';
- *   const token = await messaging().getToken();
- *
- * Por ahora retorna el token cacheado o un placeholder.
- */
-export async function getFCMToken(): Promise<string | null> {
+export async function requestNotificationPermission(): Promise<boolean> {
+  const messaging = getMessaging();
+  if (!messaging) {
+    console.log('[PushNotification] Firebase no disponible — permisos omitidos');
+    return false;
+  }
   try {
-    // Devolver token cacheado si existe
+    const status = await messaging.requestPermission();
+    return status === 1 || status === 3; // AUTHORIZED | PROVISIONAL
+  } catch (e) {
+    console.warn('[PushNotification] requestPermission error:', e);
+    return false;
+  }
+}
+
+// ── FCM Token ─────────────────────────────────────────────────────────────────
+
+export async function getFCMToken(): Promise<string | null> {
+  const messaging = getMessaging();
+  if (!messaging) return null;
+  try {
     const cached = await AsyncStorage.getItem(FCM_TOKEN_KEY);
     if (cached) return cached;
 
-    // TODO: Descomentar cuando @react-native-firebase/messaging esté instalado:
-    // import messaging from '@react-native-firebase/messaging';
-    // const token = await messaging().getToken();
-    // await AsyncStorage.setItem(FCM_TOKEN_KEY, token);
-    // return token;
-
-    return null;
-  } catch (err) {
-    console.warn('pushNotificationService: getFCMToken failed', err);
+    const token = await messaging.getToken();
+    if (token) {
+      await AsyncStorage.setItem(FCM_TOKEN_KEY, token);
+      console.log('[PushNotification] FCM Token obtenido:', token.substring(0, 20) + '...');
+    }
+    return token || null;
+  } catch (e) {
+    console.warn('[PushNotification] getFCMToken error:', e);
     return null;
   }
 }
 
-// ── Mostrar notificación local ─────────────────────────────────────────────────
+export async function clearCachedFCMToken(): Promise<void> {
+  await AsyncStorage.removeItem(FCM_TOKEN_KEY);
+}
 
-/**
- * Muestra una notificación local (sin Firebase).
- * Usar cuando la app recibe un mensaje WebSocket pero está en background.
- *
- * Para producción: reemplazar con notifee o @react-native-firebase/messaging.
- */
+// ── Mostrar notificación local ────────────────────────────────────────────────
+
 export async function showLocalNotification(payload: PushNotificationPayload): Promise<void> {
-  // TODO: Implementar con @notifee/react-native:
-  // import notifee, { AndroidImportance } from '@notifee/react-native';
-  // const channelId = await notifee.createChannel({
-  //   id: 'godeluxe_orders',
-  //   name: 'Nuevas órdenes',
-  //   importance: AndroidImportance.HIGH,
-  //   sound: 'default',
-  // });
-  // await notifee.displayNotification({
-  //   title: payload.title,
-  //   body: payload.body,
-  //   data: payload.data,
-  //   android: { channelId, importance: AndroidImportance.HIGH, pressAction: { id: 'default' } },
-  // });
-  console.log('[PushNotification]', payload.title, '-', payload.body);
+  const notifee = getNotifee();
+  const enums = getNotifeeEnums();
+  if (!notifee || !enums) {
+    console.log('[PushNotification] showLocalNotification (notifee no disponible):', payload.title);
+    return;
+  }
+  try {
+    await ensureAndroidChannel();
+    await notifee.displayNotification({
+      title: `<b>${payload.title}</b>`,
+      body: payload.body,
+      data: payload.data,
+      android: {
+        channelId: ORDERS_CHANNEL_ID,
+        importance: enums.AndroidImportance.HIGH,
+        visibility: enums.AndroidVisibility.PUBLIC,
+        pressAction: { id: 'default', launchActivity: 'default' },
+        actions: [{ title: '✅ Ver viaje', pressAction: { id: 'open_order', launchActivity: 'default' } }],
+        smallIcon: 'ic_launcher',
+        color: '#0f172a',
+        sound: 'default',
+      },
+      ios: { sound: 'default', badgeCount: 1 },
+    });
+  } catch (e) {
+    console.warn('[PushNotification] showLocalNotification error:', e);
+  }
 }
 
-// ── Listener de mensajes en background ────────────────────────────────────────
+// ── Listeners ─────────────────────────────────────────────────────────────────
 
-/**
- * Registra el handler de mensajes en background (Firebase).
- * Llamar desde index.js ANTES del AppRegistry.
- *
- * Descomentar cuando @react-native-firebase/messaging esté instalado:
- */
+export function registerForegroundMessageHandler(): () => void {
+  const messaging = getMessaging();
+  if (!messaging) return () => {};
+  try {
+    return messaging.onMessage(async (msg: any) => {
+      await showLocalNotification({
+        title: msg.notification?.title ?? 'Nuevo viaje disponible',
+        body: msg.notification?.body ?? 'Hay un viaje cerca de ti',
+        data: msg.data,
+      });
+    });
+  } catch {
+    return () => {};
+  }
+}
+
 export function registerBackgroundMessageHandler(): void {
-  // import messaging from '@react-native-firebase/messaging';
-  // messaging().setBackgroundMessageHandler(async (remoteMessage) => {
-  //   await showLocalNotification({
-  //     title: remoteMessage.notification?.title ?? 'Nuevo viaje disponible',
-  //     body: remoteMessage.notification?.body ?? 'Hay un viaje cerca de ti',
-  //     data: remoteMessage.data as Record<string, string>,
-  //   });
-  // });
+  const messaging = getMessaging();
+  if (!messaging) {
+    console.log('[PushNotification] Firebase no disponible — background handler omitido');
+    return;
+  }
+  try {
+    messaging.setBackgroundMessageHandler(async (msg: any) => {
+      // Si el mensaje contiene un objeto 'notification', el SDK de Firebase ya muestra
+      // la notificación automáticamente en el sistema cuando la app está en background.
+      // Evitamos duplicarla aquí.
+      if (msg.notification) {
+        console.log('[PushNotification] Mensaje con notification recibido en background; omitiendo duplicación.');
+        return;
+      }
+
+      await showLocalNotification({
+        title: msg.data?.title ?? 'Nuevo viaje disponible',
+        body: msg.data?.body ?? 'Hay un viaje cerca de ti',
+        data: msg.data,
+      });
+    });
+
+    const notifee = getNotifee();
+    const enums = getNotifeeEnums();
+    if (notifee && enums) {
+      notifee.onBackgroundEvent(async ({ type, detail }: any) => {
+        if (type === enums.EventType?.PRESS || type === enums.EventType?.ACTION_PRESS) {
+          console.log('[PushNotification] Notifee event:', detail.notification?.id);
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('[PushNotification] registerBackgroundMessageHandler error:', e);
+  }
 }
 
-// ── Inicializar todo el servicio ───────────────────────────────────────────────
+export function registerTokenRefreshListener(onNewToken: (token: string) => void): () => void {
+  const messaging = getMessaging();
+  if (!messaging) return () => {};
+  try {
+    return messaging.onTokenRefresh(async (token: string) => {
+      await AsyncStorage.setItem(FCM_TOKEN_KEY, token);
+      onNewToken(token);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+// ── Inicialización ────────────────────────────────────────────────────────────
 
 export async function initializePushNotifications(): Promise<string | null> {
-  const hasPermission = await requestNotificationPermission();
-  if (!hasPermission) {
-    console.warn('pushNotificationService: notifications permission denied');
+  try {
+    await ensureAndroidChannel();
+    const hasPermission = await requestNotificationPermission();
+    if (!hasPermission) return null;
+    return await getFCMToken();
+  } catch (e) {
+    console.warn('[PushNotification] initializePushNotifications error:', e);
     return null;
   }
-  const token = await getFCMToken();
-  return token;
 }

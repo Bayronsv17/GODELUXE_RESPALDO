@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Image, ImageProps, ActivityIndicator, View, Text, StyleSheet } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getUrl } from 'aws-amplify/storage';
 
 interface S3ImageProps extends Omit<ImageProps, 'source'> {
@@ -10,14 +11,69 @@ interface S3ImageProps extends Omit<ImageProps, 'source'> {
 // Caché en memoria para evitar regenerar URLs firmadas innecesariamente en la misma sesión
 const urlCache = new Map<string, { url: string; expiresAt: number }>();
 const CACHE_TTL_MS = 45 * 60 * 1000; // 45 minutos (S3 suele durar 60 min por defecto)
+const CACHE_KEY_S3 = 's3_image_urls_cache';
+let diskCacheLoaded = false;
+
+const loadDiskCache = async () => {
+  if (diskCacheLoaded) return;
+  try {
+    const data = await AsyncStorage.getItem(CACHE_KEY_S3);
+    if (data) {
+      const parsed = JSON.parse(data) as Record<string, { url: string; expiresAt: number }>;
+      const now = Date.now();
+      for (const [key, val] of Object.entries(parsed)) {
+        if (val.expiresAt > now) {
+          urlCache.set(key, val);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('[S3Image] Error loading disk cache:', e);
+  } finally {
+    diskCacheLoaded = true;
+  }
+};
+
+const saveDiskCache = async () => {
+  try {
+    const obj: Record<string, { url: string; expiresAt: number }> = {};
+    const now = Date.now();
+    for (const [key, val] of urlCache.entries()) {
+      if (val.expiresAt > now) {
+        obj[key] = val;
+      }
+    }
+    await AsyncStorage.setItem(CACHE_KEY_S3, JSON.stringify(obj));
+  } catch (e) {
+    console.warn('[S3Image] Error saving disk cache:', e);
+  }
+};
 
 /**
  * Componente para renderizar imágenes almacenadas en S3 mediante una URL firmada.
  * Incluye un sistema de caché en memoria para mejorar el rendimiento.
  */
 export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials, ...props }) => {
-  const [uri, setUri] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Obtener valor inicial de caché síncronamente para evitar parpadeos en el montaje
+  const getInitialState = () => {
+    if (!path) return { initialUri: null, initialLoading: false };
+    
+    if (path.startsWith('http') || path.startsWith('file://') || path.startsWith('content://')) {
+      return { initialUri: path, initialLoading: false };
+    }
+    
+    const cached = urlCache.get(path);
+    const now = Date.now();
+    if (cached && cached.expiresAt > now) {
+      return { initialUri: cached.url, initialLoading: false };
+    }
+    
+    return { initialUri: null, initialLoading: true };
+  };
+
+  const { initialUri, initialLoading } = getInitialState();
+  const [uri, setUri] = useState<string | null>(initialUri);
+  const [loading, setLoading] = useState(initialLoading);
 
   useEffect(() => {
     let isMounted = true;
@@ -40,7 +96,12 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         return;
       }
 
-      // 2. Revisar si la tenemos en el caché de memoria y si aún es válida
+      // 2. Si el caché de disco no se ha cargado, cargarlo de inmediato
+      if (!diskCacheLoaded) {
+        await loadDiskCache();
+      }
+
+      // 3. Revisar si la tenemos en el caché y si aún es válida
       const cached = urlCache.get(path);
       const now = Date.now();
       if (cached && cached.expiresAt > now) {
@@ -51,7 +112,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         return;
       }
 
-      // 3. Si no está en caché o expiró, pedir una nueva firma a AWS
+      // 4. Si no está en caché o expiró, pedir una nueva firma a AWS
       try {
         if (isMounted) setLoading(true);
         console.log('[S3Image] Intentando getUrl con path:', path);
@@ -67,11 +128,14 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         console.log('[S3Image] getUrl ÉXITO:', result.url.toString());
         const newUrl = result.url.toString().replace(/\+/g, '%2B');
 
-        // Guardar en el caché global
+        // Guardar en el caché global de memoria
         urlCache.set(path, {
           url: newUrl,
           expiresAt: now + CACHE_TTL_MS,
         });
+
+        // Guardar en la caché de disco persistentemente
+        void saveDiskCache();
 
         if (isMounted) {
           setUri(newUrl);
@@ -114,8 +178,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
       {...props}
       source={{
         uri,
-        // En React Native estándar, esto ayuda un poco con el caché
-        headers: { Pragma: 'no-cache' } // Opcional, dependiendo de la plataforma
+        cache: 'force-cache',
       }}
       style={style}
       onError={(e) => {

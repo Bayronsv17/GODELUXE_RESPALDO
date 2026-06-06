@@ -286,7 +286,12 @@ export async function fetchOrderMessages({ orderId }: FetchMessagesParams): Prom
         status: 'SENT',
     });
 
+    const isSupportChannel = orderId.startsWith('support-');
+
     try {
+        if (isSupportChannel) {
+            throw new Error('SUPPORT_CHANNEL: Redirigiendo directo a apiKey');
+        }
         const response: unknown = await authClient.graphql({
             query: messagesByOrderId,
             variables: { orderId, limit: 200, sortDirection: 'ASC' },
@@ -298,7 +303,7 @@ export async function fetchOrderMessages({ orderId }: FetchMessagesParams): Prom
         }
         return items.map(decryptAndMap);
     } catch (error: unknown) {
-        if (__DEV__) {
+        if (__DEV__ && !isSupportChannel) {
             console.warn('[chatMessagingService] Fallo al cargar historial con authClient, intentando fallback legacy (apiKey)...', error);
         }
         try {
@@ -396,7 +401,7 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
         }
     };
 
-    startSubscription(true);
+    startSubscription(!orderId.startsWith('support-'));
 
     return {
         unsubscribe: () => {

@@ -37,6 +37,7 @@ type Provider @model @auth(rules: [{allow: public}]) {
   bankAccount: String
   clabe: String
   stripeAccountId: String
+  fcmToken: String
   userId: ID! @index(name: "byUserId", queryField: "providersByUserId")
   statusIndex: String @index(name: "byStatus", queryField: "providersByStatus")
   user: User @belongsTo(fields: ["userId"])
@@ -103,6 +104,8 @@ type Order @model @auth(rules: [{allow: public}]) {
   passengerComment: String
   passengerReviewedAt: AWSDateTime
   scheduledFor: AWSDateTime
+  paymentIntentId: String
+  paymentStatus: String
 }
 
 type Message @model @auth(rules: [{allow: public}]) {

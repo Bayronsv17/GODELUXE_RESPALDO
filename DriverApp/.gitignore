@@ -35,6 +35,11 @@ local.properties
 !debug.keystore
 .kotlin/
 
+# Firebase credentials — NUNCA subir al repo (contienen claves privadas)
+google-services.json
+GoogleService-Info.plist
+
+
 # node.js
 #
 node_modules/

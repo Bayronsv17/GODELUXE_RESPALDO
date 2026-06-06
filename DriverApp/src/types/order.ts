@@ -37,7 +37,7 @@ export interface Order {
   id: string;
   type: string;
   /** status — String en el schema godeluxe-dev */
-  status?: 'PENDING' | 'ACCEPTED' | 'COMPLETED' | 'CANCELLED' | null;
+  status?: 'PENDING' | 'ACCEPTED' | 'ARRIVED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | null;
   /** userId — identificador del pasajero */
   userId: string;
   /** Coordenadas — nombres reales en el schema godeluxe-dev */
@@ -79,4 +79,11 @@ export interface Order {
   passengerComment?: string | null;
   /** Timestamp de cuándo el conductor calificó */
   passengerReviewedAt?: string | null;
+  /** Stripe payment intent ID associated with this order */
+  paymentIntentId?: string | null;
+  /** Financial status of the payment intent capture */
+  paymentStatus?: string | null;
+  /** Optional tip amount added by the passenger */
+  tipAmount?: number | null;
 }
+

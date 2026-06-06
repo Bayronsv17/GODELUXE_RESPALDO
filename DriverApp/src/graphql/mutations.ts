@@ -41,6 +41,8 @@ export const updateOrder = /* GraphQL */ `
       passengerUsername
       carId
       createdAt
+      paymentIntentId
+      paymentStatus
     }
   }
 `;
@@ -58,6 +60,8 @@ export const createOrder = /* GraphQL */ `
       passengerUsername
       carId
       createdAt
+      paymentIntentId
+      paymentStatus
     }
   }
 `;
@@ -97,6 +101,7 @@ export const createProvider = /* GraphQL */ `
       autoColor
       reviewedAt
       rejectionReason
+      fcmToken
       createdAt
       updatedAt
     }
@@ -128,6 +133,7 @@ export const updateProvider = /* GraphQL */ `
       autoColor
       reviewedAt
       rejectionReason
+      fcmToken
       createdAt
       updatedAt
     }

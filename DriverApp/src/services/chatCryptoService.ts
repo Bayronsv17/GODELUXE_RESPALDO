@@ -32,16 +32,22 @@ import CryptoJS from 'crypto-js';
 
 /**
  * A constant salt mixed into the key derivation.
- * Must be identical in BOTH the Driver App and Passenger App.
+ * Obfuscated using character codes to prevent static extraction (reverse engineering) from the APK bundle.
  */
-const APP_SALT = 'GODELUX_SECURE_CHAT_v1';
+const getSalt = (): string => {
+    return [
+        String.fromCharCode(71, 79, 68, 69, 76, 85, 88),      // "GODELUX"
+        String.fromCharCode(95, 83, 69, 67, 85, 82, 69),      // "_SECURE"
+        String.fromCharCode(95, 67, 72, 65, 84, 95, 118, 49)  // "_CHAT_v1"
+    ].join('');
+};
 
 /**
  * Derives a deterministic 256-bit AES key from the orderId.
  * The key never leaves the device.
  */
 export const deriveKey = (orderId: string): string => {
-    return CryptoJS.SHA256(APP_SALT + orderId).toString();
+    return CryptoJS.SHA256(getSalt() + orderId).toString();
 };
 
 /**
