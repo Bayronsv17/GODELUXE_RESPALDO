@@ -98,6 +98,7 @@ const resources = {
         online: "You're online",
         offline: "You're offline",
         offlineModeBanner: 'Offline Mode',
+        gpsBlockedBanner: 'GPS Blocked — Enable',
         go: 'GO',
         end: 'END',
         nav: {
@@ -189,6 +190,7 @@ const resources = {
         online: 'Estás en línea',
         offline: 'Estás desconectado',
         offlineModeBanner: 'Sin Conexión',
+        gpsBlockedBanner: 'GPS Bloqueado — Activar',
         go: 'IR',
         end: 'FIN',
         nav: {
@@ -280,6 +282,7 @@ const resources = {
         online: 'Você está online',
         offline: 'Você está offline',
         offlineModeBanner: 'Modo Offline',
+        gpsBlockedBanner: 'GPS Bloqueado — Ativar',
         go: 'IR',
         end: 'FIM',
         nav: {
@@ -371,6 +374,7 @@ const resources = {
         online: 'Vous êtes en ligne',
         offline: 'Vous êtes hors ligne',
         offlineModeBanner: 'Mode Hors Ligne',
+        gpsBlockedBanner: 'GPS Bloqué — Activer',
         go: 'GO',
         end: 'FIN',
         nav: {
@@ -462,6 +466,7 @@ const resources = {
         online: 'Du bist online',
         offline: 'Du bist offline',
         offlineModeBanner: 'Offline-Modus',
+        gpsBlockedBanner: 'GPS Blockiert — Aktivieren',
         go: 'LOS',
         end: 'ENDE',
         nav: {

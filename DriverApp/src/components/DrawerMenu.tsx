@@ -14,7 +14,6 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
 import { DriverAccount } from '../types';
-import { isDrivingMode, enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchCompletedOrders } from '../services/amplifyDataService';
 import { useDriverStore } from '../store/useDriverStore';
@@ -135,7 +134,6 @@ export function DrawerMenu({
     onToggleAcceptAllTypes,
 }: Props) {
     const insets = useSafeAreaInsets();
-    const [dndActive, setDndActive] = useState(isDrivingMode());
     const [stats, setStats] = useState<{ rating: string; completed: number; ratedTrips: number; totalHistory: number } | null>(null);
     const [statsError, setStatsError] = useState(false);
     const carId = useDriverStore((s) => s.carId);
@@ -147,7 +145,6 @@ export function DrawerMenu({
     const resolvedCarId = carId ?? car?.id ?? null;
 
     useEffect(() => {
-        setDndActive(isDrivingMode());
         if (visible && driverAccount?.userId) {
             void loadStatsWithCache(driverAccount.userId);
         }
@@ -199,15 +196,6 @@ export function DrawerMenu({
             setStatsError(true);
         }
     };
-
-    const toggleDnd = useCallback(async () => {
-        if (dndActive) {
-            await exitDrivingMode();
-        } else {
-            await enterDrivingMode();
-        }
-        setDndActive(prev => !prev);
-    }, [dndActive]);
 
     if (!visible) return null;
 
@@ -404,33 +392,6 @@ export function DrawerMenu({
                         <View style={styles.section}>
                             {driverItems.map(renderItem)}
 
-                            <TouchableOpacity
-                                style={styles.menuItem}
-                                onPress={toggleDnd}
-                                activeOpacity={0.7}
-                                accessibilityRole="switch"
-                                accessibilityLabel="Modo No Molestar"
-                                accessibilityHint={dndActive ? 'Activado. Toca para desactivar' : 'Desactivado. Toca para activar'}
-                                accessibilityState={{ checked: dndActive }}
-                            >
-                                <View style={[styles.menuItemIcon, dndActive && styles.menuItemIconActive]} accessible={false}>
-                                    <Icon
-                                        name={dndActive ? 'notifications-off-outline' : 'notifications-outline'}
-                                        size={20}
-                                        color={dndActive ? C.gold : '#3C3C43'}
-                                        accessible={false}
-                                    />
-                                </View>
-                                <View style={{ flex: 1 }} accessible={false}>
-                                    <Text style={styles.menuItemText} accessible={false}>No Molestar</Text>
-                                </View>
-                                <View style={[styles.dndPill, dndActive && styles.dndPillActive]} accessible={false}>
-                                    <Text style={[styles.dndPillText, dndActive && styles.dndPillTextActive]} accessible={false}>
-                                        {dndActive ? 'ON' : 'OFF'}
-                                    </Text>
-                                </View>
-                            </TouchableOpacity>
-
                             {/* ── Switch: Aceptar todos los servicios (modo prueba) ── */}
                             <TouchableOpacity
                                 style={styles.menuItem}
@@ -453,8 +414,8 @@ export function DrawerMenu({
                                     <Text style={styles.menuItemText} accessible={false}>Todos los servicios</Text>
                                     <Text style={styles.menuItemSubtext} accessible={false}>Modo prueba</Text>
                                 </View>
-                                <View style={[styles.dndPill, acceptAllTypes && styles.testPillActive]} accessible={false}>
-                                    <Text style={[styles.dndPillText, acceptAllTypes && styles.dndPillTextActive]} accessible={false}>
+                                <View style={[styles.menuBadge, acceptAllTypes && styles.testPillActive]} accessible={false}>
+                                    <Text style={[styles.menuBadgeText, acceptAllTypes && { color: '#FFFFFF' }]} accessible={false}>
                                         {acceptAllTypes ? 'ON' : 'OFF'}
                                     </Text>
                                 </View>
@@ -705,23 +666,6 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 10,
         fontWeight: '800',
-    },
-    dndPill: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 12,
-        backgroundColor: '#F2F2F7',
-    },
-    dndPillActive: {
-        backgroundColor: '#EF4444',
-    },
-    dndPillText: {
-        color: '#8E8E93',
-        fontSize: 10,
-        fontWeight: '800',
-    },
-    dndPillTextActive: {
-        color: '#FFFFFF',
     },
     menuItemIconTestActive: {
         backgroundColor: 'rgba(255, 149, 0, 0.12)',

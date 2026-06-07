@@ -8,6 +8,7 @@ jest.mock('../../services/chatMessagingService', () => ({
     enqueueDriverMessage: jest.fn(),
     retryFailedMessage: jest.fn(),
     fetchOrderMessages: jest.fn(() => Promise.resolve([])),
+    subscribeToOrderMessages: jest.fn(() => ({ unsubscribe: jest.fn() })),
 }));
 
 jest.mock('react-i18next', () => ({

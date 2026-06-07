@@ -356,6 +356,14 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
                     const raw = res?.data?.onCreateMessage;
                     if (!raw) return;
 
+                    // Blindaje de seguridad: validar que el mensaje pertenezca exactamente al orderId de la suscripción
+                    if (raw.orderId !== orderId) {
+                        if (__DEV__) {
+                            console.warn(`[chatMessagingService] Ignorando mensaje recibido de canal ajeno. Esperado: ${orderId}, Recibido: ${raw.orderId}`);
+                        }
+                        return;
+                    }
+
                     const isDriverMsg = raw.senderRole === 'DRIVER';
                     const plainText = (() => {
                         try { return decryptMessage(raw.content, raw.iv, aesKey); }

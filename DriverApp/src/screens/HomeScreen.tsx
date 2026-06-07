@@ -34,7 +34,7 @@ import RatingScreen from './RatingScreen';
 import ChatScreen from './ChatScreen';
 import { Car, DriverAccount, DriverStatus, Order } from '../types';
 import { haversineDistanceKm, EARTH_RADIUS_KM } from '../utils/locationUtils';
-import { useDriverLocation, DriverLocation } from '../hooks/useDriverLocation';
+import { useDriverLocation, DriverLocation, openLocationSettings } from '../hooks/useDriverLocation';
 import { useOrderManagement } from '../hooks/useOrderManagement';
 import { APP_CONFIG } from '../config/appConfig';
 import { getDemandZones, DemandZone, DEMAND_COLORS } from '../utils/demandZonesService';
@@ -249,7 +249,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   const sweepIndexRef = useRef(0);
   const sweepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { currentLocation, hasLocationPermission } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
+  const { currentLocation, hasLocationPermission, locationPermissionDenied } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
   const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
   const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
@@ -936,6 +936,22 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
           </View>
         )}
 
+        {/* SCRUM-144: Pill de GPS Bloqueado/Denegado */}
+        {(!hasLocationPermission || locationPermissionDenied) && (
+          <TouchableOpacity
+            style={[styles.gpsBlockedPill, { top: insets.top + 8 + (!isConnected && uiState !== 'OFFLINE' ? 44 : 0) }]}
+            onPress={openLocationSettings}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="GPS desactivado o bloqueado. Presione aquí para abrir ajustes."
+          >
+            <Icon name="navigate-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.gpsBlockedPillText}>
+              {t('home.gpsBlockedBanner', 'GPS Bloqueado — Activar')}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {/* Header persistente (Botón Menú) - Solo en ONLINE, en TRIP está integrado en el banner */}
         {uiState === 'ONLINE' && (
           <View style={styles.topRow}>
@@ -1566,6 +1582,29 @@ const styles = StyleSheet.create({
     zIndex: L.layer.float + 100,
   },
   offlinePillText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  gpsBlockedPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: '#dc2626', // Red-600
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+    zIndex: L.layer.float + 100,
+  },
+  gpsBlockedPillText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
