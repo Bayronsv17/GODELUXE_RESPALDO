@@ -729,17 +729,16 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
     return (
       <RatingScreen
         riderName={completedOrder.passengerUsername ?? completedOrder.userId}
-        onSubmit={async (score, comment) => {
-          try {
-            await updateOrderData({
-              id: completedOrder.id,
-              passengerRating: score,
-              passengerComment: comment || null,
-              passengerReviewedAt: new Date().toISOString(),
-            });
-          } catch (e) {
+        onSubmit={(score, comment) => {
+          // Enviar calificación en background sin bloquear la transición de pantalla
+          updateOrderData({
+            id: completedOrder.id,
+            passengerRating: score,
+            passengerComment: comment || null,
+            passengerReviewedAt: new Date().toISOString(),
+          }).catch((e) => {
             console.warn('Error enviando calificación del pasajero:', e);
-          }
+          });
           setShowRatingScreen(false);
           finishCompletedFlow();
         }}

@@ -43,6 +43,94 @@ export default function AuthSessionScreen() {
     const { setAuthUser } = useAuthStore();
     const [view, setView] = useState<AuthView>('login');
 
+    const translateAuthError = (err: any): string => {
+        if (!err) return 'Ha ocurrido un error inesperado.';
+        
+        let message = '';
+        let name = '';
+        
+        if (typeof err === 'string') {
+            message = err;
+        } else {
+            message = err.message || err.messageText || String(err);
+            name = err.name || err.code || err.__type || '';
+        }
+
+        const lowerMessage = message.toLowerCase();
+        const lowerName = name.toLowerCase();
+
+        if (
+            lowerName.includes('usernameexists') || 
+            lowerName.includes('useralreadyexists') ||
+            lowerMessage.includes('already exists') || 
+            lowerMessage.includes('alreadyexists') || 
+            lowerMessage.includes('ya existe') || 
+            lowerMessage.includes('registrado')
+        ) {
+            return 'Este correo electrónico ya está registrado. Por favor, intenta iniciar sesión o recuperar tu contraseña.';
+        }
+        if (
+            lowerName.includes('invalidpassword') || 
+            (lowerMessage.includes('password') && lowerMessage.includes('validation')) ||
+            (lowerMessage.includes('contraseña') && lowerMessage.includes('mínimo'))
+        ) {
+            return 'La contraseña debe tener al menos 8 caracteres.';
+        }
+        if (
+            lowerName.includes('invalidparameter') || 
+            (lowerMessage.includes('validation') && lowerMessage.includes('email')) ||
+            (lowerMessage.includes('correo') && lowerMessage.includes('formato'))
+        ) {
+            return 'El formato del correo electrónico ingresado no es válido.';
+        }
+        if (
+            lowerName.includes('codemismatch') || 
+            lowerMessage.includes('mismatch') || 
+            lowerMessage.includes('incorrect') || 
+            lowerMessage.includes('inválido') || 
+            lowerMessage.includes('código incorrecto')
+        ) {
+            return 'El código de verificación es incorrecto. Por favor, verifícalo.';
+        }
+        if (
+            lowerName.includes('expiredcode') || 
+            lowerMessage.includes('expired') || 
+            lowerMessage.includes('expirado')
+        ) {
+            return 'El código ha expirado. Por favor, solicita uno nuevo.';
+        }
+        if (
+            lowerName.includes('limitexceeded') || 
+            lowerMessage.includes('limit exceeded') || 
+            lowerMessage.includes('excedido')
+        ) {
+            return 'Se ha excedido el límite de intentos. Por favor, intenta de nuevo más tarde.';
+        }
+        if (
+            lowerName.includes('notauthorized') || 
+            lowerMessage.includes('incorrect username or password') || 
+            lowerMessage.includes('incorrectas')
+        ) {
+            return 'Correo o contraseña incorrectos. Verifica tus credenciales.';
+        }
+        if (
+            lowerName.includes('usernotfound') || 
+            lowerMessage.includes('user does not exist') || 
+            lowerMessage.includes('no se encontró')
+        ) {
+            return 'No existe una cuenta registrada con este correo electrónico.';
+        }
+        if (
+            lowerName.includes('usernotconfirmed') || 
+            lowerMessage.includes('not confirmed') || 
+            lowerMessage.includes('no verificado')
+        ) {
+            return 'Tu cuenta aún no ha sido verificada. Te hemos enviado un código de confirmación.';
+        }
+
+        return message;
+    };
+
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [recoveryCode, setRecoveryCode] = useState('');
@@ -57,17 +145,27 @@ export default function AuthSessionScreen() {
 
     const shake = () => {
         Animated.sequence([
-            Animated.timing(shakeAnim, { toValue: 8, duration: 60, useNativeDriver: true }),
-            Animated.timing(shakeAnim, { toValue: -8, duration: 60, useNativeDriver: true }),
-            Animated.timing(shakeAnim, { toValue: 6, duration: 60, useNativeDriver: true }),
-            Animated.timing(shakeAnim, { toValue: -4, duration: 60, useNativeDriver: true }),
-            Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
+            Animated.timing(shakeAnim, { toValue: 8, duration: 60, useNativeDriver: false }),
+            Animated.timing(shakeAnim, { toValue: -8, duration: 60, useNativeDriver: false }),
+            Animated.timing(shakeAnim, { toValue: 6, duration: 60, useNativeDriver: false }),
+            Animated.timing(shakeAnim, { toValue: -4, duration: 60, useNativeDriver: false }),
+            Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: false }),
         ]).start();
     };
 
     const showError = (msg: string) => {
-        setError(msg);
+        setError(translateAuthError(msg));
         shake();
+    };
+
+    const renderErrorBanner = () => {
+        if (!error) return null;
+        return (
+            <View style={styles.errorBanner}>
+                <Icon name="alert-circle-outline" size={20} color={C.error} style={styles.errorIcon} />
+                <Text style={styles.errorBannerText}>{error}</Text>
+            </View>
+        );
     };
 
     const clearForm = () => {
@@ -165,6 +263,25 @@ export default function AuthSessionScreen() {
         }
     };
 
+    const handleResendCode = async () => {
+        const trimEmail = email.trim();
+        if (!trimEmail) return showError('No hay un correo electrónico válido.');
+        setLoading(true);
+        setError('');
+        try {
+            await resendVerificationCode(trimEmail);
+            setAlertConfig({
+                title: 'Código reenviado',
+                message: 'Hemos enviado un nuevo código de verificación a tu correo.',
+                confirmText: 'Entendido'
+            });
+        } catch (e: any) {
+            showError(e.message ?? 'Error al reenviar el código. Intenta de nuevo.');
+        } finally {
+            setLoading(false);
+        }
+    };
+
     // ─── FORGOT PASSWORD ───────────────────────────────────────────────────────
     const handleSendCode = async () => {
         const trimEmail = email.trim();
@@ -203,12 +320,11 @@ export default function AuthSessionScreen() {
     // ─── UI HELPERS ────────────────────────────────────────────────────────────
     const canGoBack = view !== 'login' && view !== 'register_email';
 
-    const getGoBackAction = () => {
-        if (view === 'register_password') return () => setView('register_email');
-        if (view === 'register_confirm') return () => setView('register_password');
-        if (view === 'forgot_confirm') return () => setView('forgot');
-        if (view === 'forgot') return () => setView('login');
-        return () => {};
+    const handleGoBack = () => {
+        if (view === 'register_password') setView('register_email');
+        else if (view === 'register_confirm') setView('register_password');
+        else if (view === 'forgot_confirm') setView('forgot');
+        else if (view === 'forgot') setView('login');
     };
 
     // Solo mostramos logo en Login o Forgot, en registro lo hacemos minimalista
@@ -222,7 +338,7 @@ export default function AuthSessionScreen() {
             {/* BACK BUTTON ROW */}
             <View style={styles.topNav}>
                 {canGoBack ? (
-                    <TouchableOpacity onPress={getGoBackAction} style={styles.backButton}>
+                    <TouchableOpacity onPress={handleGoBack} style={styles.backButton}>
                         <Icon name="chevron-back" size={28} color={C.textPrimary} />
                     </TouchableOpacity>
                 ) : (
@@ -288,7 +404,7 @@ export default function AuthSessionScreen() {
 
                             <View style={styles.spacer} />
 
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, loading && styles.disabledButton]}
@@ -322,7 +438,7 @@ export default function AuthSessionScreen() {
                             <View style={styles.cleanDivider} />
 
                             <View style={styles.spacer} />
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, (!email || loading) && styles.disabledButton]}
@@ -358,7 +474,7 @@ export default function AuthSessionScreen() {
                             <Text style={styles.helperText}>Debe contener al menos 8 caracteres.</Text>
 
                             <View style={styles.spacer} />
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, (!password || loading) && styles.disabledButton]}
@@ -390,7 +506,7 @@ export default function AuthSessionScreen() {
                             </View>
 
                             <View style={styles.spacer} />
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, (recoveryCode.length < 6 || loading) && styles.disabledButton]}
@@ -398,6 +514,14 @@ export default function AuthSessionScreen() {
                                 disabled={recoveryCode.length < 6 || loading}
                             >
                                 {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Verificar y continuar</Text>}
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                onPress={handleResendCode}
+                                style={styles.footerRow}
+                                disabled={loading}
+                            >
+                                <Text style={styles.linkTextDark}>¿No recibiste el código? Reenviar</Text>
                             </TouchableOpacity>
                         </>
                     )}
@@ -417,7 +541,7 @@ export default function AuthSessionScreen() {
                             <View style={styles.cleanDivider} />
 
                             <View style={styles.spacer} />
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, loading && styles.disabledButton]}
@@ -453,7 +577,7 @@ export default function AuthSessionScreen() {
                             <View style={styles.cleanDivider} />
 
                             <View style={styles.spacer} />
-                            {!!error && <Text style={styles.errorText}>{error}</Text>}
+                            {renderErrorBanner()}
 
                             <TouchableOpacity 
                                 style={[styles.primaryButton, loading && styles.disabledButton]}
@@ -599,6 +723,33 @@ const styles = StyleSheet.create({
         fontSize: 14,
         marginBottom: 16,
         textAlign: 'center',
+    },
+    errorBanner: {
+        flexDirection: 'row',
+        backgroundColor: '#1C1C1E', // Dark charcoal premium background
+        borderRadius: 14,
+        padding: 16,
+        alignItems: 'center',
+        marginBottom: 16,
+        marginTop: 8,
+        // Premium drop shadow
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.22,
+        shadowRadius: 16,
+        elevation: 6,
+        borderWidth: 1,
+        borderColor: '#2C2C2E',
+    },
+    errorIcon: {
+        marginRight: 12,
+    },
+    errorBannerText: {
+        color: '#FFFFFF', // Premium white text
+        fontSize: 14,
+        fontWeight: '600',
+        lineHeight: 20,
+        flex: 1,
     },
     spacer: {
         flex: 1,

@@ -115,18 +115,37 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
                 msg => msg.senderRole === 'PASSENGER' && !translatedTexts[msg.id]
             );
 
-            for (const msg of toTranslate) {
-                try {
-                    const { translated, wasTranslated } = await translateMessage(msg.plainText, driverLocale, passengerLocale || 'auto');
-                    if (wasTranslated && isMounted.current) {
-                        if (translated.trim().toLowerCase() !== msg.plainText.trim().toLowerCase()) {
-                            setTranslatedTexts(prev => ({ ...prev, [msg.id]: translated }));
+            if (toTranslate.length === 0) return;
+
+            try {
+                // Traducir mensajes en paralelo para evitar latencias secuenciales
+                const results = await Promise.all(
+                    toTranslate.map(async (msg) => {
+                        try {
+                            const { translated, wasTranslated } = await translateMessage(msg.plainText, driverLocale, passengerLocale || 'auto');
+                            return { id: msg.id, translated, wasTranslated, original: msg.plainText };
+                        } catch (e) {
+                            return { id: msg.id, translated: '', wasTranslated: false, original: msg.plainText };
                         }
-                    }
-                } catch (e: unknown) {
-                    if (__DEV__) {
-                        console.warn('[useChatScreen] Error traduciendo historial:', e);
-                    }
+                    })
+                );
+
+                if (isMounted.current) {
+                    setTranslatedTexts(prev => {
+                        const next = { ...prev };
+                        let changed = false;
+                        for (const item of results) {
+                            if (item.wasTranslated && item.translated.trim().toLowerCase() !== item.original.trim().toLowerCase()) {
+                                next[item.id] = item.translated;
+                                changed = true;
+                            }
+                        }
+                        return changed ? next : prev;
+                    });
+                }
+            } catch (e) {
+                if (__DEV__) {
+                    console.warn('[useChatScreen] Error en traducción en lote:', e);
                 }
             }
         };

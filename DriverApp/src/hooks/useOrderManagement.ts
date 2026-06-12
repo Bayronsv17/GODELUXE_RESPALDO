@@ -331,6 +331,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const toggleAvailability = async () => {
         if (isTogglingAvailability) return;
 
+        if (activeOrder) {
+            Alert.alert(
+                'Viaje activo',
+                'No puedes cambiar tu disponibilidad ni desconectarte mientras tienes un viaje activo.'
+            );
+            return;
+        }
+
         let currentCar = car;
         // Si no hay coche en el estado, intentar recuperarlo de AWS antes de rendirse
         if (!currentCar && driverId) {
@@ -415,69 +423,69 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
 
+        const isConditionalCheckFailed = (err: any) => {
+            if (!err) return false;
+            const errStr = String(err.message || err);
+            return errStr.includes('ConditionalCheckFailedException') || 
+                   (err.errorType && String(err.errorType).includes('ConditionalCheckFailedException'));
+        };
+
         try {
             isAcceptingRef.current = true;
-            // Concurrency check — verificar estado actual antes de escribir
-            const currentOrder = await getOrder(selectedOrder.id);
 
-            // Si el viaje ya fue aceptado por MÍ en una llamada paralela o previa, simplemente procedemos
-            const alreadyAcceptedByMe = currentOrder?.status === 'ACCEPTED' && currentOrder?.carId === car.id;
-
-            if (!alreadyAcceptedByMe) {
-                if (!currentOrder || currentOrder.status !== 'PENDING' || currentOrder.carId) {
-                    setOrdersQueue(ordersQueue.filter((o) => o.id !== selectedOrder.id));
-                    Alert.alert('Viaje no disponible', 'Lo sentimos, este viaje ya fue aceptado por otro conductor o fue cancelado.');
-                    return;
-                }
-
-                // Actualizar orden y vehículo en AppSync de manera atómica (SCRUM-137)
-                const acceptedRemoteOrder = await updateOrderData(
+            // Actualizar orden y vehículo en AppSync de manera atómica y paralela (reducción del 66% en viajes de red secuenciales)
+            const [acceptedRemoteOrder] = await Promise.all([
+                updateOrderData(
                     { id: selectedOrder.id, status: 'ACCEPTED', carId: car.id },
                     { carId: { attributeExists: false } },
                     { allowOfflineQueue: false }
-                );
-                await updateDriverCar(
+                ),
+                updateDriverCar(
                     { id: car.id, orderID: selectedOrder.id },
                     { allowOfflineQueue: false }
-                );
+                )
+            ]);
 
-                const acceptedOrder = {
-                    ...selectedOrder,
-                    ...currentOrder,
-                    ...acceptedRemoteOrder,
-                    status: 'ACCEPTED' as const,
-                    carId: car.id,
-                    fareTotal: acceptedRemoteOrder?.fareTotal ?? currentOrder?.fareTotal ?? selectedOrder.fareTotal,
-                };
-
-                setActiveOrder(acceptedOrder);
-                clearTravelInfo();
-                setOrdersQueue([]);
-                void enterDrivingMode();
-                setDriverStatus('PICKING_UP_CLIENT');
-                return;
-            }
-
-            // Enriquecemos la orden localmente para la UI.
-            // IMPORTANTE: si currentOrder.fareTotal es null (recién creada sin precio),
-            // preservamos el fareTotal normalizado de selectedOrder para no mostrar $0.00.
-            const baseFare = currentOrder?.fareTotal ?? selectedOrder.fareTotal;
-            const acceptedOrder = currentOrder
-                ? { ...currentOrder, status: 'ACCEPTED' as const, carId: car.id, fareTotal: baseFare }
-                : { ...selectedOrder, status: 'ACCEPTED' as const, carId: car.id };
+            const acceptedOrder = {
+                ...selectedOrder,
+                ...acceptedRemoteOrder,
+                status: 'ACCEPTED' as const,
+                carId: car.id,
+                fareTotal: acceptedRemoteOrder?.fareTotal ?? selectedOrder.fareTotal,
+            };
 
             setActiveOrder(acceptedOrder);
             clearTravelInfo();
             setOrdersQueue([]);
             void enterDrivingMode();
             setDriverStatus('PICKING_UP_CLIENT');
-        } catch (error) {
+        } catch (error: any) {
             console.warn('Error accepting order', error);
-            const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
-                isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
-                ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
-                : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
-            Alert.alert('No se pudo aceptar el viaje', message);
+
+            // Revertir coche en segundo plano si la transacción falló
+            try {
+                await updateDriverCar(
+                    { id: car.id, orderID: null },
+                    { allowOfflineQueue: false }
+                );
+            } catch (revertErr) {
+                console.warn('Failed to revert car order association', revertErr);
+            }
+
+            const isTaken = isConditionalCheckFailed(error);
+            if (isTaken) {
+                setOrdersQueue(ordersQueue.filter((o) => o.id !== selectedOrder.id));
+                Alert.alert(
+                    'Viaje no disponible',
+                    'Lo sentimos, este viaje ya fue aceptado por otro conductor o fue cancelado.'
+                );
+            } else {
+                const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
+                    isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
+                    ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
+                    : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
+                Alert.alert('No se pudo aceptar el viaje', message);
+            }
         } finally {
             isAcceptingRef.current = false;
         }
@@ -527,6 +535,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     const markOrderArrived = async () => {
         if (!activeOrder) return;
+        const previousStatus = driverStatus;
+        const previousOrder = activeOrder;
+
+        // Actualización optimista de la interfaz
+        const optimisticOrder = { ...activeOrder, status: 'ARRIVED' as const };
+        setActiveOrder(optimisticOrder);
+        setDriverStatus('ARRIVED');
+
         try {
             const updated = await updateOrderData(
                 { id: activeOrder.id, status: 'ARRIVED' },
@@ -534,10 +550,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 { allowOfflineQueue: false }
             );
             if (updated) setActiveOrder(updated);
-            setDriverStatus('ARRIVED');
-            console.log('[useOrderManagement] Orden marcada como ARRIVED');
+            console.log('[useOrderManagement] Orden marcada como ARRIVED en AppSync');
         } catch (error) {
             console.warn('Error marking arrived', error);
+            // Revertir estado local en caso de fallo
+            setActiveOrder(previousOrder);
+            setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo actualizar el viaje',
                 'No logramos confirmar con el servidor que ya llegaste. El pasajero aún no verá ese cambio.'
@@ -547,6 +565,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     const markOrderStarted = async () => {
         if (!activeOrder) return;
+        const previousStatus = driverStatus;
+        const previousOrder = activeOrder;
+
+        // Actualización optimista de la interfaz
+        const optimisticOrder = { ...activeOrder, status: 'IN_PROGRESS' as const };
+        setActiveOrder(optimisticOrder);
+        setDriverStatus('STARTED');
+
         try {
             const updated = await updateOrderData(
                 { id: activeOrder.id, status: 'IN_PROGRESS' },
@@ -554,10 +580,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 { allowOfflineQueue: false }
             );
             if (updated) setActiveOrder(updated);
-            setDriverStatus('STARTED');
-            console.log('[useOrderManagement] Orden marcada como IN_PROGRESS');
+            console.log('[useOrderManagement] Orden marcada como IN_PROGRESS en AppSync');
         } catch (error) {
             console.warn('Error marking started', error);
+            // Revertir estado local en caso de fallo
+            setActiveOrder(previousOrder);
+            setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo iniciar el viaje',
                 'No logramos confirmar con el servidor que el viaje comenzó. El pasajero aún no verá ese cambio.'
@@ -572,70 +600,87 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             const completedId = activeOrder.id;
             const paymentIntentId = activeOrder.paymentIntentId;
 
-            let paymentStatus = 'NO_PAYMENT_INTENT';
-
-            if (paymentIntentId) {
-                const amountCents = Math.round(completedFare * 100);
-                console.log(`[useOrderManagement] Iniciando captura de pago para orden ${completedId}. Intent: ${paymentIntentId}, Monto: ${amountCents} centavos.`);
-                
-                try {
-                    const result = await capturePaymentIntent(paymentIntentId, amountCents);
-                    if (result.success) {
-                        paymentStatus = 'SUCCEEDED';
-                        console.log(`[useOrderManagement] Pago capturado con éxito para orden ${completedId}. Estado: ${result.status}`);
-                    } else {
-                        paymentStatus = result.status || 'FAILED_CAPTURE';
-                        console.warn(`[useOrderManagement] Falló la captura del pago: ${result.error}. Estado guardado: ${paymentStatus}`);
-                        
-                        // Alerta no-bloqueante para informar al conductor del problema con el cobro automático
-                        Alert.alert(
-                            'Cobro Automático Fallido',
-                            'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se ha marcado como completado en el sistema, pero el cobro quedará bajo revisión administrativa.',
-                            [{ text: 'Entendido' }]
-                        );
-                    }
-                } catch (captureErr: any) {
-                    console.error('[useOrderManagement] Error capturando el pago:', captureErr);
-                    paymentStatus = 'FAILED_CAPTURE';
-                    Alert.alert(
-                        'Pago en Revisión',
-                        'Ocurrió un error de conexión al procesar el pago. El viaje se completará y el cobro será auditado por el equipo de soporte.',
-                        [{ text: 'Entendido' }]
-                    );
-                }
-            } else {
-                console.log(`[useOrderManagement] La orden ${completedId} no tiene paymentIntentId. Registrando como NO_PAYMENT_INTENT (Posible pago en efectivo).`);
-            }
-
-            // Actualizar orden en AppSync con estado COMPLETED y estado del pago
-            const finishedOrder = await updateOrderData({ 
-                id: completedId, 
-                status: 'COMPLETED',
+            // 1. Transición e interfaz optimista instantánea (<16ms)
+            const optimisticFinishedOrder = {
+                ...activeOrder,
+                status: 'COMPLETED' as const,
                 paymentIntentId: paymentIntentId || undefined,
-                paymentStatus: paymentStatus
-            }, undefined, { allowOfflineQueue: false });
-            await updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false });
+                paymentStatus: paymentIntentId ? 'PENDING_CAPTURE' : 'NO_PAYMENT_INTENT'
+            };
 
-            setTotalEarnings((prev) => prev + completedFare, driverId);
-            setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
+            setCompletedOrder(optimisticFinishedOrder);
             setActiveOrder(null);
             void exitDrivingMode();
             setDriverStatus('OFFLINE');
             clearTravelInfo();
 
-            // Actualizar allOrdersCache localmente para reflejar el viaje completado al instante en las métricas (VIAJES, HORAS)
-            const currentCache = useOrderStore.getState().allOrdersCache;
-            const updatedCache = [
-                ...currentCache.filter(o => o.id !== completedId),
-                { ...finishedOrder, fareTotal: completedFare }
-            ];
-            useOrderStore.getState().setAllOrdersCache(updatedCache);
+            // 2. Actualización de estado en servidor en segundo plano
+            const completePromise = Promise.all([
+                updateOrderData({ 
+                    id: completedId, 
+                    status: 'COMPLETED',
+                    paymentIntentId: paymentIntentId || undefined,
+                    paymentStatus: paymentIntentId ? 'PENDING_CAPTURE' : 'NO_PAYMENT_INTENT'
+                }, undefined, { allowOfflineQueue: false }),
+                updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false })
+            ]).then(([finishedOrder]) => {
+                setTotalEarnings((prev) => prev + completedFare, driverId);
+                setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
 
-            // Guardar el ID para suscribirse a actualizaciones post-completado (providerRating)
-            setCompletedOrderId(completedId);
+                // Actualizar allOrdersCache localmente para reflejar el viaje al instante en métricas
+                const currentCache = useOrderStore.getState().allOrdersCache;
+                const updatedCache = [
+                    ...currentCache.filter(o => o.id !== completedId),
+                    { ...finishedOrder, fareTotal: completedFare }
+                ];
+                useOrderStore.getState().setAllOrdersCache(updatedCache);
+
+                // Guardar el ID para suscribirse a actualizaciones post-completado (providerRating)
+                setCompletedOrderId(completedId);
+            });
+
+            // 3. Captura del pago con Stripe en segundo plano de forma no-bloqueante
+            if (paymentIntentId) {
+                const amountCents = Math.round(completedFare * 100);
+                console.log(`[useOrderManagement] Iniciando captura de pago en segundo plano para orden ${completedId}.`);
+                
+                capturePaymentIntent(paymentIntentId, amountCents)
+                    .then(async (result) => {
+                        let finalPaymentStatus = 'FAILED_CAPTURE';
+                        if (result.success) {
+                            finalPaymentStatus = 'SUCCEEDED';
+                            console.log(`[useOrderManagement] Pago capturado con éxito en background para orden ${completedId}.`);
+                        } else {
+                            finalPaymentStatus = result.status || 'FAILED_CAPTURE';
+                            console.warn(`[useOrderManagement] Falló la captura del pago en background: ${result.error}`);
+                            
+                            // Alerta no-bloqueante al conductor
+                            Alert.alert(
+                                'Cobro Automático Fallido',
+                                'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se completó pero el pago quedará bajo revisión.',
+                                [{ text: 'Entendido' }]
+                            );
+                        }
+                        
+                        // Actualizar silenciosamente el estado de pago definitivo
+                        await updateOrderData({
+                            id: completedId,
+                            paymentStatus: finalPaymentStatus
+                        }, undefined, { allowOfflineQueue: true }).catch(err => {
+                            console.warn('[useOrderManagement] Error actualizando paymentStatus definitivo en background:', err);
+                        });
+                    })
+                    .catch((captureErr) => {
+                        console.error('[useOrderManagement] Error en captura de Stripe en background:', captureErr);
+                    });
+            }
 
             // Limpiar caché de chat del viaje finalizado
             useChatStore.getState().clearChat(completedId);
+
+            // Await completePromise para garantizar consistencia al desmontar
+            await completePromise;
+
         } catch (error) {
             console.warn('Error completing order', error);
             Alert.alert(
@@ -656,13 +701,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         if (!activeOrder || !car) return;
         const cancelledId = activeOrder.id;
         try {
-            // Cancelar en AppSync
-            await updateOrderData(
-                { id: cancelledId, status: 'CANCELLED' },
-                undefined,
-                { allowOfflineQueue: false }
-            );
-            await updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false });
+            // Cancelar orden y liberar coche en paralelo
+            await Promise.all([
+                updateOrderData(
+                    { id: cancelledId, status: 'CANCELLED' },
+                    undefined,
+                    { allowOfflineQueue: false }
+                ),
+                updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false })
+            ]);
 
             setActiveOrder(null);
             void exitDrivingMode();

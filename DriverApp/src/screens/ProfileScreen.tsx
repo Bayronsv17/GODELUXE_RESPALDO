@@ -19,9 +19,9 @@ interface Props {
 const TIER_LABELS: Record<string, string> = {
     LITE: 'Go Lite',
     COMFORT: 'Go Comfort',
-    BLACK: 'Go Black',
-    XL: 'Go XL',
-    MOTO: 'Go Moto',
+    BLACK: 'Go Lux',
+    XL: 'Go Crew',
+    MOTO: 'Go Taxi',
     GREEN: 'Go Green',
 };
 

@@ -67,14 +67,14 @@ export default function PassengerPreferencesCard({
     Animated.parallel([
       Animated.spring(slideAnim, {
         toValue: 0,
-        useNativeDriver: true,
+        useNativeDriver: false,
         tension: 60,
         friction: 10,
       }),
       Animated.timing(opacityAnim, {
         toValue: 1,
         duration: 220,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }),
     ]).start();
 
@@ -89,12 +89,12 @@ export default function PassengerPreferencesCard({
         toValue: 60, // Regresa hacia abajo
         duration: 200,
         easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: false,
       }),
       Animated.timing(opacityAnim, {
         toValue: 0,
         duration: 180,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }),
     ]).start(() => onDismiss());
   };

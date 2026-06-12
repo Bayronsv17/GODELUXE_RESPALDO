@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Platform, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
@@ -15,7 +15,7 @@ interface Props {
   tripEtaMinutes: number;
   totalDistanceKm: number;
   totalEtaMinutes: number;
-  onAccept: () => void;
+  onAccept: () => Promise<void> | void;
   onDecline: () => void;
 }
 
@@ -36,13 +36,26 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
   const onDeclineRef = useRef(onDecline);
   onDeclineRef.current = onDecline;
 
+  const [isAccepting, setIsAccepting] = useState(false);
+  const handleAcceptPress = async () => {
+    if (isAccepting) return;
+    setIsAccepting(true);
+    try {
+      await onAccept();
+    } catch (err) {
+      console.warn('Error accepting order:', err);
+    } finally {
+      setIsAccepting(false);
+    }
+  };
+
   useEffect(() => {
     // Animación de entrada premium del card (Slide Up)
     Animated.spring(cardTranslateY, {
       toValue: 0,
       tension: 180,
       friction: 20,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
 
     // Aseguramos que la barra de tiempo empiece desde 100%
@@ -135,26 +148,42 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
 
         {/* ── Botones de Acción ── */}
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.declineButton} onPress={onDecline} activeOpacity={0.7}>
+          <TouchableOpacity 
+            style={[styles.declineButton, isAccepting && { opacity: 0.5 }]} 
+            onPress={onDecline} 
+            activeOpacity={0.7}
+            disabled={isAccepting}
+          >
             <Text style={styles.declineText}>RECHAZAR</Text>
           </TouchableOpacity>
           
-          <TouchableOpacity style={styles.acceptButton} onPress={onAccept} activeOpacity={0.9}>
+          <TouchableOpacity 
+            style={[styles.acceptButton, isAccepting && { opacity: 0.8 }]} 
+            onPress={handleAcceptPress} 
+            activeOpacity={0.9}
+            disabled={isAccepting}
+          >
             {/* Capa de Progreso (Color B) que se encoge sobre el Fondo (Color A) */}
-            <Animated.View 
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  backgroundColor: '#1C1C1E', // Color B (Negro principal)
-                  width: progressAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['0%', '100%']
-                  }),
-                  zIndex: 1,
-                }
-              ]} 
-            />
-            <Text style={styles.acceptText}>ACEPTAR</Text>
+            {!isAccepting && (
+              <Animated.View 
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    backgroundColor: '#1C1C1E', // Color B (Negro principal)
+                    width: progressAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ['0%', '100%']
+                    }),
+                    zIndex: 1,
+                  }
+                ]} 
+              />
+            )}
+            {isAccepting ? (
+              <ActivityIndicator color="white" style={{ zIndex: 2 }} />
+            ) : (
+              <Text style={styles.acceptText}>ACEPTAR</Text>
+            )}
           </TouchableOpacity>
         </View>
 

@@ -1,12 +1,12 @@
 import { VehicleTier } from '../types';
 
-export const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; multiplier: number; icon: string; color: string }> = {
-  LITE:    { label: 'Go Lite',    desc: 'Viajes económicos y eficientes',            multiplier: 1.0, icon: 'car-outline',     color: '#3A86FF' },
-  COMFORT: { label: 'Go Comfort', desc: 'Autos recientes con mayor espacio',         multiplier: 1.3, icon: 'leaf-outline',    color: '#06D6A0' },
-  BLACK:   { label: 'Go Black',   desc: 'Servicio de lujo y alta gama',              multiplier: 1.8, icon: 'star-outline',    color: '#1C1C1E' },
-  XL:      { label: 'Go XL',      desc: 'Vehículos para grupos de hasta 6 personas', multiplier: 1.5, icon: 'people-outline',  color: '#FFBE0B' },
-  MOTO:    { label: 'Go Moto',    desc: 'Traslados rápidos en moto',                 multiplier: 0.8, icon: 'bicycle-outline', color: '#EF476F' },
-  GREEN:   { label: 'Go Green',   desc: 'Vehículos eléctricos o híbridos',           multiplier: 1.2, icon: 'flash-outline',   color: '#2ECC71' },
+export const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; multiplier: number; icon: string; color: string; image: any }> = {
+  LITE:    { label: 'Go Lite',    desc: 'Vehículos particulares de 4 puertas, modelo reciente, con aire acondicionado y altos estándares de seguridad.', multiplier: 1.0, icon: 'car-outline',     color: '#3A86FF', image: require('../assets/images/car_lite.png') },
+  COMFORT: { label: 'Go Comfort', desc: 'Autos recientes con mayor espacio',         multiplier: 1.3, icon: 'leaf-outline',    color: '#06D6A0', image: require('../assets/images/car_lite.png') },
+  BLACK:   { label: 'Go Lux',     desc: 'Viajes de categoría superior en vehículos premium de gama alta, con conductores certificados para una experiencia exclusiva.', multiplier: 1.8, icon: 'star-outline',    color: '#1C1C1E', image: require('../assets/images/car_lux.png') },
+  XL:      { label: 'Go Crew',    desc: 'La opción ideal para viajar en grupo, con vehículos amplios y cómodos para compartir el trayecto con amigos, familia o colegas sin sacrificar seguridad ni confort.', multiplier: 1.5, icon: 'people-outline',  color: '#FFBE0B', image: require('../assets/images/car_crew.png') },
+  MOTO:    { label: 'Go Taxi',    desc: 'La comodidad de pedir un taxi local regular directamente desde la aplicación, con el respaldo y monitoreo de nuestra plataforma.', multiplier: 1.0, icon: 'bicycle-outline', color: '#EF476F', image: require('../assets/images/car_taxi.png') },
+  GREEN:   { label: 'Go Green',   desc: 'Viajes sustentables en vehículos 100% eléctricos o híbridos, cuidando el medio ambiente sin comprometer el confort.', multiplier: 1.2, icon: 'flash-outline',   color: '#2ECC71', image: require('../assets/images/car_green.png') },
 };
 
 /**

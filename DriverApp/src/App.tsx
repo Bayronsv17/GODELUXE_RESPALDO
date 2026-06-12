@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   View,
   Modal,
+  Image,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getUrl } from 'aws-amplify/storage';
@@ -469,6 +470,13 @@ function AppContent() {
   }, [showInbox, showProfile, showAnalytics, showHistory]);
 
   const handleSignOut = () => {
+    if (activeOrder) {
+      Alert.alert(
+        t('home.activeTrip', 'Viaje activo'),
+        t('home.cannotSignOutDuringTrip', 'No puedes cerrar sesión mientras tienes un viaje activo.')
+      );
+      return;
+    }
     setAlertConfig({
       title: 'Cerrar sesión',
       message: '¿Estás seguro de que quieres cerrar sesión?',
@@ -516,12 +524,12 @@ function AppContent() {
   // ─── Animaciones ───────────────────────────────────────────────────────────
   const openDrawer = () => {
     setDrawerOpen(true);
-    Animated.spring(drawerAnim, { toValue: 1, useNativeDriver: true, tension: 65, friction: 11 }).start();
+    Animated.spring(drawerAnim, { toValue: 1, useNativeDriver: false, tension: 65, friction: 11 }).start();
   };
 
   const closeDrawer = () => {
     Animated.timing(drawerAnim, {
-      toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: true,
+      toValue: 0, duration: 200, easing: Easing.in(Easing.cubic), useNativeDriver: false,
     }).start(() => setDrawerOpen(false));
   };
 
@@ -529,13 +537,13 @@ function AppContent() {
     setShowHistory(true);
     historyAnim.setValue(0);
     Animated.timing(historyAnim, {
-      toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false,
     }).start();
   };
 
   const closeHistory = () => {
     Animated.timing(historyAnim, {
-      toValue: 0, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true,
+      toValue: 0, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: false,
     }).start(() => setShowHistory(false));
   };
 
@@ -654,6 +662,7 @@ function AppContent() {
           onSignOut={handleSignOut}
           acceptAllTypes={acceptAllTypes}
           onToggleAcceptAllTypes={() => setAcceptAllTypes(prev => !prev)}
+          hasActiveOrder={Boolean(activeOrder)}
         />
       </View>
     );
@@ -665,7 +674,7 @@ function AppContent() {
   const renderSplashScreen = () => (
     <View style={styles.splashContainer}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-      <Animated.Image
+      <Image
         source={require('./assets/images/logo.png')}
         style={styles.splashLogo}
         resizeMode="contain"
@@ -718,17 +727,26 @@ function AppContent() {
                       if (updated.status === 'APPROVED') {
                         setDriverAccount(updated);
                         await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(updated));
-                        Alert.alert('¡Excelente!', 'Tu cuenta ha sido aprobada. Bienvenido a GO DELUXE.');
+                        setAlertConfig({
+                          title: '¡Excelente!',
+                          message: 'Tu cuenta ha sido aprobada. Bienvenido a GO DELUXE.',
+                          confirmText: 'Entrar',
+                        });
                       } else {
-                        Alert.alert(
-                          'Perfil en revisión',
-                          'Tu documentación sigue siendo validada por nuestro equipo de soporte. Te notificaremos pronto.'
-                        );
+                        setAlertConfig({
+                          title: 'Perfil en revisión',
+                          message: 'Tu documentación sigue siendo validada por nuestro equipo de soporte. Te notificaremos pronto.',
+                          confirmText: 'Entendido',
+                        });
                       }
                     }
                   } catch (err) {
                     console.warn('[App] Error al verificar estado del perfil:', err);
-                    Alert.alert('Error', 'No pudimos verificar tu estado en este momento. Intenta más tarde.');
+                    setAlertConfig({
+                      title: 'Error',
+                      message: 'No pudimos verificar tu estado en este momento. Intenta más tarde.',
+                      confirmText: 'Aceptar',
+                    });
                   }
                 }}
                 onSignOut={handleSignOut}

@@ -40,7 +40,7 @@ export function OfflineBanner() {
     const shouldShow = isOffline || (wasOffline && !isOffline);
     Animated.spring(slideAnim, {
       toValue: shouldShow ? 0 : -BANNER_HEIGHT,
-      useNativeDriver: true,
+      useNativeDriver: false,
       tension: 80,
       friction: 12,
     }).start();

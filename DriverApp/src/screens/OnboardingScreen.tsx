@@ -53,7 +53,7 @@ const SLIDES: Slide[] = [
     iconColor: '#3B82F6',
     title: 'Control Total de tus Ganancias',
     description:
-      'Monitorea tus ingresos del día, viajes completados y horas activas directamente desde tu widget principal. Aprovecha los multiplicadores exclusivos de tu categoría (Go Black, XL, Comfort).',
+      'Monitorea tus ingresos del día, viajes completados y horas activas directamente desde tu widget principal. Aprovecha los multiplicadores exclusivos de tu categoría (Go Lite, Taxi, Lux, Crew, Green).',
     highlight: 'Transparencia Financiera',
   },
   {

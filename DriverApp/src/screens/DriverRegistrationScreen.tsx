@@ -10,6 +10,7 @@ import {
   TextInput,
   Alert,
   Animated,
+  Image,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -400,11 +401,11 @@ export default function DriverRegistrationScreen() {
 
           {step === 4 && (
             <View style={styles.stepBlock}>
-              <Text style={styles.mainTitle}>Elige tu categoría</Text>
+              <Text style={styles.mainTitle}>Formas de viajar y más</Text>
               <Text style={styles.stepDesc}>Selecciona el tipo de servicio que ofrecerás con tu vehículo.</Text>
 
               <View style={styles.tierList}>
-                {(Object.keys(TIER_MOCK_DATA) as VehicleTier[]).map((key) => {
+                {(['LITE', 'MOTO', 'BLACK', 'XL', 'GREEN'] as VehicleTier[]).map((key) => {
                   const item = TIER_MOCK_DATA[key];
                   const isActive = selectedTier === key;
                   return (
@@ -418,9 +419,7 @@ export default function DriverRegistrationScreen() {
                       onPress={() => setSelectedTier(key)}
                       activeOpacity={0.8}
                     >
-                      <View style={[styles.tierIconBox, { backgroundColor: isActive ? item.color : '#F3F4F6' }]}>
-                        <Icon name={item.icon} size={26} color={isActive ? '#FFFFFF' : '#8E8E93'} />
-                      </View>
+                      <Image source={item.image} style={styles.tierCarImage} resizeMode="contain" />
                       
                       <View style={styles.tierInfo}>
                         <View style={styles.tierHeaderRow}>
@@ -683,17 +682,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'right',
   },
-  tierIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: '#F3F4F6',
-    alignItems: 'center',
-    justifyContent: 'center',
+  tierCarImage: {
+    width: 75,
+    height: 52,
     marginRight: 16,
-  },
-  tierIconBoxActive: {
-    backgroundColor: '#1C1C1E',
   },
   tierInfo: {
     flex: 1,

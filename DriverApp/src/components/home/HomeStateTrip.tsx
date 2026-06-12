@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert, Animated, Easing } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert, Animated, Easing, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
@@ -14,9 +14,9 @@ interface Props {
   instructionTitle: string;
   instructionDistance: string;
   instructionIcon: string;
-  onComplete: () => void;
-  onArrived: () => void;
-  onStart: () => void;
+  onComplete: () => Promise<void> | void;
+  onArrived: () => Promise<void> | void;
+  onStart: () => Promise<void> | void;
   onContact: () => void;
   onCancel: () => void;
   onNavigate: () => void;
@@ -47,6 +47,17 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   const insets = useSafeAreaInsets();
   const [showSafetyModal, setShowSafetyModal] = useState(false);
   const safetySlideAnim = useRef(new Animated.Value(350)).current;
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  const handleAction = async (actionFn: () => Promise<void> | void) => {
+    if (isProcessing) return;
+    setIsProcessing(true);
+    try {
+      await actionFn();
+    } finally {
+      setIsProcessing(false);
+    }
+  };
 
   const openSafetyModal = () => {
     setShowSafetyModal(true);
@@ -55,7 +66,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       toValue: 0,
       tension: 110,
       friction: 14,
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start();
   };
 
@@ -64,7 +75,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       toValue: 350,
       duration: 220,
       easing: Easing.bezier(0.25, 1, 0.5, 1),
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start(() => {
       setShowSafetyModal(false);
     });
@@ -86,35 +97,50 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       case 'ACCEPTED':
         return (
           <TouchableOpacity
-            style={[styles.mainButton, styles.arrivedButton]}
-            onPress={onArrived}
+            style={[styles.mainButton, styles.arrivedButton, isProcessing && styles.mainButtonDisabled]}
+            onPress={() => handleAction(onArrived)}
+            disabled={isProcessing}
             accessibilityRole="button"
             accessibilityLabel="Marcar llegada"
           >
-            <Text style={[T.h3, styles.buttonText]}>YA LLEGUÉ</Text>
+            {isProcessing ? (
+              <ActivityIndicator color="white" />
+            ) : (
+              <Text style={[T.h3, styles.buttonText]}>YA LLEGUÉ</Text>
+            )}
           </TouchableOpacity>
         );
       case 'ARRIVED':
         return (
           <TouchableOpacity
-            style={[styles.mainButton, styles.startButton]}
-            onPress={onStart}
+            style={[styles.mainButton, styles.startButton, isProcessing && styles.mainButtonDisabled]}
+            onPress={() => handleAction(onStart)}
+            disabled={isProcessing}
             accessibilityRole="button"
             accessibilityLabel="Iniciar viaje"
           >
-            <Text style={[T.h3, styles.buttonText]}>INICIAR VIAJE</Text>
+            {isProcessing ? (
+              <ActivityIndicator color="white" />
+            ) : (
+              <Text style={[T.h3, styles.buttonText]}>INICIAR VIAJE</Text>
+            )}
           </TouchableOpacity>
         );
       case 'STARTED':
       default:
         return (
           <TouchableOpacity
-            style={[styles.mainButton, styles.completeButton]}
-            onPress={onComplete}
+            style={[styles.mainButton, styles.completeButton, isProcessing && styles.mainButtonDisabled]}
+            onPress={() => handleAction(onComplete)}
+            disabled={isProcessing}
             accessibilityRole="button"
             accessibilityLabel="Finalizar viaje"
           >
-            <Text style={[T.h3, styles.buttonText]}>FINALIZAR</Text>
+            {isProcessing ? (
+              <ActivityIndicator color="white" />
+            ) : (
+              <Text style={[T.h3, styles.buttonText]}>FINALIZAR</Text>
+            )}
           </TouchableOpacity>
         );
     }
@@ -143,16 +169,15 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         </View>
       </View>
 
-      {/* BOTÓN RECENTRAR GPS ("Mi ubicación") */}
+      {/* BOTÓN RECENTRAR GPS ("Mi ubicación" - Solo ícono en viaje) */}
       <TouchableOpacity
-        style={styles.floatingPillBtn}
+        style={styles.floatingCircleBtnGPS}
         onPress={onCenterMap}
         activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel="Mi ubicación"
       >
-        <View style={styles.yellowIconContainer}>
-          <Icon name="navigate" size={12} color="#0f172a" style={{ transform: [{ rotate: '45deg' }] }} />
-        </View>
-        <Text style={styles.floatingPillText}>Mi ubicación</Text>
+        <Icon name="navigate" size={20} color="#fbbf24" style={{ transform: [{ rotate: '45deg' }] }} />
       </TouchableOpacity>
 
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
@@ -493,6 +518,9 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 4,
   },
+  mainButtonDisabled: {
+    opacity: 0.6,
+  },
   arrivedButton: {
     backgroundColor: C.gold,
     shadowColor: C.gold,
@@ -510,6 +538,25 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
+  floatingCircleBtnGPS: {
+    position: 'absolute',
+    right: 16,
+    bottom: 265, // Posicionado justo encima del botón escudo
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#0f172a',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#fbbf24',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    zIndex: 10,
+  },
   floatingPillBtn: {
     position: 'absolute',
     right: 16,

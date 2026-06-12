@@ -56,7 +56,7 @@ export default function ChatScreen({ orderId, driver, passengerLocale, onClose }
 
     // Pulse animation for online indicator
     useEffect(() => {
-    const loop = Animated.loop(
+        const loop = Animated.loop(
             Animated.sequence([
                 Animated.timing(pulseAnim, { toValue: 1.6, duration: 900, useNativeDriver: false }),
                 Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: false }),

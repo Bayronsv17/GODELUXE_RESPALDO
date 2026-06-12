@@ -128,7 +128,6 @@ const UPDATE_CAR = /* GraphQL */ `
   mutation UpdateCar($input: UpdateCarInput!) {
     updateCar(input: $input) {
       id type latitude longitude heading isActive userId orderID
-      user { username }
     }
   }
 `;
@@ -137,10 +136,6 @@ const UPDATE_ORDER = /* GraphQL */ `
   mutation UpdateOrder($input: UpdateOrderInput!, $condition: ModelOrderConditionInput) {
     updateOrder(input: $input, condition: $condition) {
       ${ORDER_FIELDS}
-      car {
-        id latitude longitude heading
-        user { username }
-      }
     }
   }
 `;

@@ -180,7 +180,7 @@ export async function sendDriverMessage({ orderId, senderId, text }: SendMessage
     const { ciphertext, iv } = encryptMessage(cleanText, aesKey);
 
     try {
-        const response: unknown = await authClient.graphql({
+        const graphqlCall = authClient.graphql({
             query: sendSecureChatMessage,
             variables: {
                 orderId,
@@ -190,8 +190,13 @@ export async function sendDriverMessage({ orderId, senderId, text }: SendMessage
             },
         });
 
-        const res = response as GraphQLMutationResponse;
-        const raw = res?.data?.sendSecureChatMessage;
+        // Timeout de 2.5 segundos para la mutación segura de Cognito
+        const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('TIMEOUT: Mutation timed out')), 2500)
+        );
+
+        const response: any = await Promise.race([graphqlCall, timeoutPromise]);
+        const raw = response?.data?.sendSecureChatMessage;
         
         if (!raw || !raw.id) {
             throw new Error('FALLBACK_NEEDED: Respuesta vacía o mutación no disponible en este ambiente');
@@ -292,10 +297,18 @@ export async function fetchOrderMessages({ orderId }: FetchMessagesParams): Prom
         if (isSupportChannel) {
             throw new Error('SUPPORT_CHANNEL: Redirigiendo directo a apiKey');
         }
-        const response: unknown = await authClient.graphql({
+
+        const queryCall = authClient.graphql({
             query: messagesByOrderId,
             variables: { orderId, limit: 200, sortDirection: 'ASC' },
         });
+
+        // Timeout de 2.5 segundos para la consulta con userPool
+        const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('TIMEOUT: Query timed out')), 2500)
+        );
+
+        const response: any = await Promise.race([queryCall, timeoutPromise]);
         const res = response as GraphQLQueryResponse;
         const items = res?.data?.messagesByOrderId?.items ?? [];
         if (__DEV__) {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
     View,
     Text,
@@ -8,6 +8,7 @@ import {
     Animated,
     Dimensions,
     Image,
+    Alert,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -54,6 +55,7 @@ interface Props {
     /** Modo prueba: ignora el filtro de tier y acepta todos los tipos de servicio */
     acceptAllTypes?: boolean;
     onToggleAcceptAllTypes?: () => void;
+    hasActiveOrder?: boolean;
 }
 
 const getTierBadgeConfig = (tier?: string) => {
@@ -61,14 +63,14 @@ const getTierBadgeConfig = (tier?: string) => {
     switch (t) {
         case 'BLACK':
         case 'DELUXE_BLACK':
-            return { label: 'GO BLACK', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
+            return { label: 'GO LUX', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
         case 'COMFORT':
             return { label: 'GO COMFORT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
         case 'XL':
         case 'DELUXE_SUV':
-            return { label: 'GO XL', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
+            return { label: 'GO CREW', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
         case 'MOTO':
-            return { label: 'GO MOTO', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
+            return { label: 'GO TAXI', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
         case 'GREEN':
             return { label: 'GO GREEN', bg: '#059669', text: '#FFFFFF', border: '#A7F3D0', icon: 'leaf' };
         case 'DELUXE':
@@ -132,6 +134,7 @@ export function DrawerMenu({
     onSignOut,
     acceptAllTypes = false,
     onToggleAcceptAllTypes,
+    hasActiveOrder = false,
 }: Props) {
     const insets = useSafeAreaInsets();
     const [stats, setStats] = useState<{ rating: string; completed: number; ratedTrips: number; totalHistory: number } | null>(null);
@@ -140,6 +143,9 @@ export function DrawerMenu({
     const car = useDriverStore((s) => s.car);
     const photoUrl = useDriverStore((s) => s.photoUrl);
     const [imgError, setImgError] = useState(false);
+    
+    // Evita consultas repetitivas de red al abrir/cerrar el drawer o al recibir updates de GPS
+    const lastRefreshRef = useRef<number>(0);
 
     // Usar carId del store, con car?.id como fallback por si el store tardó en sincronizar
     const resolvedCarId = carId ?? car?.id ?? null;
@@ -170,6 +176,12 @@ export function DrawerMenu({
     };
 
     const refreshCacheInBackground = async () => {
+        const now = Date.now();
+        if (now - lastRefreshRef.current < 120000) {
+            // Si hace menos de 2 minutos que actualizamos, no volvemos a golpear el servidor
+            return;
+        }
+
         try {
             const storeState = useDriverStore.getState();
             const currentCarId = storeState.carId ?? storeState.car?.id ?? null;
@@ -191,6 +203,7 @@ export function DrawerMenu({
             await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(freshStats));
             setStats(freshStats);
             setStatsError(false);
+            lastRefreshRef.current = Date.now();
         } catch (e: any) {
             console.warn('[DrawerMenu] Background cache refresh error:', e);
             setStatsError(true);
@@ -222,7 +235,14 @@ export function DrawerMenu({
             id: 'inbox',
             icon: 'mail-outline',
             label: 'Inbox',
-            onPress: () => { onClose(); setTimeout(onNavigateInbox, 220); },
+            onPress: () => {
+                if (hasActiveOrder) {
+                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
+                    return;
+                }
+                onClose();
+                setTimeout(onNavigateInbox, 220);
+            },
         },
     ];
 
@@ -231,19 +251,40 @@ export function DrawerMenu({
             id: 'wallet',
             icon: 'wallet-outline',
             label: 'Mi Billetera',
-            onPress: () => { onClose(); setTimeout(onNavigateWallet, 220); },
+            onPress: () => {
+                if (hasActiveOrder) {
+                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
+                    return;
+                }
+                onClose();
+                setTimeout(onNavigateWallet, 220);
+            },
         },
         {
             id: 'analytics',
             icon: 'stats-chart-outline',
             label: 'Mi Rendimiento',
-            onPress: () => { onClose(); setTimeout(onNavigateAnalytics, 220); },
+            onPress: () => {
+                if (hasActiveOrder) {
+                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
+                    return;
+                }
+                onClose();
+                setTimeout(onNavigateAnalytics, 220);
+            },
         },
         {
             id: 'account',
             icon: 'person-outline',
             label: 'Mi Perfil',
-            onPress: () => { onClose(); setTimeout(onNavigateAccount, 220); },
+            onPress: () => {
+                if (hasActiveOrder) {
+                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
+                    return;
+                }
+                onClose();
+                setTimeout(onNavigateAccount, 220);
+            },
         },
         {
             id: 'support',
@@ -395,7 +436,13 @@ export function DrawerMenu({
                             {/* ── Switch: Aceptar todos los servicios (modo prueba) ── */}
                             <TouchableOpacity
                                 style={styles.menuItem}
-                                onPress={onToggleAcceptAllTypes}
+                                onPress={() => {
+                                    if (hasActiveOrder) {
+                                        Alert.alert('Viaje activo', 'No puedes cambiar tus preferencias de servicio durante un viaje.');
+                                        return;
+                                    }
+                                    onToggleAcceptAllTypes?.();
+                                }}
                                 activeOpacity={0.7}
                                 accessibilityRole="switch"
                                 accessibilityLabel="Aceptar todos los servicios"
@@ -426,7 +473,13 @@ export function DrawerMenu({
                         <View style={styles.signOutSection}>
                             <TouchableOpacity
                                 style={styles.signOutButton}
-                                onPress={onSignOut}
+                                onPress={() => {
+                                    if (hasActiveOrder) {
+                                        Alert.alert('Viaje activo', 'No puedes cerrar sesión mientras estás en un viaje activo.');
+                                        return;
+                                    }
+                                    onSignOut();
+                                }}
                                 activeOpacity={0.7}
                                 accessibilityRole="button"
                                 accessibilityLabel="Cerrar sesión"

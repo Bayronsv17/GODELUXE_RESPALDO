@@ -219,7 +219,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
       toValue: 0,
       duration: 180,
       easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
+      useNativeDriver: false,
     }).start(() => setShowSOSConfirm(false));
   };
 
