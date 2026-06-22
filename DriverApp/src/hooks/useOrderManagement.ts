@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState, useRef } from 'react';
+﻿import { useEffect, useCallback, useState, useRef } from 'react';
 import { Alert } from 'react-native';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import {
@@ -16,6 +16,7 @@ import {
     subscribeToCarUpdates,
     fetchAllOrdersByCar,
 } from '../services/amplifyDataService';
+import { transferTripEarnings } from '../services/walletService';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { isOrderCompatible } from '../constants/driverConstants';
@@ -27,11 +28,31 @@ import { useChatStore } from '../store/useChatStore';
 import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { APP_CONFIG } from '../config/appConfig';
 import { reverseGeocode } from '../utils/geocodingUtils';
+import { fetchAuthSession } from 'aws-amplify/auth';
 import { capturePaymentIntent } from '../services/paymentService';
 
 
-/** Radio máximo en km — el conductor solo ve órdenes dentro de este radio. */
+/** Radio mÃ¡ximo en km â€” el conductor solo ve Ã³rdenes dentro de este radio. */
 const GEOFENCE_RADIUS_KM = 20;
+const PAYMENT_INTENT_LOOKUP_ATTEMPTS = 3;
+const PAYMENT_INTENT_LOOKUP_DELAY_MS = 700;
+
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+const isExplicitCashPaymentStatus = (paymentStatus?: string | null) => {
+    const normalized = (paymentStatus ?? '').trim().toUpperCase();
+    return normalized === 'NO_PAYMENT_INTENT' || normalized === 'CASH' || normalized === 'CASH_CAPTURED';
+};
+
+const isCardLikePaymentStatus = (paymentStatus?: string | null) => {
+    const normalized = (paymentStatus ?? '').trim().toUpperCase();
+    return normalized === 'AUTHORIZED' ||
+        normalized === 'PENDING_CAPTURE' ||
+        normalized === 'CAPTURED' ||
+        normalized === 'SUCCEEDED' ||
+        normalized === 'PROCESSING' ||
+        normalized === 'REQUIRES_CAPTURE';
+};
 
 interface DriverPosition {
     latitude: number;
@@ -42,13 +63,13 @@ interface UseOrderManagementProps {
     car: Car | null;
     setCar: (car: Car | null) => void;
     earningsMultiplier: number;
-    /** Tier del conductor — determina qué tipos de viaje puede aceptar */
+    /** Tier del conductor â€” determina quÃ© tipos de viaje puede aceptar */
     vehicleTier?: VehicleTier;
     travelInfoDistance?: number;
     clearTravelInfo: () => void;
-    /** Ubicación actual del conductor — usada para el filtro geográfico y GPS */
+    /** UbicaciÃ³n actual del conductor â€” usada para el filtro geogrÃ¡fico y GPS */
     driverLocation?: DriverPosition | null;
-    /** UUID de Cognito (driverId) — mantenido por compatibilidad */
+    /** UUID de Cognito (driverId) â€” mantenido por compatibilidad */
     driverId?: string;
 }
 
@@ -78,7 +99,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const isCriticalTripSyncError = (error: unknown, code: string) =>
         error instanceof Error && error.message === code;
 
-    // ── Timer GPS (30 segundos) — actualiza posición vía AppSync ──────────────
+    // â”€â”€ Timer GPS (30 segundos) â€” actualiza posiciÃ³n vÃ­a AppSync â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const declineTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
     const driverLocationRef = useRef(driverLocation);
@@ -94,14 +115,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 driverLocationRef.current.longitude,
             );
         }, APP_CONFIG.REST_API.LOCATION_REPORT_INTERVAL_MS);
-        console.log('[useOrderManagement] Timer GPS iniciado (AppSync)');
     }, [car?.id]);
 
     const stopGpsTimer = useCallback(() => {
         if (gpsIntervalRef.current) {
             clearInterval(gpsIntervalRef.current);
             gpsIntervalRef.current = null;
-            console.log('[useOrderManagement] Timer GPS detenido');
         }
     }, []);
 
@@ -109,18 +128,17 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return () => stopGpsTimer();
     }, [stopGpsTimer]);
 
-    // ── Carga inicial de métricas reales (Viajes y Horas de hoy) ──────────────
+    // â”€â”€ Carga inicial de mÃ©tricas reales (Viajes y Horas de hoy) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!car?.id) return;
-        console.log('[useOrderManagement] Descargando historial de viajes del vehículo para inicializar métricas de hoy...');
         fetchAllOrdersByCar(car.id).then((orders) => {
             useOrderStore.getState().setAllOrdersCache(orders);
         }).catch((err) => console.warn('[useOrderManagement] Error cargando historial de viajes:', err));
     }, [car?.id]);
 
-    // ── Suscripción persistente: mensajes del viaje ──────────────────────────
-    // Escucha mensajes durante todo el viaje, esté el chat abierto o cerrado.
-    // Alimenta el useChatStore para que la UI se actualice instantáneamente.
+    // â”€â”€ SuscripciÃ³n persistente: mensajes del viaje â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // Escucha mensajes durante todo el viaje, estÃ© el chat abierto o cerrado.
+    // Alimenta el useChatStore para que la UI se actualice instantÃ¡neamente.
     const chatSubRef = useRef<{ unsubscribe: () => void } | null>(null);
 
     useEffect(() => {
@@ -134,10 +152,9 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
         const orderId = activeOrder.id;
 
-        // Evitar suscripción duplicada
+        // Evitar suscripciÃ³n duplicada
         if (chatSubRef.current) return;
 
-        console.log('[Chat Service] Activando escucha persistente para orderId:', orderId);
 
         try {
             const { subscribeToOrderMessages } = require('../services/chatMessagingService');
@@ -148,7 +165,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     useChatStore.getState().addMessage(orderId, msg, isDriverMsg);
                 },
                 onError: (err: any) => {
-                    console.warn('[Chat Service] Error de suscripción:', err);
+                    console.warn('[Chat Service] Error de suscripciÃ³n:', err);
                     chatSubRef.current = null;
                 },
             });
@@ -166,7 +183,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         };
     }, [activeOrder?.id]);
 
-    // ── Suscripción persistente: mensajes de soporte/emergencia ───────────────
+    // â”€â”€ SuscripciÃ³n persistente: mensajes de soporte/emergencia â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const supportSubRef = useRef<{ unsubscribe: () => void } | null>(null);
 
     useEffect(() => {
@@ -182,7 +199,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
         if (supportSubRef.current) return;
 
-        console.log('[Chat Service] Activando escucha persistente para soporte:', supportChannelId);
 
         try {
             const { subscribeToOrderMessages } = require('../services/chatMessagingService');
@@ -193,7 +209,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     useChatStore.getState().addMessage(supportChannelId, msg, isDriverMsg);
                 },
                 onError: (err: any) => {
-                    console.warn('[Chat Service] Error de suscripción soporte:', err);
+                    console.warn('[Chat Service] Error de suscripciÃ³n soporte:', err);
                     supportSubRef.current = null;
                 },
             });
@@ -211,12 +227,12 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         };
     }, [driverId]);
 
-    // ── Estado de red ──────────────────────────────────────────────────────────
+    // â”€â”€ Estado de red â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const isNetworkConnected = useOfflineQueueStore(state => state.isConnected);
 
 
 
-    /** Filtra una orden por radio geográfico. */
+    /** Filtra una orden por radio geogrÃ¡fico. */
     const isWithinRadius = useCallback((order: Order): boolean => {
         const loc = driverLocationRef.current;
         if (!loc) return true;
@@ -230,18 +246,17 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             lng,
         );
         return distKm <= GEOFENCE_RADIUS_KM;
-    }, []); // Usamos ref interno para evitar re-crear la función al movernos
+    }, []); // Usamos ref interno para evitar re-crear la funciÃ³n al movernos
 
     /**
      * Filtra una orden por compatibilidad de tier.
      * Go Lite solo ve viajes Lite. Go Black puede ver todos.
-     * Si vehicleTier no está definido, permite todo (fail-open).
+     * Si vehicleTier no estÃ¡ definido, permite todo (fail-open).
      */
     const isCompatibleTier = useCallback((order: Order): boolean => {
         if (!vehicleTier || !order.type) return true;
         const compatible = isOrderCompatible(vehicleTier, order.type);
         if (!compatible) {
-            console.log(`[useOrderManagement] Orden ${order.id} filtrada: tipo '${order.type}' incompatible con tier '${vehicleTier}'`);
         }
         return compatible;
     }, [vehicleTier]);
@@ -272,7 +287,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             });
             const enriched = await enrichOrders(nearby);
 
-            // Comparación de IDs para evitar re-renders innecesarios si la cola es idéntica
+            // ComparaciÃ³n de IDs para evitar re-renders innecesarios si la cola es idÃ©ntica
             const currentIds = useOrderStore.getState().ordersQueue.map(o => o.id).join(',');
             const nextIds = enriched.map(o => o.id).join(',');
 
@@ -286,7 +301,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     useEffect(() => {
         if (isNetworkConnected && isOnline) {
-            console.log('[useOrderManagement] Red recuperada — refetcheando órdenes...');
             void fetchNewOrders();
         }
     }, [isNetworkConnected, isOnline, fetchNewOrders]);
@@ -296,7 +310,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         try {
             const openOrders = await apiFetchUnfulfilledOrders(resolvedCar.id);
 
-            // Buscar si hay algún viaje que no esté completado ni cancelado
+            // Buscar si hay algÃºn viaje que no estÃ© completado ni cancelado
             const active = openOrders.find((order) =>
                 order.status === 'ACCEPTED' ||
                 order.status === 'ARRIVED' ||
@@ -368,7 +382,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         }
 
         if (!currentCar) {
-            Alert.alert('Error de perfil', 'No pudimos encontrar ni crear un perfil para tu vehículo. Por favor, contacta a soporte.');
+            Alert.alert('Error de perfil', 'No pudimos encontrar ni crear un perfil para tu vehÃ­culo. Por favor, contacta a soporte.');
             return;
         }
 
@@ -380,7 +394,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         if (!nextActive) setOrdersQueue([]);
 
         try {
-            // Actualizar disponibilidad en AppSync (isActive) y asegurar vinculación de usuario
+            // Actualizar disponibilidad en AppSync (isActive) y asegurar vinculaciÃ³n de usuario
             // Usamos currentCar.id para evitar error si car era null inicialmente
             const updatedCar = await updateDriverCar({
                 id: currentCar.id,
@@ -402,14 +416,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 setActiveOrder(null);
             }
 
-            // Aplicamos el cambio de estado en la UI una vez que todo tuvo éxito en la red
+            // Aplicamos el cambio de estado en la UI una vez que todo tuvo Ã©xito en la red
             setDriverStatus(nextActive ? 'ONLINE' : 'OFFLINE');
         } catch (error) {
             console.warn('Error toggling availability', error);
             setCar(previousCar);
             setDriverStatus(previousStatus);
             if (!nextActive) stopGpsTimer();
-            Alert.alert('Error de conexión', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexión a internet e inténtalo de nuevo.');
+            Alert.alert('Error de conexiÃ³n', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexiÃ³n a internet e intÃ©ntalo de nuevo.');
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -426,14 +440,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const isConditionalCheckFailed = (err: any) => {
             if (!err) return false;
             const errStr = String(err.message || err);
-            return errStr.includes('ConditionalCheckFailedException') || 
+            return errStr.includes('ConditionalCheckFailedException') ||
                    (err.errorType && String(err.errorType).includes('ConditionalCheckFailedException'));
         };
 
         try {
             isAcceptingRef.current = true;
 
-            // Actualizar orden y vehículo en AppSync de manera atómica y paralela (reducción del 66% en viajes de red secuenciales)
+            // Actualizar orden y vehÃ­culo en AppSync de manera atÃ³mica y paralela (reducciÃ³n del 66% en viajes de red secuenciales)
             const [acceptedRemoteOrder] = await Promise.all([
                 updateOrderData(
                     { id: selectedOrder.id, status: 'ACCEPTED', carId: car.id },
@@ -462,7 +476,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         } catch (error: any) {
             console.warn('Error accepting order', error);
 
-            // Revertir coche en segundo plano si la transacción falló
+            // Revertir coche en segundo plano si la transacciÃ³n fallÃ³
             try {
                 await updateDriverCar(
                     { id: car.id, orderID: null },
@@ -482,8 +496,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             } else {
                 const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
                     isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
-                    ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
-                    : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
+                    ? 'No pudimos confirmar la aceptaciÃ³n del viaje con el servidor. El cliente todavÃ­a no ve este cambio. Revisa tu conexiÃ³n e intÃ©ntalo de nuevo.'
+                    : 'OcurriÃ³ un error al aceptar el viaje. IntÃ©ntalo nuevamente.';
                 Alert.alert('No se pudo aceptar el viaje', message);
             }
         } finally {
@@ -504,7 +518,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             declineTimersRef.current[orderId] = setTimeout(async () => {
                 delete declineTimersRef.current[orderId];
 
-                // Si el conductor ya no está online, o está en medio de un viaje, no hacemos nada
+                // Si el conductor ya no estÃ¡ online, o estÃ¡ en medio de un viaje, no hacemos nada
                 const currentStatus = useOrderStore.getState().driverStatus;
                 const currentActive = useOrderStore.getState().activeOrder;
                 if (currentStatus === 'OFFLINE' || currentActive) {
@@ -512,7 +526,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 }
 
                 try {
-                    console.log(`[useOrderManagement] Cooldown de 2m expiró para viaje ${orderId}. Verificando disponibilidad...`);
                     const freshOrder = await getOrder(orderId);
 
                     if (
@@ -524,7 +537,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     ) {
                         const [enriched] = await enrichOrders([freshOrder]);
                         addOrderToQueue(enriched);
-                        console.log(`[useOrderManagement] Viaje ${orderId} regresado a la cola local.`);
                     }
                 } catch (e) {
                     console.warn(`[useOrderManagement] Error al verificar viaje tras cooldown:`, e);
@@ -538,7 +550,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
 
-        // Actualización optimista de la interfaz
+        // ActualizaciÃ³n optimista de la interfaz
         const optimisticOrder = { ...activeOrder, status: 'ARRIVED' as const };
         setActiveOrder(optimisticOrder);
         setDriverStatus('ARRIVED');
@@ -550,7 +562,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 { allowOfflineQueue: false }
             );
             if (updated) setActiveOrder(updated);
-            console.log('[useOrderManagement] Orden marcada como ARRIVED en AppSync');
         } catch (error) {
             console.warn('Error marking arrived', error);
             // Revertir estado local en caso de fallo
@@ -558,7 +569,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo actualizar el viaje',
-                'No logramos confirmar con el servidor que ya llegaste. El pasajero aún no verá ese cambio.'
+                'No logramos confirmar con el servidor que ya llegaste. El pasajero aÃºn no verÃ¡ ese cambio.'
             );
         }
     };
@@ -568,7 +579,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
 
-        // Actualización optimista de la interfaz
+        // ActualizaciÃ³n optimista de la interfaz
         const optimisticOrder = { ...activeOrder, status: 'IN_PROGRESS' as const };
         setActiveOrder(optimisticOrder);
         setDriverStatus('STARTED');
@@ -580,7 +591,6 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 { allowOfflineQueue: false }
             );
             if (updated) setActiveOrder(updated);
-            console.log('[useOrderManagement] Orden marcada como IN_PROGRESS en AppSync');
         } catch (error) {
             console.warn('Error marking started', error);
             // Revertir estado local en caso de fallo
@@ -588,24 +598,70 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo iniciar el viaje',
-                'No logramos confirmar con el servidor que el viaje comenzó. El pasajero aún no verá ese cambio.'
+                'No logramos confirmar con el servidor que el viaje comenzÃ³. El pasajero aÃºn no verÃ¡ ese cambio.'
             );
         }
     };
+
+    const resolveCompletionPayment = useCallback(async (
+        orderId: string,
+        localPaymentIntentId?: string | null,
+        localPaymentStatus?: string | null,
+    ): Promise<{ paymentIntentId: string | null; paymentStatus: string | null; latestOrder: Order | null }> => {
+        let paymentIntentId = localPaymentIntentId?.trim() || null;
+        let paymentStatus = localPaymentStatus ?? null;
+        let latestOrder: Order | null = null;
+
+        for (let attempt = 0; attempt < PAYMENT_INTENT_LOOKUP_ATTEMPTS; attempt += 1) {
+            if (attempt > 0) {
+                await delay(PAYMENT_INTENT_LOOKUP_DELAY_MS);
+            }
+
+            try {
+                const fresh = await getOrder(orderId);
+                if (fresh) {
+                    latestOrder = fresh;
+                    paymentIntentId = fresh.paymentIntentId?.trim() || paymentIntentId;
+                    paymentStatus = fresh.paymentStatus ?? paymentStatus;
+                }
+            } catch (err) {
+                console.warn('[useOrderManagement] Error reconsultando pago antes de completar:', err);
+            }
+
+            if (paymentIntentId || isExplicitCashPaymentStatus(paymentStatus)) {
+                break;
+            }
+        }
+
+        return { paymentIntentId, paymentStatus, latestOrder };
+    }, []);
 
     const markOrderCompleted = async () => {
         if (!activeOrder || !car) return;
         try {
             const completedFare = activeOrder.fareTotal || 0;
             const completedId = activeOrder.id;
-            const paymentIntentId = activeOrder.paymentIntentId;
+            const resolvedPayment = await resolveCompletionPayment(
+                completedId,
+                activeOrder.paymentIntentId,
+                activeOrder.paymentStatus,
+            );
+            const paymentIntentId = resolvedPayment.paymentIntentId;
+            const initialPaymentStatus = paymentIntentId
+                ? 'PENDING_CAPTURE'
+                : isCardLikePaymentStatus(resolvedPayment.paymentStatus)
+                    ? resolvedPayment.paymentStatus
+                    : 'NO_PAYMENT_INTENT';
+            const orderForCompletion = resolvedPayment.latestOrder
+                ? { ...activeOrder, ...resolvedPayment.latestOrder, fareTotal: completedFare }
+                : activeOrder;
 
-            // 1. Transición e interfaz optimista instantánea (<16ms)
+            // 1. TransiciÃ³n e interfaz optimista instantÃ¡nea (<16ms)
             const optimisticFinishedOrder = {
-                ...activeOrder,
+                ...orderForCompletion,
                 status: 'COMPLETED' as const,
                 paymentIntentId: paymentIntentId || undefined,
-                paymentStatus: paymentIntentId ? 'PENDING_CAPTURE' : 'NO_PAYMENT_INTENT'
+                paymentStatus: initialPaymentStatus
             };
 
             setCompletedOrder(optimisticFinishedOrder);
@@ -614,20 +670,20 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus('OFFLINE');
             clearTravelInfo();
 
-            // 2. Actualización de estado en servidor en segundo plano
+            // 2. ActualizaciÃ³n de estado en servidor en segundo plano
             const completePromise = Promise.all([
-                updateOrderData({ 
-                    id: completedId, 
+                updateOrderData({
+                    id: completedId,
                     status: 'COMPLETED',
                     paymentIntentId: paymentIntentId || undefined,
-                    paymentStatus: paymentIntentId ? 'PENDING_CAPTURE' : 'NO_PAYMENT_INTENT'
+                    paymentStatus: initialPaymentStatus
                 }, undefined, { allowOfflineQueue: false }),
                 updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false })
             ]).then(([finishedOrder]) => {
                 setTotalEarnings((prev) => prev + completedFare, driverId);
                 setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
 
-                // Actualizar allOrdersCache localmente para reflejar el viaje al instante en métricas
+                // Actualizar allOrdersCache localmente para reflejar el viaje al instante en mÃ©tricas
                 const currentCache = useOrderStore.getState().allOrdersCache;
                 const updatedCache = [
                     ...currentCache.filter(o => o.id !== completedId),
@@ -641,41 +697,58 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
             // 3. Captura del pago con Stripe en segundo plano de forma no-bloqueante
             if (paymentIntentId) {
-                const amountCents = Math.round(completedFare * 100);
-                console.log(`[useOrderManagement] Iniciando captura de pago en segundo plano para orden ${completedId}.`);
-                
-                capturePaymentIntent(paymentIntentId, amountCents)
-                    .then(async (result) => {
-                        let finalPaymentStatus = 'FAILED_CAPTURE';
-                        if (result.success) {
-                            finalPaymentStatus = 'SUCCEEDED';
-                            console.log(`[useOrderManagement] Pago capturado con éxito en background para orden ${completedId}.`);
-                        } else {
-                            finalPaymentStatus = result.status || 'FAILED_CAPTURE';
-                            console.warn(`[useOrderManagement] Falló la captura del pago en background: ${result.error}`);
-                            
-                            // Alerta no-bloqueante al conductor
-                            Alert.alert(
-                                'Cobro Automático Fallido',
-                                'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se completó pero el pago quedará bajo revisión.',
-                                [{ text: 'Entendido' }]
-                            );
-                        }
-                        
-                        // Actualizar silenciosamente el estado de pago definitivo
-                        await updateOrderData({
-                            id: completedId,
-                            paymentStatus: finalPaymentStatus
-                        }, undefined, { allowOfflineQueue: true }).catch(err => {
-                            console.warn('[useOrderManagement] Error actualizando paymentStatus definitivo en background:', err);
-                        });
-                    })
-                    .catch((captureErr) => {
-                        console.error('[useOrderManagement] Error en captura de Stripe en background:', captureErr);
-                    });
+                completePromise.then(() => {
+                    const piId = paymentIntentId;
+                        const amountCents = Math.round(completedFare * 100);
+
+                        capturePaymentIntent(piId, amountCents)
+                            .then(async (result) => {
+                                let finalPaymentStatus = 'FAILED_CAPTURE';
+                                if (result.success) {
+                                    finalPaymentStatus = 'SUCCEEDED';
+                                    // Transfer 80% to driver
+                                    fetchAuthSession().then(session => {
+                                        const driverToken = session.tokens?.idToken?.toString();
+                                        if (driverToken) {
+                                            transferTripEarnings(driverToken, piId, completedId).then(transferResult => {
+                                                if (transferResult && (transferResult as any).success === false) {
+                                                    console.warn(`[useOrderManagement] FallÃ³ la transferencia al conductor: ${(transferResult as any).error}`);
+                                                    Alert.alert('Fallo en Transferencia', `Stripe no pudo transferir las ganancias. Error: ${(transferResult as any).error}`);
+                                                } else {
+                                                    Alert.alert('Pago Transferido', 'Tus ganancias han sido transferidas a tu cuenta Stripe.');
+                                                }
+                                            }).catch(err => {
+                                                console.error(`[useOrderManagement] Error ejecutando la transferencia:`, err);
+                                                Alert.alert('Error de Transferencia', err.message || 'La funciÃ³n lambda fallÃ³.');
+                                            });
+                                        }
+                                    }).catch(err => console.error("Error obteniendo sesiÃ³n para transfer", err));
+                                } else {
+                                    finalPaymentStatus = result.status || 'FAILED_CAPTURE';
+                                    console.warn(`[useOrderManagement] FallÃ³ la captura del pago en background: ${result.error}`);
+
+                                    Alert.alert(
+                                        'Cobro AutomÃ¡tico Fallido',
+                                        'No fue posible procesar el cobro automÃ¡tico de este viaje con tarjeta. El viaje se completÃ³ pero el pago quedarÃ¡ bajo revisiÃ³n.\nMotivo: ' + (result.error || 'Desconocido'),
+                                        [{ text: 'Entendido' }]
+                                    );
+                                }
+
+                                await updateOrderData({
+                                    id: completedId,
+                                    paymentStatus: finalPaymentStatus
+                                }, undefined, { allowOfflineQueue: true }).catch(err => {
+                                    console.warn('[useOrderManagement] Error actualizando paymentStatus definitivo en background:', err);
+                                });
+                            })
+                            .catch((captureErr) => {
+                                console.error('[useOrderManagement] Error en captura de Stripe en background:', captureErr);
+                            });
+                }).catch(err => console.warn('Error completando orden antes de captura:', err));
+            } else {
             }
 
-            // Limpiar caché de chat del viaje finalizado
+            // Limpiar cachÃ© de chat del viaje finalizado
             useChatStore.getState().clearChat(completedId);
 
             // Await completePromise para garantizar consistencia al desmontar
@@ -685,14 +758,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             console.warn('Error completing order', error);
             Alert.alert(
                 'No se pudo completar el viaje',
-                'No logramos cerrar el viaje en el servidor. No se aplicarán cambios visibles al cliente hasta que se confirme la operación.'
+                'No logramos cerrar el viaje en el servidor. No se aplicarÃ¡n cambios visibles al cliente hasta que se confirme la operaciÃ³n.'
             );
         }
     };
 
     const finishCompletedFlow = () => {
         setCompletedOrder(null);
-        setCompletedOrderId(null);   // liberar suscripción post-completado
+        setCompletedOrderId(null);   // liberar suscripciÃ³n post-completado
         setDriverStatus('ONLINE');
         void fetchNewOrders();
     };
@@ -716,7 +789,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus('ONLINE');
             clearTravelInfo();
 
-            // Limpiar caché de chat del viaje cancelado
+            // Limpiar cachÃ© de chat del viaje cancelado
             useChatStore.getState().clearChat(cancelledId);
 
             void fetchNewOrders();
@@ -724,29 +797,27 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             console.warn('Error cancelling trip', error);
             Alert.alert(
                 'No se pudo cancelar el viaje',
-                'No logramos actualizar la cancelación en el servidor. El cliente todavía no verá este cambio.'
+                'No logramos actualizar la cancelaciÃ³n en el servidor. El cliente todavÃ­a no verÃ¡ este cambio.'
             );
         }
     };
 
-    // ── Suscripción: nuevas órdenes ────────────────────────────────────────────
+    // â”€â”€ SuscripciÃ³n: nuevas Ã³rdenes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!isOnline || !car || !!activeOrder || !isNetworkConnected) return;
-        console.log('[useOrderManagement] Suscribiendo a nuevas órdenes (AppSync)...');
         const unsub = subscribeToNewOrders(
             async (order) => {
                 if (order.status === 'PENDING' && isWithinRadius(order) && isCompatibleTier(order)) {
                     // Re-fetch el order directamente de DynamoDB para obtener el fareTotal
-                    // calculado por Lambda, en lugar del precio provisional del evento de suscripción.
+                    // calculado por Lambda, en lugar del precio provisional del evento de suscripciÃ³n.
                     let orderToAdd = order;
                     try {
                         const fresh = await getOrder(order.id);
                         if (fresh && fresh.status === 'PENDING') {
                             orderToAdd = fresh;
-                            console.log(`[useOrderManagement] Order ${order.id} re-fetched → fareTotal: ${fresh.fareTotal}`);
                         }
                     } catch {
-                        // Si el fetch falla, usamos el dato de la suscripción como fallback
+                        // Si el fetch falla, usamos el dato de la suscripciÃ³n como fallback
                     }
                     const [enriched] = await enrichOrders([orderToAdd]);
                     addOrderToQueue(enriched);
@@ -757,7 +828,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return unsub;
     }, [isOnline, car?.id, activeOrder?.id, addOrderToQueue, isWithinRadius, isCompatibleTier, isNetworkConnected, enrichOrders]);
 
-    // ── Suscripción: Limpieza de cola (órdenes canceladas o tomadas por otros) ──
+    // â”€â”€ SuscripciÃ³n: Limpieza de cola (Ã³rdenes canceladas o tomadas por otros) â”€â”€
     useEffect(() => {
         if (!isOnline || !isNetworkConnected) return;
 
@@ -769,22 +840,20 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 if (!isInQueue) return;
 
                 if (updated.status !== 'PENDING') {
-                    // La orden fue tomada por otro conductor o cancelada → limpiar cola
+                    // La orden fue tomada por otro conductor o cancelada â†’ limpiar cola
                     if (currentQueue.length <= 1) {
                         useOrderStore.getState().forceResetToOnline();
                     } else {
                         const current = useOrderStore.getState().ordersQueue;
                         setOrdersQueue(current.filter(o => o.id !== updated.id));
                     }
-                    console.log(`[useOrderManagement] Orden ${updated.id} removida de la cola (Status: ${updated.status})`);
                 } else {
-                    // Sigue en PENDING pero sus datos cambiaron (ej. Lambda actualizó fareTotal).
+                    // Sigue en PENDING pero sus datos cambiaron (ej. Lambda actualizÃ³ fareTotal).
                     // Actualizar el item en la cola para mostrar el precio correcto al conductor.
                     const current = useOrderStore.getState().ordersQueue;
                     setOrdersQueue(
                         current.map(o => o.id === updated.id ? { ...o, ...updated } : o)
                     );
-                    console.log(`[useOrderManagement] Orden ${updated.id} actualizada en cola (fareTotal: ${updated.fareTotal})`);
                 }
             },
             (err) => console.warn('Global order update sub error', err),
@@ -792,17 +861,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return unsub;
     }, [isOnline, isNetworkConnected, setOrdersQueue]);
 
-    // ── Suscripción: actualizaciones del viaje activo ─────────────────────────
+    // â”€â”€ SuscripciÃ³n: actualizaciones del viaje activo â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!activeOrder?.id || !isNetworkConnected) return;
 
-        console.log('[useOrderManagement] Suscribiendo a viaje activo:', activeOrder.id);
         const unsub = subscribeToOrderUpdates(
             activeOrder.id,
             (updated) => {
                 if (updated.status === 'CANCELLED') {
                     useOrderStore.getState().forceResetToOnline();
-                    console.log('[useOrderManagement] Viaje cancelado externamente - Reseteo atómico');
                 } else {
                     setActiveOrder(updated);
                 }
@@ -812,17 +879,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return unsub;
     }, [activeOrder?.id, setActiveOrder, isNetworkConnected]);
 
-    // ── Suscripción: calificación post-completado (providerRating) ────────────
+    // â”€â”€ SuscripciÃ³n: calificaciÃ³n post-completado (providerRating) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!completedOrderId || !isNetworkConnected) return;
 
-        console.log('[useOrderManagement] Esperando calificación del pasajero para:', completedOrderId);
         const unsub = subscribeToOrderUpdates(
             completedOrderId,
             (updated) => {
-                // Si recibimos cualquier actualización (rating, comentario, etc)
+                // Si recibimos cualquier actualizaciÃ³n (rating, comentario, etc)
                 if (updated.providerRating != null || updated.providerComment != null) {
-                    console.log(`[useOrderManagement] Actualización de calificación recibida: ${updated.providerRating}⭐`);
                     setCompletedOrder((prev) => prev ? { ...prev, ...updated } : updated);
                 }
             },
@@ -831,7 +896,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return unsub;
     }, [completedOrderId, isNetworkConnected]);
 
-    // ── Suscripción: actualizaciones del vehículo ─────────────────────────────
+    // â”€â”€ SuscripciÃ³n: actualizaciones del vehÃ­culo â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!car?.id || !isNetworkConnected) return;
 
@@ -852,7 +917,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         return unsub;
     }, [car?.id, activeOrder, setCar, setDriverStatus, isNetworkConnected]);
 
-    // ── Limpieza de temporizadores de cooldown al desmontar el hook ───────────
+    // â”€â”€ Limpieza de temporizadores de cooldown al desmontar el hook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         return () => {
             Object.values(declineTimersRef.current).forEach(t => clearTimeout(t));
@@ -860,7 +925,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         };
     }, []);
 
-    // ── Fetch inicial cuando el conductor se pone Online ──────────────────────
+    // â”€â”€ Fetch inicial cuando el conductor se pone Online â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     useEffect(() => {
         if (!isOnline) return;
         fetchNewOrders();

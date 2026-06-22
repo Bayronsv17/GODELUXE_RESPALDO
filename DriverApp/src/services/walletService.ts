@@ -1,38 +1,36 @@
-/**
+﻿/**
  * walletService.ts
  *
  * Servicio de Wallet (Stripe Connect) para conductores GO DELUXE.
  *
  * Arquitectura:
- *   DriverApp → walletService → Backend REST/Lambda → Stripe Connect API
+ *   DriverApp â†’ walletService â†’ Backend REST/Lambda (Stripe Connect Payouts)
  *
- * El backend es quien tiene el Stripe Secret Key. La app solo
- * se comunica con endpoints propios de GO DELUXE que actúan como proxy
- * seguro hacia la Stripe API.
- *
- * Endpoints requeridos en tu backend (API Gateway + Lambda):
- *   GET  /wallet/balance      → saldo disponible del conductor en Stripe
- *   GET  /wallet/transactions → historial de payouts de Stripe
- *   POST /wallet/payout       → solicitar retiro al banco vinculado
- *   GET  /wallet/account      → estado de la cuenta Stripe Connect
- *   POST /wallet/onboard      → link de onboarding Stripe Connect Express
- *
- * ESTADO ACTUAL: El backend Stripe Connect aún no está implementado.
- * La pantalla WalletScreen muestra los viajes reales desde AppSync
- * y el módulo de Stripe en estado NOT_CONNECTED hasta que el backend exista.
+ * El backend maneja la creaciÃ³n de transfers automÃ¡ticamente despuÃ©s de que el pasajero paga.
+ * La app del conductor consume:
+ *   1. Verificar estado de cuenta Stripe Connect (vÃ­a GraphQL)
+ *   2. Completar onboarding Stripe Connect (REST)
+ *   3. Consultar saldo disponible (REST)
+ *   4. Consultar historial de payouts (REST)
+ *   5. Suscripciones a eventos de payout y estado Stripe (vÃ­a GraphQL)
  */
 
-// ─── Tipos públicos ───────────────────────────────────────────────────────────
+import { APP_CONFIG } from '../config/appConfig';
+import { client } from './amplifyConfig';
+import { getProviderStripeStatus } from '../graphql/queries';
+import { onPayoutUpdated, onProviderStripeUpdated } from '../graphql/subscriptions';
+
+// â”€â”€â”€ Tipos y Interfaces â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type TransactionType = 'TRIP_EARNING' | 'PAYOUT' | 'BONUS' | 'ADJUSTMENT' | 'FEE';
 export type TransactionStatus = 'COMPLETED' | 'PENDING' | 'FAILED' | 'PROCESSING';
 export type PayoutStatus = 'PENDING' | 'PROCESSING' | 'PAID' | 'FAILED' | 'CANCELED';
-export type AccountStatus = 'NOT_CONNECTED' | 'PENDING_VERIFICATION' | 'RESTRICTED' | 'ACTIVE';
+export type AccountStatus = 'NOT_CONNECTED' | 'PENDING_VERIFICATION' | 'VERIFIED' | 'RESTRICTED' | 'ACTIVE';
 
 export interface WalletBalance {
     available: number;     // Centavos MXN disponibles para retirar (Stripe balance)
     pending: number;       // Pendientes de liquidar
-    currency: string;      // 'mxn'
+    currency: string;      // 'MXN'
     lastUpdated: string;   // ISO timestamp
 }
 
@@ -41,12 +39,13 @@ export interface WalletTransaction {
     type: TransactionType;
     status: TransactionStatus;
     amount: number;        // Centavos MXN (positivo = ingreso, negativo = egreso)
-    net: number;           // Después de comisión
-    fee: number;           // Comisión Stripe
+    net: number;           // DespuÃ©s de comisiÃ³n
+    fee: number;           // ComisiÃ³n Stripe
     description: string;
     orderId?: string;      // Referencia al viaje en AppSync (para TRIP_EARNING)
     createdAt: string;     // ISO timestamp
-    availableAt?: string;  // Cuándo estará disponible
+    availableAt?: string;  // CuÃ¡ndo estarÃ¡ disponible
+    paymentMethod?: 'CASH' | 'CARD' | 'PENDING'; // CASH = Efectivo, CARD = Tarjeta, PENDING = resolviendo
 }
 
 export interface WalletPayout {
@@ -73,98 +72,328 @@ export interface WalletOnboardingLink {
     expiresAt: string;
 }
 
-import { APP_CONFIG } from '../config/appConfig';
+// â”€â”€â”€ Helper de DecodificaciÃ³n de JWT (React Native Safe) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-// ─── Configuración ────────────────────────────────────────────────────────────
+const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-const API_BASE_URL = APP_CONFIG.REST_API.MAIN_BASE_URL;
-const WALLET_REQUEST_TIMEOUT_MS = 10_000;
+function b64Decode(input: string): string {
+    const str = input.replace(/=+$/, '');
+    let output = '';
+    if (str.length % 4 === 1) {
+        throw new Error("'atob' failed: The string to be decoded is not correctly encoded.");
+    }
+    for (
+        let bc = 0, bs = 0, buffer, idx = 0;
+        (buffer = str.charAt(idx++));
+        ~buffer && ((bs = bc % 4 ? bs * 64 + buffer : buffer), bc++ % 4)
+            ? (output += String.fromCharCode(255 & (bs >> ((-2 * bc) & 6))))
+            : 0
+    ) {
+        buffer = chars.indexOf(buffer);
+    }
+    return output;
+}
 
-// ─── Helper HTTP ──────────────────────────────────────────────────────────────
-
-async function walletFetch<T>(
-    path: string,
-    options: RequestInit = {},
-    driverToken: string,
-): Promise<T> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), WALLET_REQUEST_TIMEOUT_MS);
+export function getUserIdFromToken(token: string): string | null {
     try {
-        const response = await fetch(`${API_BASE_URL}${path}`, {
-            ...options,
-            signal: controller.signal,
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${driverToken}`,
-                ...options.headers,
-            },
-        });
-        if (!response.ok) {
-            const body = await response.json().catch(() => ({})) as { message?: string; error?: string };
-            throw new Error(body.error ?? body.message ?? `HTTP ${response.status}`);
-        }
-        return (await response.json()) as T;
-    } finally {
-        clearTimeout(timer);
+        const parts = token.split('.');
+        if (parts.length !== 3) return null;
+        const payloadB64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = b64Decode(payloadB64);
+        const payload = JSON.parse(decoded);
+        return payload.sub || null;
+    } catch (e) {
+        console.error('[walletService] Error parsing token JWT:', e);
+        return null;
     }
 }
 
-// ─── API Pública (requiere backend implementado) ──────────────────────────────
-
-/** Saldo actual de la wallet Stripe del conductor. */
-export async function fetchWalletBalance(driverToken: string): Promise<WalletBalance> {
-    return walletFetch<WalletBalance>('/wallet/balance', { method: 'GET' }, driverToken);
+function getEmailFromToken(token: string): string | null {
+    try {
+        const parts = token.split('.');
+        if (parts.length !== 3) return null;
+        const payloadB64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = b64Decode(payloadB64);
+        const payload = JSON.parse(decoded);
+        return payload.email || null;
+    } catch (e) {
+        return null;
+    }
 }
 
-/** Historial de payouts de Stripe (paginado). */
-export async function fetchStripeTransactions(
-    driverToken: string,
-    opts: { limit?: number; startingAfter?: string } = {},
-): Promise<WalletTransaction[]> {
-    const params = new URLSearchParams();
-    if (opts.limit) params.append('limit', String(opts.limit));
-    if (opts.startingAfter) params.append('starting_after', opts.startingAfter);
-    const query = params.toString() ? `?${params.toString()}` : '';
-    return walletFetch<WalletTransaction[]>(`/wallet/transactions${query}`, { method: 'GET' }, driverToken);
-}
-
-/** Solicita un payout al banco vinculado. amount=0 retira todo el balance disponible. */
-export async function requestPayout(driverToken: string, amountCents = 0): Promise<WalletPayout> {
-    return walletFetch<WalletPayout>(
-        '/wallet/payout',
-        { method: 'POST', body: JSON.stringify({ amount: amountCents }) },
-        driverToken,
-    );
-}
-
-/** Estado actual de la cuenta Stripe Connect del conductor. */
-export async function fetchStripeAccount(driverToken: string): Promise<StripeConnectAccount> {
-    return walletFetch<StripeConnectAccount>('/wallet/account', { method: 'GET' }, driverToken);
-}
-
-/** Genera un link de onboarding Stripe Connect Express (para vincular banco). */
-export async function generateOnboardingLink(
-    driverToken: string,
-    returnUrl = 'godeluxe://wallet',
-    refreshUrl = 'godeluxe://wallet/refresh',
-): Promise<WalletOnboardingLink> {
-    return walletFetch<WalletOnboardingLink>(
-        '/wallet/onboard',
-        { method: 'POST', body: JSON.stringify({ return_url: returnUrl, refresh_url: refreshUrl }) },
-        driverToken,
-    );
-}
-
-// ─── Helpers de conversión (AppSync Order → WalletTransaction) ────────────────
-
-/** Comisión de plataforma GO DELUXE (20%). Ajustar cuando esté definido por tier. */
-const PLATFORM_FEE_RATE = 0.20;
+// â”€â”€â”€ API REST & GraphQL Stripe Connect â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 /**
- * Convierte una Order completada de AppSync en un WalletTransaction local.
- * Se usa mientras el backend Stripe no esté disponible para mostrar
- * datos reales de viajes al conductor.
+ * 1. Verificar Estado de Cuenta Stripe (REST)
+ * Consulta el estado actual de vinculaciÃ³n de Stripe Connect llamando directamente al backend REST.
  */
+export async function fetchStripeAccount(driverToken: string): Promise<StripeConnectAccount> {
+    try {
+        const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/account`;
+        const response = await fetch(endpoint, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${driverToken}`
+            }
+        });
+
+        const data = await response.json();
+        if (response.ok) {
+            const stripeAccountStatus = (data.status || 'NOT_CONNECTED') as AccountStatus;
+            const stripeExternalAccountLast4 = data.bankLast4 || undefined;
+            const stripeExternalAccountBank = data.bankName || (stripeExternalAccountLast4 ? 'Cuenta de dÃ©bito' : undefined);
+
+            return {
+                status: stripeAccountStatus,
+                accountId: data.accountId || '',
+                chargesEnabled: stripeAccountStatus === 'ACTIVE',
+                payoutsEnabled: stripeAccountStatus === 'ACTIVE',
+                bankLast4: stripeExternalAccountLast4,
+                bankName: stripeExternalAccountBank,
+            };
+        } else {
+            console.warn('[walletService] REST fetch returned non-ok status:', data);
+        }
+    } catch (err) {
+        console.warn('[walletService] Error fetching status from REST API:', err);
+    }
+
+    return {
+        status: 'NOT_CONNECTED',
+        chargesEnabled: false,
+        payoutsEnabled: false,
+    };
+}
+
+/**
+ * 2. Iniciar Onboarding de Stripe Connect (REST)
+ * Genera el link de Stripe onboarding (KYC).
+ */
+export async function generateOnboardingLink(
+    driverToken: string,
+    returnUrl = 'godeluxe://stripe-onboarding/return',
+    refreshUrl = 'godeluxe://stripe-onboarding/refresh'
+): Promise<WalletOnboardingLink> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/onboard`;
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            'Authorization': `Bearer ${driverToken}`
+        }
+    });
+
+    let data: any = {};
+    try {
+        data = await response.json();
+    } catch (e) {}
+
+    if (!response.ok) {
+        throw new Error(data.error || data.message || `Error del servidor (HTTP ${response.status}). Posible timeout de AWS Lambda.`);
+    }
+
+    const url = data.url;
+    if (!url) {
+        throw new Error('El servidor de pagos no devolviÃ³ una URL de vinculaciÃ³n.');
+    }
+
+    return {
+        url,
+        expiresAt: new Date(Date.now() + 5 * 60000).toISOString()
+    };
+}
+
+/**
+ * 3. Consultar Saldo Disponible (REST)
+ * Consulta el saldo actual en Stripe del conductor.
+ */
+export async function fetchWalletBalance(driverToken: string): Promise<WalletBalance> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/balance`;
+    const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+            'Authorization': `Bearer ${driverToken}`
+        }
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error || 'No se pudo consultar el saldo en Stripe.');
+    }
+
+    return {
+        available: data.available ?? 0,
+        pending: data.pending ?? 0,
+        currency: (data.currency || 'MXN').toUpperCase(),
+        lastUpdated: new Date().toISOString()
+    };
+}
+
+/**
+ * 4. Historial de Payouts (REST)
+ * Obtiene el historial de depÃ³sitos realizados a la cuenta bancaria.
+ */
+export async function fetchStripeTransactions(
+    driverToken: string,
+    opts: { limit?: number; startingAfter?: string } = {}
+): Promise<WalletTransaction[]> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transactions`;
+    const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+            'Authorization': `Bearer ${driverToken}`
+        }
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+        throw new Error(data.error || 'No se pudo consultar el historial de payouts.');
+    }
+
+    // El endpoint /wallet/transactions devuelve directamente un array de objetos de transacciones ya formateado.
+    return (data || []).map((p: any) => {
+        let status: TransactionStatus = 'PENDING';
+        if (p.status === 'COMPLETED' || p.status === 'paid') {
+            status = 'COMPLETED';
+        } else if (p.status === 'FAILED') {
+            status = 'FAILED';
+        } else if (p.status === 'PENDING') {
+            status = 'PENDING';
+        }
+
+        return {
+            id: p.id,
+            type: 'PAYOUT',
+            status,
+            amount: p.amount, // Ya viene negativo o positivo del backend
+            net: p.net ?? p.amount,
+            fee: p.fee ?? 0,
+            description: p.description || 'Retiro bancario',
+            createdAt: p.createdAt || new Date().toISOString(),
+            availableAt: p.availableAt || p.createdAt
+        };
+    });
+}
+
+/**
+ * Solicita un payout al banco vinculado (si es admitido manualmente).
+ */
+export async function requestPayout(driverToken: string, amountCents = 0): Promise<WalletPayout> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/payout`;
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${driverToken}`
+        },
+        body: JSON.stringify({
+            amountCents
+        })
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.error || data.message || 'No se pudo solicitar el retiro.');
+    }
+
+    if (!data.id || !data.amount || !data.arrivalDate) {
+        throw new Error('El servidor de pagos devolvio una respuesta incompleta.');
+    }
+
+    return {
+        id: data.id,
+        amount: data.amount,
+        status: (String(data.status || 'PENDING').toUpperCase() as PayoutStatus),
+        arrivalDate: data.arrivalDate,
+        bankLast4: data.bankLast4,
+        createdAt: data.createdAt || new Date().toISOString()
+    };
+}
+
+// â”€â”€â”€ Suscripciones en Tiempo Real (GraphQL) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+export function subscribeToPayoutUpdates(
+    providerUserId: string,
+    onNext: (payout: any) => void,
+    onError?: (err: any) => void
+) {
+    const sub = (client.graphql({
+        query: onPayoutUpdated,
+        variables: { providerUserId }
+    }) as any).subscribe({
+        next: ({ data }: any) => {
+            const raw = data?.onUpdatePayout;
+            if (raw) onNext(raw);
+        },
+        error: (err: any) => {
+            console.warn('[walletService] subscribeToPayoutUpdates error:', err);
+            if (onError) onError(err);
+        }
+    });
+    return () => sub.unsubscribe();
+}
+
+export function subscribeToProviderStripeUpdates(
+    userId: string,
+    onNext: (provider: any) => void,
+    onError?: (err: any) => void
+) {
+    const sub = (client.graphql({
+        query: onProviderStripeUpdated,
+        variables: { userId }
+    }) as any).subscribe({
+        next: ({ data }: any) => {
+            const raw = data?.onUpdateProvider;
+            if (raw) onNext(raw);
+        },
+        error: (err: any) => {
+            console.warn('[walletService] subscribeToProviderStripeUpdates error:', err);
+            if (onError) onError(err);
+        }
+    });
+    return () => sub.unsubscribe();
+}
+
+// â”€â”€â”€ Conversor de Viajes a Transacciones â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+const PLATFORM_FEE_RATE = 0.20;
+
+const CARD_PAYMENT_STATUSES = new Set([
+    'AUTHORIZED',
+    'PENDING_CAPTURE',
+    'CAPTURED',
+    'SUCCEEDED',
+    'PROCESSING',
+    'REQUIRES_CAPTURE',
+]);
+
+const CASH_PAYMENT_STATUSES = new Set([
+    'NO_PAYMENT_INTENT',
+    'CASH',
+    'CASH_CAPTURED',
+]);
+
+const normalizePaymentStatus = (status?: string | null) => (status ?? '').trim().toUpperCase();
+
+export function resolveWalletPaymentMethod(order: {
+    paymentIntentId?: string | null;
+    paymentStatus?: string | null;
+}): NonNullable<WalletTransaction['paymentMethod']> {
+    if (order.paymentIntentId?.trim()) {
+        return 'CARD';
+    }
+
+    const paymentStatus = normalizePaymentStatus(order.paymentStatus);
+    if (CARD_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CARD';
+    }
+
+    if (CASH_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CASH';
+    }
+
+    return 'PENDING';
+}
+
 export function orderToWalletTransaction(order: {
     id: string;
     fareTotal?: number | null;
@@ -172,9 +401,10 @@ export function orderToWalletTransaction(order: {
     originAddress?: string | null;
     destAddress?: string | null;
     status: string;
+    paymentIntentId?: string | null;
+    paymentStatus?: string | null;
 }): WalletTransaction {
     const fareTotal = order.fareTotal ?? 0;
-    // fareTotal viene en pesos; convertimos a centavos para consistencia con Stripe
     const amountCents = Math.round(fareTotal * 100);
     const feeCents = Math.round(amountCents * PLATFORM_FEE_RATE);
     const netCents = amountCents - feeCents;
@@ -182,8 +412,11 @@ export function orderToWalletTransaction(order: {
     const origin = order.originAddress ?? 'Origen';
     const dest = order.destAddress ?? 'Destino';
     const descLabel = origin !== 'Origen' || dest !== 'Destino'
-        ? `${origin} → ${dest}`
+        ? `${origin} â†’ ${dest}`
         : 'Viaje completado';
+
+    // Un viaje solo es de tarjeta si tiene un ID de Stripe vÃ¡lido
+    const paymentMethod = resolveWalletPaymentMethod(order);
 
     return {
         id: order.id,
@@ -192,8 +425,44 @@ export function orderToWalletTransaction(order: {
         amount: amountCents,
         net: netCents,
         fee: feeCents,
-        description: `Viaje · ${descLabel}`,
+        description: `Viaje Â· ${descLabel}`,
         orderId: order.id,
         createdAt: order.createdAt ?? new Date().toISOString(),
+        paymentMethod,
+    };
+}
+
+// â”€â”€â”€ Transfer de Ganancias al Conductor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+/**
+ * Transfiere el 80% del monto capturado de un viaje a la cuenta Stripe Connect del conductor.
+ * Debe llamarse despuÃ©s de que capturePaymentIntent() devuelva success = true.
+ */
+export async function transferTripEarnings(
+    driverToken: string,
+    paymentIntentId: string,
+    orderId: string
+): Promise<{ transferId: string; amountCents: number; currency: string }> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transfer`;
+
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${driverToken}`,
+        },
+        body: JSON.stringify({ paymentIntentId, orderId }),
+    });
+
+    const data = await response.json().catch(() => ({})) as any;
+
+    if (!response.ok) {
+        throw new Error(data.error || `Transfer fallÃ³ (HTTP ${response.status})`);
+    }
+
+    return {
+        transferId: data.transferId,
+        amountCents: data.amountCents,
+        currency: data.currency,
     };
 }

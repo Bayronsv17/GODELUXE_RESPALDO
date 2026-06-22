@@ -1,8 +1,8 @@
-/**
+﻿/**
  * paymentService.ts
  *
- * Capa de integración para interactuar con la función Lambda de pagos de Stripe de GO DELUXE.
- * Este servicio proporciona la lógica para capturar PaymentIntents creados previamente
+ * Capa de integraciÃ³n para interactuar con la funciÃ³n Lambda de pagos de Stripe de GO DELUXE.
+ * Este servicio proporciona la lÃ³gica para capturar PaymentIntents creados previamente
  * en el flujo de viaje.
  */
 
@@ -19,11 +19,11 @@ interface CaptureResponse {
 }
 
 /**
- * Realiza la captura de un Stripe PaymentIntent a través del proxy seguro (Lambda).
- * 
+ * Realiza la captura de un Stripe PaymentIntent a travÃ©s del proxy seguro (Lambda).
+ *
  * @param paymentIntentId Identificador del PaymentIntent de Stripe (e.g. pi_xxx)
  * @param amountToCaptureCents (Opcional) Monto en centavos a cobrar. Si no se pasa, captura el total.
- * @returns Un objeto con el resultado de la transacción.
+ * @returns Un objeto con el resultado de la transacciÃ³n.
  */
 export async function capturePaymentIntent(
     paymentIntentId: string,
@@ -44,7 +44,7 @@ export async function capturePaymentIntent(
     }
 
     try {
-        // 1. Obtener la sesión activa de Cognito del conductor
+        // 1. Obtener la sesiÃ³n activa de Cognito del conductor
         const session = await fetchAuthSession();
         const token = session.tokens?.idToken?.toString() || session.tokens?.accessToken?.toString();
 
@@ -57,11 +57,10 @@ export async function capturePaymentIntent(
             };
         }
 
-        // 2. Construir endpoint de pagos
-        const endpoint = APP_CONFIG.REST_API.PAYMENTS_API_URL;
-        console.log(`[paymentService] Capturando PaymentIntent ${paymentIntentId} a través de ${endpoint}...`);
+        // 2. Construir endpoint de pagos hacia el nuevo manejador integrado en stripe-wallet
+        const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/capture`;
 
-        // 3. Realizar la petición POST
+        // 3. Realizar la peticiÃ³n POST
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.REST_API.TIMEOUT_MS);
 
@@ -92,7 +91,6 @@ export async function capturePaymentIntent(
             };
         }
 
-        console.log('[paymentService] Stripe capture succeeded:', data);
         return {
             success: true,
             status: data.status,
