@@ -98,3 +98,38 @@ export const onUpdateProviderByUserId = /* GraphQL */ `
 `;
 
 export const onCreateMessage = `subscription OnCreateMessage($filter: ModelSubscriptionMessageFilterInput) { onCreateMessage(filter: $filter) { id orderId senderId senderRole content iv createdAt } }`;
+
+export const onPayoutUpdated = /* GraphQL */ `
+  subscription OnPayoutUpdated($providerUserId: ID!) {
+    onUpdatePayout(filter: { providerUserId: { eq: $providerUserId } }) {
+      id
+      providerUserId
+      orderId
+      transferId
+      payoutId
+      destinationAccountId
+      amountCents
+      currency
+      status
+      failureCode
+      failureReason
+      scheduledAt
+      paidAt
+    }
+  }
+`;
+
+export const onProviderStripeUpdated = /* GraphQL */ `
+  subscription OnProviderStripeUpdated($userId: ID!) {
+    onUpdateProvider(filter: { userId: { eq: $userId } }) {
+      id
+      stripeAccountId
+      stripeAccountStatus
+      stripeChargesEnabled
+      stripePayoutsEnabled
+      stripeDetailsSubmitted
+      stripeExternalAccountLast4
+      stripeOnboardingCompletedAt
+    }
+  }
+`;

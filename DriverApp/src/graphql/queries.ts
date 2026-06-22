@@ -200,3 +200,21 @@ export const messagesByOrderId = /* GraphQL */ `
     }
   }
 `;
+
+export const getProviderStripeStatus = /* GraphQL */ `
+  query GetProviderStripeStatus($userId: ID!) {
+    providersByUserId(userId: $userId, limit: 1) {
+      items {
+        id
+        email
+        stripeAccountId
+        stripeAccountStatus
+        stripeChargesEnabled
+        stripePayoutsEnabled
+        stripeDetailsSubmitted
+        stripeExternalAccountLast4
+        stripeOnboardingCompletedAt
+      }
+    }
+  }
+`;
