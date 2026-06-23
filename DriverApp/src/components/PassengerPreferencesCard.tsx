@@ -1,201 +1,176 @@
-/**
- * PassengerPreferencesCard.tsx
- *
- * Tarjeta flotante animada que aparece al aceptar un viaje y muestra
- * las preferencias del pasajero (viaje callado, clima frío, requiere ayuda, etc.)
- *
- * Se auto-descarta después de 6 segundos. El conductor puede cerrarlo manualmente.
- */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { PassengerPreference } from '../types';
 
-import React, { useEffect, useRef } from 'react';
-import {
-  Animated,
-  Easing,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
-import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-
-// ── Tipos ─────────────────────────────────────────────────────────────────────
-
-export type PassengerPreference =
-  | 'quiet_ride'
-  | 'needs_assistance'
-  | 'cold_ac'
-  | 'warm_ac'
-  | 'no_music'
-  | 'pet_friendly'
-  | 'luggage';
-
-export interface PassengerPreferencesCardProps {
-  preferences: PassengerPreference[];
-  passengerName?: string;
-  autoDismissMs?: number; // default 6000
-  onDismiss: () => void;
-}
-
-// ── Configuración visual por preferencia ──────────────────────────────────────
-
-const PREFERENCE_CONFIG: Record<
-  PassengerPreference,
-  { icon: string; label: string; color: string }
-> = {
-  quiet_ride:       { icon: 'volume-off',         label: 'Viaje callado',        color: '#6366f1' },
-  needs_assistance: { icon: 'wheelchair-accessibility', label: 'Requiere ayuda', color: '#f59e0b' },
-  cold_ac:          { icon: 'snowflake',           label: 'Clima frío',           color: '#38bdf8' },
-  warm_ac:          { icon: 'weather-sunny',       label: 'Clima cálido',         color: '#fb923c' },
-  no_music:         { icon: 'music-off',           label: 'Sin música',           color: '#a78bfa' },
-  pet_friendly:     { icon: 'paw',                 label: 'Viaja con mascota',    color: '#34d399' },
-  luggage:          { icon: 'bag-suitcase',        label: 'Equipaje',             color: '#94a3b8' },
+type PreferenceConfig = {
+  icon: string;
+  label: string;
 };
 
-// ── Componente ────────────────────────────────────────────────────────────────
+const PREFERENCE_CONFIG: Partial<Record<PassengerPreference, PreferenceConfig>> = {
+  quiet_ride: { icon: 'volume-off', label: 'Viaje callado' },
+  needs_assistance: { icon: 'wheelchair-accessibility', label: 'Requiere ayuda' },
+  cold_ac: { icon: 'snowflake', label: 'Clima frio' },
+  warm_ac: { icon: 'weather-sunny', label: 'Clima calido' },
+  no_music: { icon: 'music-off', label: 'Sin musica' },
+  pet_friendly: { icon: 'paw', label: 'Viaja con mascota' },
+  luggage: { icon: 'bag-suitcase', label: 'Equipaje' },
+};
+
+interface Props {
+  preferences: PassengerPreference[];
+  passengerName?: string;
+  autoDismissMs?: number;
+  onDismiss?: () => void;
+}
 
 export default function PassengerPreferencesCard({
   preferences,
   passengerName,
   autoDismissMs = 6000,
   onDismiss,
-}: PassengerPreferencesCardProps) {
-  const slideAnim = useRef(new Animated.Value(60)).current; // Inicia abajo
-  const opacityAnim = useRef(new Animated.Value(0)).current;
+}: Props) {
+  const [visible, setVisible] = useState(true);
+  const translateY = useRef(new Animated.Value(-24)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  const validPreferences = useMemo(
+    () => preferences.filter((preference) => Boolean(PREFERENCE_CONFIG[preference])),
+    [preferences],
+  );
 
   useEffect(() => {
-    // Entrada: deslizar desde abajo hacia arriba
     Animated.parallel([
-      Animated.spring(slideAnim, {
+      Animated.spring(translateY, {
         toValue: 0,
-        useNativeDriver: false,
-        tension: 60,
-        friction: 10,
+        useNativeDriver: true,
+        damping: 16,
+        stiffness: 180,
       }),
-      Animated.timing(opacityAnim, {
+      Animated.timing(opacity, {
         toValue: 1,
-        duration: 220,
-        useNativeDriver: false,
+        duration: 180,
+        useNativeDriver: true,
       }),
     ]).start();
 
-    // Auto-dismiss
-    const timer = setTimeout(() => dismiss(), autoDismissMs);
+    const timer = setTimeout(() => {
+      setVisible(false);
+      onDismiss?.();
+    }, autoDismissMs);
     return () => clearTimeout(timer);
-  }, []);
+  }, [autoDismissMs, onDismiss, opacity, translateY]);
 
-  const dismiss = () => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: 60, // Regresa hacia abajo
-        duration: 200,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: false,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 0,
-        duration: 180,
-        useNativeDriver: false,
-      }),
-    ]).start(() => onDismiss());
+  const handleDismiss = () => {
+    setVisible(false);
+    onDismiss?.();
   };
 
-  // Filtrar solo preferencias conocidas
-  const validPrefs = preferences.filter(p => PREFERENCE_CONFIG[p]);
-
-  if (validPrefs.length === 0) return null;
+  if (!visible || validPreferences.length === 0) return null;
 
   return (
     <Animated.View
       style={[
-        styles.card,
+        styles.container,
         {
-          opacity: opacityAnim,
-          transform: [{ translateY: slideAnim }],
+          opacity,
+          transform: [{ translateY }],
         },
       ]}
+      pointerEvents="box-none"
     >
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Icon name="account-star" size={16} color="#1C1C1E" />
-          <Text style={styles.headerTitle}>
+      <View style={styles.card}>
+        <View style={styles.header}>
+          <Text style={styles.title}>
             {passengerName ? `Preferencias de ${passengerName}` : 'Preferencias del pasajero'}
           </Text>
+          <TouchableOpacity
+            style={styles.closeButton}
+            onPress={handleDismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Cerrar preferencias del pasajero"
+          >
+            <Icon name="close" size={20} color="#8E8E93" />
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity onPress={dismiss} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <Icon name="close" size={16} color="#8E8E93" />
-        </TouchableOpacity>
-      </View>
 
-      {/* Chips de preferencias */}
-      <View style={styles.chipsRow}>
-        {validPrefs.map(pref => {
-          const config = PREFERENCE_CONFIG[pref];
-          return (
-            <View key={pref} style={[styles.chip, { borderColor: config.color + '55' }]}>
-              <Icon name={config.icon} size={14} color={config.color} />
-              <Text style={[styles.chipLabel, { color: config.color }]}>{config.label}</Text>
-            </View>
-          );
-        })}
+        <View style={styles.chips}>
+          {validPreferences.map((preference) => {
+            const config = PREFERENCE_CONFIG[preference];
+            if (!config) return null;
+
+            return (
+              <View key={preference} style={styles.chip}>
+                <MaterialCommunityIcon name={config.icon} size={16} color="#4F46E5" />
+                <Text style={styles.chipText}>{config.label}</Text>
+              </View>
+            );
+          })}
+        </View>
       </View>
     </Animated.View>
   );
 }
 
-// ── Estilos ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
-  card: {
+  container: {
     position: 'absolute',
-    bottom: 270, // Posicionado justo arriba de la tarjeta del pasajero
-    left: 16,
-    right: 16,
-    backgroundColor: '#FFFFFF',
+    left: 20,
+    right: 20,
+    top: 96,
+    zIndex: 30,
+  },
+  card: {
     borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-    padding: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 10,
-    zIndex: 999,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 8,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    gap: 12,
   },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  headerTitle: {
+  title: {
+    flex: 1,
     color: '#1C1C1E',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '800',
   },
-  chipsRow: {
+  closeButton: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chips: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    marginTop: 12,
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#F9F9F9',
+    gap: 6,
+    borderRadius: 18,
     borderWidth: 1,
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderColor: '#E0E7FF',
+    backgroundColor: '#F8FAFF',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  chipLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+  chipText: {
+    color: '#4F46E5',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

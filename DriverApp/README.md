@@ -10,7 +10,7 @@ Estructura base para la app del conductor. Incluye autenticación Amplify, mapa,
 amplify pull --appId <APP_ID> --envName <ENV> --providers awscloudformation --pullBackend --yes --disable-iam-auth
 ```
 
-Usa metadata only para no sobrescribir. La app consume `config/awsConfig.ts` local.
+Usa metadata only para no sobrescribir. La app consume `src/amplifyconfiguration.json` y debe usar Cognito User Pools, no API Key.
 
 ### 2) Claves de Google Maps
 
@@ -45,13 +45,15 @@ iOS: `bundle install && bundle exec pod install` dentro de `ios/` tras cambios n
 ### 5) Esquema GraphQL (documentado)
 
 ```graphql
-type User @model @auth(rules: [{allow: public}]) {
+input AMPLIFY { globalAuthRule: AuthRule = { allow: private, provider: userPools } }
+
+type User @model @auth(rules: [{allow: private, provider: userPools}]) {
   id: ID!
   username: String!
   email: String
 }
 
-type Provider @model @auth(rules: [{allow: public}]) {
+type Provider @model @auth(rules: [{allow: private, provider: userPools}]) {
   id: ID!
   email: AWSEmail!
   username: String!
@@ -70,7 +72,7 @@ type Provider @model @auth(rules: [{allow: public}]) {
   userId: ID!
 }
 
-type AdminNotification @model @auth(rules: [{allow: public}]) {
+type AdminNotification @model @auth(rules: [{allow: private, provider: userPools}]) {
   id: ID!
   type: String!
   title: String!
@@ -81,7 +83,7 @@ type AdminNotification @model @auth(rules: [{allow: public}]) {
   createdAt: AWSDateTime
 }
 
-type Car @model @auth(rules: [{allow: public}]) {
+type Car @model @auth(rules: [{allow: private, provider: userPools}]) {
   id: ID!
   type: String!
   latitude: Float
@@ -94,7 +96,7 @@ type Car @model @auth(rules: [{allow: public}]) {
   order: Order @belongsTo
 }
 
-type Order @model @auth(rules: [{allow: public}]) {
+type Order @model @auth(rules: [{allow: private, provider: userPools}]) {
   id: ID!
   createdAt: String
   type: String!

@@ -48,6 +48,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   const [showSafetyModal, setShowSafetyModal] = useState(false);
   const safetySlideAnim = useRef(new Animated.Value(350)).current;
   const [isProcessing, setIsProcessing] = useState(false);
+  const [bottomCardHeight, setBottomCardHeight] = useState(0);
 
   const handleAction = async (actionFn: () => Promise<void> | void) => {
     if (isProcessing) return;
@@ -85,6 +86,18 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   const authUser = useAuthStore(state => state.authUser);
   const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
+  const isPickupPhase = status === 'PICKING_UP_CLIENT' || status === 'ACCEPTED';
+  const canCancelTrip = status !== 'STARTED';
+  const floatingBaseBottom = (bottomCardHeight || (canCancelTrip ? 390 : 330)) + 16;
+  const phaseLabel = isPickupPhase ? 'Recoger pasajero' : status === 'ARRIVED' ? 'Pasajero abordando' : 'En viaje';
+  const destinationLabel = isPickupPhase
+    ? (order.originAddress || 'Punto de recogida')
+    : (order.destAddress || 'Destino');
+  const nextActionLabel = isPickupPhase
+    ? 'Dirígete al punto de recogida'
+    : status === 'ARRIVED'
+      ? 'Confirma cuando el pasajero aborde'
+      : 'Lleva al pasajero a destino';
 
   const handleContact = () => {
     markRead(order.id); // limpiar badge al abrir el chat
@@ -148,7 +161,6 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
   return (
     <View style={styles.container}>
-      {/* Navigation Card (Top) */}
       <View style={styles.navCard}>
         <TouchableOpacity
           style={styles.menuButton}
@@ -159,19 +171,23 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
           <Text style={styles.menuIcon}>☰</Text>
         </TouchableOpacity>
 
-        <View style={styles.iconContainer} accessible={false}>
-          <Icon name={instructionIcon} size={32} color="white" accessible={false} />
+        <View style={[styles.iconContainer, !isPickupPhase && styles.iconContainerTrip]} accessible={false}>
+          <Icon name={instructionIcon} size={30} color="white" accessible={false} />
         </View>
 
         <View style={styles.navTextContainer} accessible={false}>
-          <Text style={[T.h3, styles.navDistance]} accessible={false}>{instructionDistance}</Text>
-          <Text style={[T.body, styles.navTitle]} numberOfLines={1} accessible={false}>{instructionTitle}</Text>
+          <View style={styles.navMetaRow}>
+            <Text style={styles.phasePill} accessible={false}>{phaseLabel}</Text>
+            <Text style={styles.navDistance} accessible={false}>{instructionDistance}</Text>
+          </View>
+          <Text style={styles.navTitle} numberOfLines={1} accessible={false}>{nextActionLabel}</Text>
+          <Text style={styles.navDestination} numberOfLines={1} accessible={false}>{destinationLabel}</Text>
         </View>
       </View>
 
       {/* BOTÓN RECENTRAR GPS ("Mi ubicación" - Solo ícono en viaje) */}
       <TouchableOpacity
-        style={styles.floatingCircleBtnGPS}
+        style={[styles.floatingCircleBtnGPS, { bottom: floatingBaseBottom + 58 }]}
         onPress={onCenterMap}
         activeOpacity={0.7}
         accessibilityRole="button"
@@ -182,7 +198,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
       <TouchableOpacity
-        style={styles.floatingCircleBtn}
+        style={[styles.floatingCircleBtn, { bottom: floatingBaseBottom }]}
         onPress={openSafetyModal}
         activeOpacity={0.7}
         accessibilityRole="button"
@@ -294,7 +310,10 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       </Modal>
 
       {/* Trip Info Card (Bottom) */}
-      <View style={styles.bottomCard}>
+      <View
+        style={styles.bottomCard}
+        onLayout={(event) => setBottomCardHeight(event.nativeEvent.layout.height)}
+      >
         <View style={styles.riderRow}>
           <View style={styles.riderInfo}>
             <View style={styles.avatar}>
@@ -325,6 +344,24 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
           </View>
         </View>
 
+        <View style={styles.tripPlanCard}>
+          <View style={styles.tripPlanRow}>
+            <View style={[styles.tripDot, styles.pickupDot]} />
+            <View style={styles.tripPlanTextWrap}>
+              <Text style={styles.tripPlanLabel}>Recogida</Text>
+              <Text style={styles.tripPlanText} numberOfLines={1}>{order.originAddress || 'Punto de recogida'}</Text>
+            </View>
+          </View>
+          <View style={styles.tripConnector} />
+          <View style={styles.tripPlanRow}>
+            <View style={[styles.tripDot, styles.destinationDot]} />
+            <View style={styles.tripPlanTextWrap}>
+              <Text style={styles.tripPlanLabel}>Destino</Text>
+              <Text style={styles.tripPlanText} numberOfLines={1}>{order.destAddress || 'Destino'}</Text>
+            </View>
+          </View>
+        </View>
+
         <View style={styles.actions}>
           <TouchableOpacity
             style={styles.navActionButton}
@@ -339,6 +376,18 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
           {renderMainButton()}
         </View>
+
+        {canCancelTrip && (
+          <TouchableOpacity
+            style={styles.cancelTripButton}
+            onPress={onCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Cancelar viaje"
+          >
+            <Icon name="close-circle-outline" size={18} color="#DC2626" />
+            <Text style={styles.cancelTripText}>Cancelar viaje</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
@@ -355,7 +404,7 @@ const styles = StyleSheet.create({
     right: 0,
     backgroundColor: '#1C1C1E',
     paddingTop: 12, // Minimal padding now that it's not translucent
-    paddingBottom: 16,
+    paddingBottom: 14,
     paddingHorizontal: 20,
     flexDirection: 'row',
     alignItems: 'center',
@@ -390,19 +439,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginRight: 16,
   },
+  iconContainerTrip: {
+    backgroundColor: '#2563eb',
+  },
   navTextContainer: {
     flex: 1,
   },
+  navMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 3,
+  },
+  phasePill: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    color: '#fbbf24',
+    fontSize: 11,
+    fontWeight: '800',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    textTransform: 'uppercase',
+  },
   navDistance: {
     color: '#FFFFFF',
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
-    letterSpacing: -0.5,
   },
   navTitle: {
-    color: '#8E8E93', // Apple style muted text
-    fontSize: 14,
-    fontWeight: '500',
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  navDestination: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    fontWeight: '600',
     marginTop: 2,
   },
   bottomCard: {
@@ -414,7 +486,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: L.spacing.lg,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 20, // Extra padding for home indicator
+    paddingBottom: Platform.OS === 'ios' ? 34 : 18, // Extra padding for home indicator
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
@@ -425,7 +497,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: L.spacing.lg,
+    marginBottom: L.spacing.md,
   },
   riderInfo: {
     flexDirection: 'row',
@@ -484,6 +556,52 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: L.spacing.md,
   },
+  tripPlanCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    padding: 12,
+    marginBottom: 14,
+  },
+  tripPlanRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  tripDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 10,
+  },
+  pickupDot: {
+    backgroundColor: '#22C55E',
+  },
+  destinationDot: {
+    backgroundColor: '#111827',
+  },
+  tripConnector: {
+    width: 1.5,
+    height: 14,
+    backgroundColor: '#CBD5E1',
+    marginLeft: 4,
+    marginVertical: 3,
+  },
+  tripPlanTextWrap: {
+    flex: 1,
+  },
+  tripPlanLabel: {
+    color: '#94A3B8',
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  tripPlanText: {
+    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 1,
+  },
   cancelButton: {
     width: 56,
     height: 56,
@@ -537,11 +655,25 @@ const styles = StyleSheet.create({
     color: 'white',
     fontWeight: '800',
   },
+  cancelTripButton: {
+    height: 40,
+    marginTop: 12,
+    borderRadius: 16,
+    backgroundColor: '#FEF2F2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  cancelTripText: {
+    color: '#DC2626',
+    fontSize: 13,
+    fontWeight: '800',
+  },
 
   floatingCircleBtnGPS: {
     position: 'absolute',
     right: 16,
-    bottom: 265, // Posicionado justo encima del botón escudo
     width: 46,
     height: 46,
     borderRadius: 23,
@@ -560,7 +692,6 @@ const styles = StyleSheet.create({
   floatingPillBtn: {
     position: 'absolute',
     right: 16,
-    bottom: 265, // Posicionado encima del botón escudo
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#0f172a',
@@ -594,7 +725,6 @@ const styles = StyleSheet.create({
   floatingCircleBtn: {
     position: 'absolute',
     right: 16,
-    bottom: 205, // Posicionado justo encima de bottomCard (que mide aprox 180px)
     width: 46,
     height: 46,
     borderRadius: 23,

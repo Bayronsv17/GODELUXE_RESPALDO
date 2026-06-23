@@ -65,6 +65,9 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
     const cached = urlCache.get(path);
     const now = Date.now();
     if (cached && cached.expiresAt > now) {
+      if (cached.url === 'FAILED') {
+        return { initialUri: null, initialLoading: false };
+      }
       return { initialUri: cached.url, initialLoading: false };
     }
     
@@ -106,27 +109,32 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
       const now = Date.now();
       if (cached && cached.expiresAt > now) {
         if (isMounted) {
-          setUri(cached.url);
+          setUri(cached.url === 'FAILED' ? null : cached.url);
           setLoading(false);
         }
         return;
       }
 
-      // 4. Si no está en caché o expiró, pedir una nueva firma a AWS
+      // 4. Si no está en caché o expiró, pedir una nueva firma a AWS usando la API nativa de path de Amplify v6
       try {
         if (isMounted) setLoading(true);
         console.log('[S3Image] Intentando getUrl con path:', path);
 
+        // En Amplify v6 con configuración Gen 1 (amplifyconfiguration.json),
+        // se debe usar "key" con "accessLevel: 'guest'" en lugar de "path".
+        // Removemos el prefijo "public/" si existe, ya que "accessLevel: 'guest'" lo añade automáticamente.
+        const cleanKey = path.startsWith('public/') ? path.substring(7) : path;
+
         const result = await getUrl({
-          key: path.replace(/^public\//, ''),
+          key: cleanKey,
           options: {
             accessLevel: 'guest',
             expiresIn: 3600, // 1 hora
           },
-        });
+        } as any);
 
         console.log('[S3Image] getUrl ÉXITO:', result.url.toString());
-        const newUrl = result.url.toString().replace(/\+/g, '%2B');
+        const newUrl = result.url.toString();
 
         // Guardar en el caché global de memoria
         urlCache.set(path, {
@@ -143,6 +151,12 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
       } catch (error) {
         console.error(`[S3Image] ERROR crítico al obtener imagen: ${path}`, error);
         if (isMounted) setUri(null);
+        
+        // Cachear el fallo durante 5 minutos para evitar llamadas repetidas
+        urlCache.set(path, {
+          url: 'FAILED',
+          expiresAt: now + 300000,
+        });
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -178,12 +192,16 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
       {...props}
       source={{
         uri,
-        cache: 'force-cache',
       }}
       style={style}
       onError={(e) => {
-        console.warn('[S3Image] Error 404 al cargar imagen en Image nativo:', e.nativeEvent.error);
+        console.warn('[S3Image] Error al cargar imagen en Image nativo:', e.nativeEvent.error);
         setUri(null);
+        // También marcar como fallido en la caché para evitar reintento inmediato
+        urlCache.set(path, {
+          url: 'FAILED',
+          expiresAt: Date.now() + 300000,
+        });
       }}
     />
   );

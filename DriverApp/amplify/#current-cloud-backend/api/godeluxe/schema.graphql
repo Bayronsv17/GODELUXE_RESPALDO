@@ -37,10 +37,58 @@ type Provider @model @auth(rules: [{allow: public}]) {
   bankAccount: String
   clabe: String
   stripeAccountId: String
+  stripeAccountStatus: String
+  stripeChargesEnabled: Boolean
+  stripePayoutsEnabled: Boolean
+  stripeDetailsSubmitted: Boolean
+  stripeExternalAccountLast4: String
+  stripeOnboardingCompletedAt: AWSDateTime
+  pendingPayoutCents: Int
+  totalEarningsCents: Int
+  lastPayoutAt: AWSDateTime
   fcmToken: String
   userId: ID! @index(name: "byUserId", queryField: "providersByUserId")
   statusIndex: String @index(name: "byStatus", queryField: "providersByStatus")
   user: User @belongsTo(fields: ["userId"])
+}
+
+type Payout @model @auth(rules: [{allow: public}]) {
+  id: ID!
+  providerUserId: ID!
+  orderId: ID
+  transferId: String
+  payoutId: String
+  destinationAccountId: String
+  amountCents: Int!
+  currency: String!
+  status: PayoutChannelStatus!
+  failureCode: String
+  failureReason: String
+  scheduledAt: AWSDateTime
+  paidAt: AWSDateTime
+}
+
+enum PayoutChannelStatus {
+  NOT_REQUESTED
+  PENDING
+  IN_TRANSIT
+  PAID
+  FAILED
+  CANCELED
+}
+
+type PaymentTransaction @model @auth(rules: [{allow: public}]) {
+  id: ID!
+  orderId: ID
+  providerName: String!
+  transactionType: String!
+  transferId: String!
+  idempotencyKey: String!
+  amountCents: Int!
+  currency: String!
+  status: String!
+  occurredAt: AWSDateTime!
+  processedAt: AWSDateTime!
 }
 
 type AdminNotification @model @auth(rules: [{allow: public}]) {

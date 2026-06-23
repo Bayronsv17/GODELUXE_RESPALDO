@@ -16,12 +16,6 @@ import { AuthSessionUser, DriverAccount, ProviderStatus, VehicleTier } from '../
 import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
 import { TIER_MOCK_DATA } from '../constants/driverConstants';
 
-type ProviderRecord = {
-  id: string;
-  status: ProviderStatus;
-  rejectionReason?: string | null;
-};
-
 const isDuplicateCreateError = (error: any) => {
   const errors = error?.errors || [];
   return errors.some((e: any) => 
@@ -41,6 +35,7 @@ const getProviderByUserId = async (userId: string): Promise<any | null> => {
 
   return first;
 };
+
 
 const ensureUser = async (sessionUser: AuthSessionUser) => {
   try {
@@ -161,7 +156,7 @@ export const fetchProviderStatus = async (userId: string): Promise<ProviderStatu
   return provider?.status ?? null;
 };
 
-export const fetchFullProviderAccount = async (userId: string): Promise<DriverAccount | null> => {
+export const fetchFullProviderAccount = async (userId: string, email?: string | null): Promise<DriverAccount | null> => {
   const p = await getProviderByUserId(userId);
   if (!p) return null;
 

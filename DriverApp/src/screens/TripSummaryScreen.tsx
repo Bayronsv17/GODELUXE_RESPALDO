@@ -4,12 +4,18 @@ import {
     Text,
     StyleSheet,
     TouchableOpacity,
+    ScrollView,
     Animated,
+    Image,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapViewDirections from 'react-native-maps-directions';
+import { GOOGLE_MAPS_API_KEY } from '@env';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { Order } from '../types';
+import { Order, VehicleTier } from '../types';
+import { TIER_MOCK_DATA } from '../constants/driverConstants';
 
 interface Props {
     order: Order;
@@ -34,103 +40,187 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
     const base = order.baseFare ?? order.fareTotal ?? fareTotal;
     const multiplier = order.multiplierApplied ?? 1;
     const adjustment = order.quoteAdjustment ?? 0;
+    const tripFare = Math.max(fareTotal - tip, 0);
 
-    const stats = [
-        { icon: 'navigate-outline', label: 'Distancia', value: `${distanceKm.toFixed(1)} km` },
-        { icon: 'time-outline', label: 'Duración', value: `${Math.round(durationMin)} min` },
-        { icon: 'car-outline', label: 'Versión', value: order.pricingVersion ?? 'v1.0' },
-    ];
+    const normalizedType = (order.type ?? '').toUpperCase().replace(/^GO_?/, '').trim() as VehicleTier;
+    const tierData = TIER_MOCK_DATA[normalizedType] || TIER_MOCK_DATA['LITE'];
+
+    const hasLocation = order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude;
+    const mapRegion = hasLocation ? {
+        latitude: (order.originLatitude! + order.destLatitude!) / 2,
+        longitude: (order.originLongitude! + order.destLongitude!) / 2,
+        latitudeDelta: Math.max(Math.abs(order.originLatitude! - order.destLatitude!) * 2.2, 0.02),
+        longitudeDelta: Math.max(Math.abs(order.originLongitude! - order.destLongitude!) * 2.2, 0.02),
+    } : undefined;
 
     return (
         <View style={styles.container}>
-            <Animated.View style={[styles.content, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-
-                {/* Check badge */}
-                <View style={styles.checkCircle}>
-                    <Icon name="checkmark-circle-outline" size={56} color={C.textPrimary} />
+            {/* Fondo del mapa fijo */}
+            {hasLocation && mapRegion ? (
+                <View style={styles.absoluteMapContainer}>
+                    <MapView
+                        style={StyleSheet.absoluteFillObject}
+                        provider={PROVIDER_GOOGLE}
+                        initialRegion={mapRegion}
+                        mapPadding={{ top: 40, right: 20, bottom: 180, left: 20 }}
+                        scrollEnabled={false}
+                        zoomEnabled={false}
+                        pitchEnabled={false}
+                        rotateEnabled={false}
+                    >
+                        <Marker 
+                            coordinate={{ latitude: order.originLatitude!, longitude: order.originLongitude! }}
+                            anchor={{ x: 0.5, y: 0.5 }}
+                        >
+                            <View style={styles.originDot} />
+                        </Marker>
+                        <Marker 
+                            coordinate={{ latitude: order.destLatitude!, longitude: order.destLongitude! }}
+                            anchor={{ x: 0.5, y: 0.5 }}
+                        >
+                            <View style={styles.destSquare} />
+                        </Marker>
+                        <MapViewDirections
+                            origin={{ latitude: order.originLatitude!, longitude: order.originLongitude! }}
+                            destination={{ latitude: order.destLatitude!, longitude: order.destLongitude! }}
+                            apikey={GOOGLE_MAPS_API_KEY}
+                            strokeWidth={5}
+                            strokeColor="#0F172A"
+                        />
+                    </MapView>
                 </View>
-                <Text style={styles.completedLabel}>¡Viaje completado!</Text>
+            ) : (
+                <View style={[styles.absoluteMapContainer, { backgroundColor: '#E2E8F0' }]} />
+            )}
 
-                {/* Fare card */}
-                <View style={styles.fareCard}>
-                    <Text style={styles.fareLabel}>Ganancia total</Text>
-                    <Text style={styles.fareAmount}>${fareTotal.toFixed(2)}</Text>
-                    {tip > 0 && (
-                        <View style={styles.tipBadge}>
-                            <Icon name="star-outline" size={12} color={C.textPrimary} />
-                            <Text style={styles.tipText}>Incluye propina ${tip.toFixed(2)}</Text>
+            <ScrollView 
+                showsVerticalScrollIndicator={false} 
+                contentContainerStyle={styles.scrollContent}
+            >
+                <Animated.View style={[styles.contentCard, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                    
+                    {/* Drag Handle */}
+                    <View style={styles.dragHandle} />
+
+                    {/* Header: Status & Check */}
+                    <View style={styles.headerRow}>
+                        <View style={styles.statusPill}>
+                            <Icon name="checkmark-circle" size={16} color="#059669" />
+                            <Text style={styles.statusText}>Completado</Text>
                         </View>
-                    )}
-                </View>
-
-                {/* Breakdown */}
-                <View style={styles.breakdown}>
-                    <View style={styles.breakdownRow}>
-                        <Text style={styles.breakdownLabel}>Tarifa base</Text>
-                        <Text style={styles.breakdownValue}>${base.toFixed(2)}</Text>
+                        <Text style={styles.dateText}>
+                            {order.createdAt ? new Date(order.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Hoy'}
+                        </Text>
                     </View>
-                    {multiplier !== 1 && (
-                        <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Dinámica aplicada</Text>
-                            <Text style={[styles.breakdownValue, { color: C.gold }]}>x{multiplier}</Text>
-                        </View>
-                    )}
-                    {adjustment !== 0 && (
-                        <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Ajuste de tarifa</Text>
-                            <Text style={styles.breakdownValue}>${adjustment.toFixed(2)}</Text>
-                        </View>
-                    )}
-                    {tip > 0 && (
-                        <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Propina</Text>
-                            <Text style={[styles.breakdownValue, { color: C.success }]}>${tip.toFixed(2)}</Text>
-                        </View>
-                    )}
-                </View>
 
-                {/* Calificación recibida del pasajero */}
-                {order.providerRating != null ? (
-                    <View style={styles.ratingReceivedCard}>
-                        <Text style={styles.ratingReceivedLabel}>EL PASAJERO TE CALIFICÓ</Text>
-                        <View style={styles.starsRow}>
-                            {[1, 2, 3, 4, 5].map(i => (
-                                <Icon
-                                    key={i}
-                                    name={i <= (order.providerRating ?? 0) ? 'star' : 'star-outline'}
-                                    size={24}
-                                    color={i <= (order.providerRating ?? 0) ? C.gold : '#C7C7CC'}
-                                />
-                            ))}
-                        </View>
-                        {order.providerComment ? (
-                            <Text style={styles.ratingComment}>"{order.providerComment}"</Text>
-                        ) : null}
+                    {/* Fare card */}
+                    <View style={styles.fareSection}>
+                        <Text style={styles.fareLabel}>Tus ganancias</Text>
+                        <Text style={styles.fareAmount}>${fareTotal.toFixed(2)}</Text>
+                        {tip > 0 && (
+                            <View style={styles.tipBadge}>
+                                <Icon name="star" size={14} color="#D4AF37" />
+                                <Text style={styles.tipText}>+ ${tip.toFixed(2)} de propina</Text>
+                            </View>
+                        )}
                     </View>
-                ) : (
-                    <View style={styles.ratingPendingCard}>
-                        <Icon name="time-outline" size={16} color="#8E8E93" />
-                        <Text style={styles.ratingPendingText}>El pasajero aún no te ha calificado</Text>
-                    </View>
-                )}
 
-                {/* Stats row */}
-                <View style={styles.statsRow}>
-                    {stats.map(s => (
-                        <View key={s.label} style={styles.statItem}>
-                            <Icon name={s.icon} size={20} color="#1C1C1E" />
-                            <Text style={styles.statValue}>{s.value}</Text>
-                            <Text style={styles.statLabel}>{s.label}</Text>
+                    <View style={styles.divider} />
+
+                    {/* Stats Row */}
+                    <View style={styles.statsRow}>
+                        <View style={styles.statItem}>
+                            <View style={styles.statIconWrap}>
+                                <Icon name="navigate-outline" size={20} color="#64748B" />
+                            </View>
+                            <Text style={styles.statValue}>{distanceKm.toFixed(1)} km</Text>
+                            <Text style={styles.statLabel}>Distancia</Text>
                         </View>
-                    ))}
-                </View>
+                        <View style={styles.statItem}>
+                            <View style={styles.statIconWrap}>
+                                <Icon name="time-outline" size={20} color="#64748B" />
+                            </View>
+                            <Text style={styles.statValue}>{Math.round(durationMin)} min</Text>
+                            <Text style={styles.statLabel}>Duración</Text>
+                        </View>
+                        <View style={styles.statItem}>
+                            <View style={styles.statIconWrap}>
+                                <Icon name={tierData.icon || 'car-outline'} size={20} color="#64748B" />
+                            </View>
+                            <Text style={styles.statValue}>{tierData.label}</Text>
+                            <Text style={styles.statLabel}>Servicio</Text>
+                        </View>
+                    </View>
 
-                {/* CTA */}
-                <TouchableOpacity style={styles.btn} onPress={onContinue} activeOpacity={0.85}>
-                    <Text style={styles.btnText}>Continuar</Text>
-                    <Icon name="arrow-forward-outline" size={18} color="#FFFFFF" />
-                </TouchableOpacity>
-            </Animated.View>
+                    {/* Breakdown */}
+                    <View style={styles.breakdown}>
+                        <View style={styles.breakdownRow}>
+                            <Text style={styles.breakdownLabel}>Tarifa base</Text>
+                            <Text style={styles.breakdownValue}>${base.toFixed(2)}</Text>
+                        </View>
+                        {multiplier !== 1 && (
+                            <View style={styles.breakdownRow}>
+                                <Text style={styles.breakdownLabel}>Multiplicador dinámico</Text>
+                                <Text style={[styles.breakdownValue, { color: '#0F172A' }]}>x{multiplier}</Text>
+                            </View>
+                        )}
+                        <View style={styles.breakdownRow}>
+                            <Text style={styles.breakdownLabel}>Tarifa de viaje</Text>
+                            <Text style={styles.breakdownValue}>${tripFare.toFixed(2)}</Text>
+                        </View>
+                        {adjustment !== 0 && (
+                            <View style={styles.breakdownRow}>
+                                <Text style={styles.breakdownLabel}>Ajustes y bonos</Text>
+                                <Text style={styles.breakdownValue}>${adjustment.toFixed(2)}</Text>
+                            </View>
+                        )}
+                        {tip > 0 && (
+                            <View style={styles.breakdownRow}>
+                                <Text style={styles.breakdownLabel}>Propina de pasajero</Text>
+                                <Text style={[styles.breakdownValue, { color: '#059669' }]}>+ ${tip.toFixed(2)}</Text>
+                            </View>
+                        )}
+                    </View>
+
+                    {/* Rating */}
+                    {order.providerRating != null ? (
+                        <View style={styles.ratingReceivedCard}>
+                            <View style={styles.ratingHeader}>
+                                <View style={styles.ratingUserIcon}>
+                                    <Icon name="person" size={18} color="#FFFFFF" />
+                                </View>
+                                <View>
+                                    <Text style={styles.ratingReceivedLabel}>Calificación del pasajero</Text>
+                                    <View style={styles.starsRow}>
+                                        {[1, 2, 3, 4, 5].map(i => (
+                                            <Icon
+                                                key={i}
+                                                name={i <= (order.providerRating ?? 0) ? 'star' : 'star-outline'}
+                                                size={16}
+                                                color={i <= (order.providerRating ?? 0) ? '#D4AF37' : '#E2E8F0'}
+                                            />
+                                        ))}
+                                    </View>
+                                </View>
+                            </View>
+                            {order.providerComment ? (
+                                <Text style={styles.ratingComment}>"{order.providerComment}"</Text>
+                            ) : null}
+                        </View>
+                    ) : (
+                        <View style={styles.ratingPendingCard}>
+                            <Icon name="time" size={18} color="#94A3B8" />
+                            <Text style={styles.ratingPendingText}>Pendiente de calificación</Text>
+                        </View>
+                    )}
+
+                    {/* CTA */}
+                    <TouchableOpacity style={styles.btn} onPress={onContinue} activeOpacity={0.85}>
+                        <Text style={styles.btnText}>Cerrar resumen</Text>
+                    </TouchableOpacity>
+
+                </Animated.View>
+            </ScrollView>
         </View>
     );
 }
@@ -138,168 +228,238 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        backgroundColor: '#0F172A', 
+    },
+    absoluteMapContainer: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 380,
+        backgroundColor: '#E2E8F0',
+    },
+    scrollContent: {
+        paddingTop: 320, 
+        paddingBottom: 40,
+    },
+    contentCard: {
         backgroundColor: '#FFFFFF',
-        justifyContent: 'center',
+        borderTopLeftRadius: 32,
+        borderTopRightRadius: 32,
         paddingHorizontal: 24,
+        paddingTop: 16,
+        paddingBottom: 40,
+        minHeight: 600,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -10 },
+        shadowOpacity: 0.1,
+        shadowRadius: 20,
+        elevation: 20,
     },
-    content: {
+    dragHandle: {
+        width: 48,
+        height: 5,
+        backgroundColor: '#E2E8F0',
+        borderRadius: 3,
+        alignSelf: 'center',
+        marginBottom: 24,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
         alignItems: 'center',
+        marginBottom: 32,
     },
-    checkCircle: {
-        width: 96,
-        height: 96,
-        borderRadius: 48,
-        backgroundColor: 'rgba(28,28,30,0.05)',
-        borderWidth: 1,
-        borderColor: 'rgba(28,28,30,0.2)',
+    statusPill: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 16,
+        backgroundColor: '#ECFDF5',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 20,
+        gap: 6,
     },
-    completedLabel: {
-        color: C.textPrimary,
-        ...T.h2,
+    statusText: {
+        color: '#047857',
+        fontSize: 13,
+        fontWeight: '700',
+    },
+    dateText: {
+        color: '#64748B',
+        fontSize: 13,
+        fontWeight: '600',
+        textTransform: 'capitalize',
+    },
+    fareSection: {
+        alignItems: 'center',
         marginBottom: 28,
     },
-    fareCard: {
-        width: '100%',
-        backgroundColor: '#F9F9F9',
-        borderRadius: 24,
-        padding: 28,
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        marginBottom: 16,
-    },
     fareLabel: {
-        color: C.textMuted,
-        ...T.label,
+        color: '#64748B',
+        fontSize: 14,
+        fontWeight: '600',
         textTransform: 'uppercase',
         letterSpacing: 1,
         marginBottom: 8,
     },
     fareAmount: {
-        color: C.textPrimary,
-        ...T.h1,
-        fontSize: 54,
+        color: '#0F172A',
+        fontSize: 64,
+        fontWeight: '900',
+        letterSpacing: -2,
     },
     tipBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 5,
-        backgroundColor: 'rgba(28,28,30,0.06)',
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 10,
-        marginTop: 8,
+        gap: 6,
+        backgroundColor: '#FFFBEB',
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        borderRadius: 16,
+        marginTop: 12,
+        borderWidth: 1,
+        borderColor: '#FEF3C7',
     },
     tipText: {
-        color: '#1C1C1E',
+        color: '#B45309',
+        fontSize: 14,
+        fontWeight: '700',
+    },
+    divider: {
+        height: 1,
+        backgroundColor: '#F1F5F9',
+        width: '100%',
+        marginBottom: 28,
+    },
+    statsRow: {
+        flexDirection: 'row',
+        justifyContent: 'space-around',
+        marginBottom: 40,
+        paddingHorizontal: 12,
+    },
+    statItem: {
+        alignItems: 'center',
+        gap: 6,
+    },
+    statIconWrap: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: '#F1F5F9',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 2,
+    },
+    statValue: {
+        color: '#0F172A',
+        fontSize: 17,
+        fontWeight: '900',
+    },
+    statLabel: {
+        color: '#64748B',
         fontSize: 12,
         fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
     },
     breakdown: {
-        width: '100%',
-        backgroundColor: '#F9F9F9',
-        borderRadius: 18,
-        padding: 16,
-        gap: 10,
-        marginBottom: 16,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
+        marginBottom: 40,
+        gap: 16,
+        paddingHorizontal: 8,
     },
     breakdownRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
+        alignItems: 'center',
+        borderBottomWidth: 1,
+        borderBottomColor: '#F1F5F9',
+        paddingBottom: 16,
     },
     breakdownLabel: {
-        color: '#636366',
-        fontSize: 14,
+        color: '#64748B',
+        fontSize: 15,
+        fontWeight: '500',
     },
     breakdownValue: {
-        color: '#1C1C1E',
-        fontSize: 14,
+        color: '#0F172A',
+        fontSize: 16,
         fontWeight: '700',
     },
-    statsRow: {
-        flexDirection: 'row',
-        width: '100%',
-        gap: 10,
-        marginBottom: 28,
-    },
-    statItem: {
-        flex: 1,
-        backgroundColor: '#F9F9F9',
-        borderRadius: 16,
-        padding: 14,
-        alignItems: 'center',
-        gap: 5,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-    },
-    statValue: {
-        color: '#1C1C1E',
-        fontSize: 14,
-        fontWeight: '800',
-    },
-    statLabel: {
-        color: '#636366',
-        fontSize: 11,
-    },
     ratingReceivedCard: {
-        width: '100%',
-        backgroundColor: 'rgba(212,175,55,0.06)',
-        borderRadius: 18,
-        padding: 16,
+        marginBottom: 48,
+        paddingHorizontal: 8,
+    },
+    ratingHeader: {
+        flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        marginBottom: 16,
-        borderWidth: 1,
-        borderColor: 'rgba(212,175,55,0.2)',
+        gap: 16,
+    },
+    ratingUserIcon: {
+        width: 48,
+        height: 48,
+        borderRadius: 24,
+        backgroundColor: '#0F172A',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     ratingReceivedLabel: {
-        color: '#8E8E93',
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 1,
+        color: '#64748B',
+        fontSize: 12,
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        marginBottom: 4,
     },
     starsRow: {
         flexDirection: 'row',
         gap: 4,
     },
     ratingComment: {
-        color: '#636366',
-        fontSize: 13,
+        color: '#334155',
+        fontSize: 15,
         fontStyle: 'italic',
-        textAlign: 'center',
-        marginTop: 4,
+        marginTop: 20,
+        paddingTop: 20,
+        borderTopWidth: 1,
+        borderTopColor: '#F1F5F9',
     },
     ratingPendingCard: {
-        width: '100%',
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        marginBottom: 16,
-    },
-    ratingPendingText: {
-        color: '#8E8E93',
-        fontSize: 12,
-    },
-    btn: {
-        width: '100%',
-        backgroundColor: '#1C1C1E',
-        borderRadius: 18,
-        paddingVertical: 17,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
+        marginBottom: 48,
+        paddingVertical: 12,
+    },
+    ratingPendingText: {
+        color: '#94A3B8',
+        fontSize: 14,
+        fontWeight: '500',
+    },
+    btn: {
+        backgroundColor: '#0F172A',
+        borderRadius: 20,
+        paddingVertical: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '100%',
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.2,
+        shadowRadius: 16,
+        elevation: 8,
     },
     btnText: {
         color: '#FFFFFF',
         fontSize: 16,
-        fontWeight: '900',
-        letterSpacing: 0.3,
+        fontWeight: '700',
+    },
+    originDot: {
+        width: 14, height: 14, borderRadius: 7, backgroundColor: '#10B981', borderWidth: 3, borderColor: '#FFFFFF',
+        shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 3,
+    },
+    destSquare: {
+        width: 14, height: 14, backgroundColor: '#0F172A', borderWidth: 3, borderColor: '#FFFFFF',
+        shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 3,
     },
 });

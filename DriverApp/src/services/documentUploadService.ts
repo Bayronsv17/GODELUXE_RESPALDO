@@ -29,7 +29,12 @@ const mapFieldToPrefix = (field: DriverDocumentKey): string => {
   }
 };
 
-const isLocalAssetUri = (value: string) => LOCAL_ASSET_URI_REGEX.test(value);
+const isLocalAssetUri = (value: string) => {
+  const clean = value.trim();
+  if (!clean) return false;
+  if (clean.startsWith('http://') || clean.startsWith('https://')) return false;
+  return true;
+};
 
 const hasStorageConfigured = () => {
   return true;
@@ -93,8 +98,8 @@ const uploadLocalAssetToS3 = async (
         returnableOutputType: 'base64',
       });
     } catch (compressErr) {
-      console.warn(`[documentUpload] Archivo local inaccesible o borrado por caché para ${field}: ${assetUri}`, compressErr);
-      return assetUri;
+      console.error(`[documentUpload] Error al procesar o comprimir archivo local para ${field}: ${assetUri}`, compressErr);
+      throw new Error(`No se pudo leer el archivo de imagen para el campo "${mapFieldToPrefix(field)}". Por favor, vuelve a seleccionar o tomar la foto de este documento.`);
     }
   }
 
@@ -102,7 +107,11 @@ const uploadLocalAssetToS3 = async (
   const contentType = MIME_BY_EXTENSION[extension] ?? 'image/jpeg';
   
   // Convertir Base64 a Uint8Array de forma segura sin depender de atob
-  const data = base64ToUint8Array(base64Data);
+  let cleanBase64 = base64Data;
+  if (cleanBase64.includes(';base64,')) {
+    cleanBase64 = cleanBase64.split(';base64,')[1];
+  }
+  const data = base64ToUint8Array(cleanBase64);
   
   const timestamp = Date.now();
   const s3Key = `providers/${sessionUser.userId}/${mapFieldToPrefix(field)}-${timestamp}.${extension}`;
@@ -140,7 +149,7 @@ export const uploadProviderDocumentsIfNeeded = async (
   };
 
   for (const field of DOCUMENT_FIELDS) {
-    const currentValue = account.documents[field].trim();
+    const currentValue = account.documents?.[field]?.trim() || '';
     if (!currentValue || isStoredKeyReference(currentValue, sessionUser.userId)) {
       continue;
     }

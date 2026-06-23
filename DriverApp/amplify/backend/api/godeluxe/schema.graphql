@@ -1,5 +1,3 @@
-# This "input" configures a global authorization rule to enable public access to
-# all models in this schema. Learn more about authorization rules here: https://docs.amplify.aws/cli/graphql/authorization-rules
 input AMPLIFY { globalAuthRule: AuthRule = { allow: public } } # FOR TESTING ONLY!
 
 type User @model @auth(rules: [{allow: public}]) {
@@ -37,10 +35,58 @@ type Provider @model @auth(rules: [{allow: public}]) {
   bankAccount: String
   clabe: String
   stripeAccountId: String
+  stripeAccountStatus: String
+  stripeChargesEnabled: Boolean
+  stripePayoutsEnabled: Boolean
+  stripeDetailsSubmitted: Boolean
+  stripeExternalAccountLast4: String
+  stripeOnboardingCompletedAt: AWSDateTime
+  pendingPayoutCents: Int
+  totalEarningsCents: Int
+  lastPayoutAt: AWSDateTime
   fcmToken: String
   userId: ID! @index(name: "byUserId", queryField: "providersByUserId")
   statusIndex: String @index(name: "byStatus", queryField: "providersByStatus")
   user: User @belongsTo(fields: ["userId"])
+}
+
+type Payout @model @auth(rules: [{allow: public}]) {
+  id: ID!
+  providerUserId: ID!
+  orderId: ID
+  transferId: String
+  payoutId: String
+  destinationAccountId: String
+  amountCents: Int!
+  currency: String!
+  status: PayoutChannelStatus!
+  failureCode: String
+  failureReason: String
+  scheduledAt: AWSDateTime
+  paidAt: AWSDateTime
+}
+
+enum PayoutChannelStatus {
+  NOT_REQUESTED
+  PENDING
+  IN_TRANSIT
+  PAID
+  FAILED
+  CANCELED
+}
+
+type PaymentTransaction @model @auth(rules: [{allow: public}]) {
+  id: ID!
+  orderId: ID
+  providerName: String!
+  transactionType: String!
+  transferId: String!
+  idempotencyKey: String!
+  amountCents: Int!
+  currency: String!
+  status: String!
+  occurredAt: AWSDateTime!
+  processedAt: AWSDateTime!
 }
 
 type AdminNotification @model @auth(rules: [{allow: public}]) {
@@ -106,6 +152,7 @@ type Order @model @auth(rules: [{allow: public}]) {
   scheduledFor: AWSDateTime
   paymentIntentId: String
   paymentStatus: String
+  tipAmount: Float
 }
 
 type Message @model @auth(rules: [{allow: public}]) {

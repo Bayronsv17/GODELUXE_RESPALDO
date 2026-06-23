@@ -35,7 +35,9 @@ export const HomeMenuSheet = memo(function HomeMenuSheet({
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.menuActionSecondary} onPress={hasActiveOrder ? onCancelTripPress : onClose}>
-          <Text style={styles.menuActionSecondaryText}>Cancelar</Text>
+          <Text style={styles.menuActionSecondaryText}>
+            {hasActiveOrder ? 'Cancelar viaje' : 'Cerrar'}
+          </Text>
         </TouchableOpacity>
       </View>
     </View>

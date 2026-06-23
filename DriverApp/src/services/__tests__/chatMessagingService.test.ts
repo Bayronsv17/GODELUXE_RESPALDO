@@ -1,10 +1,9 @@
 declare const process: any;
 import { sendDriverMessage, enqueueDriverMessage, retryFailedMessage } from '../chatMessagingService';
-import { client, authClient } from '../amplifyConfig';
+import { authClient } from '../amplifyConfig';
 import { useChatStore } from '../../store/useChatStore';
 
 jest.mock('../amplifyConfig', () => ({
-    client: { graphql: jest.fn() },
     authClient: { graphql: jest.fn() },
 }));
 
@@ -26,7 +25,7 @@ jest.mock('../../store/useChatStore', () => {
     };
 });
 
-describe('chatMessagingService - sendDriverMessage y Cola Offline', () => {
+describe('chatMessagingService - sendDriverMessage y cola offline', () => {
     const defaultParams = {
         orderId: 'order-123',
         senderId: 'driver-456',
@@ -55,7 +54,6 @@ describe('chatMessagingService - sendDriverMessage y Cola Offline', () => {
         const result = await sendDriverMessage(defaultParams);
 
         expect(authClient.graphql).toHaveBeenCalledTimes(1);
-        expect(client.graphql).not.toHaveBeenCalled();
         expect(result).toEqual({
             id: 'msg-1',
             senderId: 'driver-456',
@@ -66,12 +64,13 @@ describe('chatMessagingService - sendDriverMessage y Cola Offline', () => {
         });
     });
 
-    it('debe hacer fallback a createMessage si authClient falla por mutación inexistente', async () => {
-        (authClient.graphql as jest.Mock).mockRejectedValueOnce(new Error('Validation error of type FieldUndefined: Cannot query field sendSecureChatMessage'));
-        (client.graphql as jest.Mock).mockResolvedValueOnce({
+    it('debe usar createMessage con Cognito si sendSecureChatMessage aun no existe en AWS', async () => {
+        (authClient.graphql as jest.Mock).mockRejectedValueOnce(
+            new Error('Validation error of type FieldUndefined: Cannot query field sendSecureChatMessage')
+        ).mockResolvedValueOnce({
             data: {
                 createMessage: {
-                    id: 'msg-fallback',
+                    id: 'msg-cognito-model',
                     orderId: 'order-123',
                     senderId: 'driver-456',
                     senderRole: 'DRIVER',
@@ -84,24 +83,26 @@ describe('chatMessagingService - sendDriverMessage y Cola Offline', () => {
 
         const result = await sendDriverMessage(defaultParams);
 
-        expect(authClient.graphql).toHaveBeenCalledTimes(1);
-        expect(client.graphql).toHaveBeenCalledTimes(1);
-        expect(result.id).toBe('msg-fallback');
+        expect(authClient.graphql).toHaveBeenCalledTimes(2);
+        expect(result.id).toBe('msg-cognito-model');
         expect(result.status).toBe('SENT');
     });
 
-    it('NO debe hacer fallback y debe lanzar FORBIDDEN si falla por no autorizado (ajeno al viaje)', async () => {
+    it('debe lanzar FORBIDDEN si falla por no autorizado (ajeno al viaje)', async () => {
         (authClient.graphql as jest.Mock).mockRejectedValueOnce(new Error('Not Authorized to access order'));
 
-        await expect(sendDriverMessage(defaultParams)).rejects.toThrow('FORBIDDEN: No tienes permisos para enviar mensajes en este viaje.');
-        expect(client.graphql).not.toHaveBeenCalled();
+        await expect(sendDriverMessage(defaultParams)).rejects.toThrow(
+            'FORBIDDEN: No tienes permisos para enviar mensajes en este viaje.'
+        );
+        expect(authClient.graphql).toHaveBeenCalledTimes(1);
     });
 
-    it('debe lanzar error final si ambos envíos fallan', async () => {
+    it('debe lanzar error final si el envio seguro falla por red', async () => {
         (authClient.graphql as jest.Mock).mockRejectedValueOnce(new Error('Network error'));
-        (client.graphql as jest.Mock).mockRejectedValueOnce(new Error('Network error fallback'));
 
-        await expect(sendDriverMessage(defaultParams)).rejects.toThrow('NETWORK_ERROR: No pudimos enviar tu mensaje. Intenta nuevamente.');
+        await expect(sendDriverMessage(defaultParams)).rejects.toThrow(
+            'NETWORK_ERROR: No pudimos enviar tu mensaje. Intenta nuevamente.'
+        );
     });
 
     it('debe encolar y procesar exitosamente un mensaje en offlineQueue', async () => {

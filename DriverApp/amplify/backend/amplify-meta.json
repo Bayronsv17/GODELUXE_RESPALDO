@@ -14,17 +14,29 @@
   },
   "api": {
     "godeluxe": {
-      "dependsOn": [],
+      "dependsOn": [
+        {
+          "category": "auth",
+          "resourceName": "authgodeluxe",
+          "attributes": [
+            "UserPoolId"
+          ]
+        }
+      ],
       "output": {
         "authConfig": {
-          "additionalAuthenticationProviders": [],
+          "additionalAuthenticationProviders": [
+            {
+              "authenticationType": "API_KEY",
+              "apiKeyConfig": {
+                "apiKeyExpirationDays": 7,
+                "apiKeyExpirationDate": "2026-06-28T18:34:24.680Z",
+                "description": ""
+              }
+            }
+          ],
           "defaultAuthentication": {
-            "apiKeyConfig": {
-              "apiKeyExpirationDate": "2026-04-13T14:48:32.231Z",
-              "apiKeyExpirationDays": 60,
-              "description": ""
-            },
-            "authenticationType": "API_KEY"
+            "authenticationType": "AMAZON_COGNITO_USER_POOLS"
           }
         },
         "GraphQLAPIIdOutput": "ighbnatywjdc3jucff2n4suz7u",
@@ -33,12 +45,12 @@
       },
       "providerPlugin": "awscloudformation",
       "service": "AppSync",
-      "lastPushTimeStamp": "2026-06-05T19:18:00.287Z",
+      "lastPushTimeStamp": "2026-06-21T18:42:48.430Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/api/cloudformation-template.json",
         "logicalId": "apigodeluxe"
       },
-      "lastPushDirHash": "MwNxyQVNYWsvt2YcQT3fmrPGP0A="
+      "lastPushDirHash": "NmeCR7OEL4mrAucMEE/ln6feSbI="
     }
   },
   "auth": {
@@ -76,7 +88,7 @@
         "IdentityPoolName": "authgodeluxe_identitypool_e666d06f__dev",
         "UserPoolName": "authgodeluxe_userpool_68a3bcac"
       },
-      "lastPushTimeStamp": "2026-06-05T19:17:59.202Z",
+      "lastPushTimeStamp": "2026-06-21T18:42:37.867Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/auth/authgodeluxe-cloudformation-template.json",
         "logicalId": "authauthgodeluxe"
@@ -89,7 +101,7 @@
       "service": "S3",
       "providerPlugin": "awscloudformation",
       "dependsOn": [],
-      "lastPushTimeStamp": "2026-06-05T19:17:59.214Z",
+      "lastPushTimeStamp": "2026-06-21T18:42:42.100Z",
       "providerMetadata": {
         "s3TemplateURL": "https://s3.amazonaws.com/amplify-godeluxe-dev-0bce8-deployment/amplify-cfn-templates/storage/cloudformation-template.json",
         "logicalId": "storagedriverdocuments"

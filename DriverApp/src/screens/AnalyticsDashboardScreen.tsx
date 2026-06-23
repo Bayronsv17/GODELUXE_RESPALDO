@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, memo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, RefreshControl, Modal } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
@@ -10,6 +10,7 @@ import { haversineDistanceKm } from '../utils/locationUtils';
 import { estimateFareFromCoords } from '../utils/fareUtils';
 import { reverseGeocode } from '../utils/geocodingUtils';
 import { Order } from '../types';
+import TripSummaryScreen from './TripSummaryScreen';
 
 interface ChartBarStats {
   label: string;
@@ -101,16 +102,25 @@ function buildYearStats(orders: Order[], targetDate: Date): ChartBarStats[] {
 }
 
 // ─── EarningsItem / TripItem Component ─────────────────────────────────────────
-const TripItem = memo(({ item }: { item: Order }) => {
+const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void }) => {
   const date = item.createdAt ? new Date(item.createdAt) : new Date();
   const dateString = date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
   const timeString = date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 
   return (
-    <View style={styles.tripCard}>
+    <TouchableOpacity style={styles.tripCard} onPress={onPress} activeOpacity={0.8}>
       <View style={styles.cardHeader}>
         <View style={{ flex: 1, marginRight: 8 }}>
           <Text style={styles.cardDate}>{dateString}, {timeString}</Text>
+          
+          {/* Nombre real del usuario pasajero */}
+          <View style={styles.passengerRow}>
+            <Icon name="person-outline" size={13} color="#6B7280" />
+            <Text style={styles.passengerName}>
+              {item.passengerUsername || 'Usuario'}
+            </Text>
+          </View>
+
           <View style={styles.routeTimeline}>
             <View style={styles.routeNode}>
               <View style={styles.originDot} />
@@ -149,11 +159,12 @@ const TripItem = memo(({ item }: { item: Order }) => {
           <Text style={styles.cardId}>#{item.id.slice(-6).toUpperCase()}</Text>
         )}
       </View>
-    </View>
+    </TouchableOpacity>
   );
 });
 
 export default function AnalyticsDashboardScreen({ onClose }: Props) {
+  const [selectedTrip, setSelectedTrip] = useState<Order | null>(null);
   const { driverAccount: user, carId, car } = useDriverStore();
   const { allOrdersCache, lastOrdersFetchTime, setAllOrdersCache } = useOrderStore();
 
@@ -162,6 +173,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
   // ─── State Management ────────────────────────────────────────────────────────
   const [loading, setLoading] = useState(allOrdersCache.length === 0);
+  const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<'day' | 'week' | 'month' | 'year'>('day');
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   
@@ -180,7 +192,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   // ─── Carga de datos inicial e interactiva ────────────────────────────────────
   useEffect(() => {
     if (resolvedCarId) {
-      void fetchData();
+      void fetchData(true); // Siempre forzar descarga fresca en segundo plano al montar para ver ratings
     }
   }, [resolvedCarId]);
 
@@ -202,13 +214,14 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     setAllOrders(parsedOrders);
   };
 
-  const fetchData = async () => {
+  const fetchData = async (force = false) => {
     if (!resolvedCarId) return;
     try {
       let currentOrders = allOrdersCache;
       const now = Date.now();
       
-      if (currentOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
+      // Si forzamos (ej: al montar o refrescar) o la caché venció, descargar
+      if (force || currentOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
         console.log('[Analytics] Descargando de AWS AppSync para carId:', resolvedCarId);
         currentOrders = await fetchAllOrdersByCar(resolvedCarId);
         setAllOrdersCache(currentOrders);
@@ -221,6 +234,21 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     } catch (e) {
       console.warn('[Analytics] Error cargando órdenes:', e);
       setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!resolvedCarId) return;
+    setRefreshing(true);
+    try {
+      console.log('[Analytics] Pull-to-refresh: recargando viajes y calificaciones...');
+      const currentOrders = await fetchAllOrdersByCar(resolvedCarId);
+      setAllOrdersCache(currentOrders);
+      processOrders(currentOrders);
+    } catch (err) {
+      console.warn('[Analytics] Error en refresh:', err);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -494,7 +522,18 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           <Text style={styles.loadingText}>Analizando métricas de manejo reales...</Text>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <ScrollView 
+          contentContainerStyle={styles.scroll} 
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              colors={['#581C87']}
+              tintColor="#581C87"
+            />
+          }
+        >
           
           {/* Pestañas Segmentadas (Diario, Semana, Mes, Año) */}
           <View style={styles.tabsContainer}>
@@ -541,113 +580,179 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           {/* Tarjeta de Nivel y Tasas Reales */}
           <View style={styles.eliteCard}>
+            <View style={styles.eliteGlowBg} />
             <View style={styles.eliteHeader}>
               <View style={styles.eliteBadge}>
-                <Icon name="diamond" size={16} color="#D4AF37" />
-                <Text style={styles.eliteBadgeText}>{levelLabel}</Text>
+                <Icon name="trophy" size={14} color="#FBBF24" />
+                <Text style={styles.eliteBadgeText}>{levelLabel.toUpperCase()}</Text>
               </View>
-              <Text style={styles.eliteStatus}>{allOrders.length} viajes totales</Text>
+              <View style={styles.eliteTripsBadge}>
+                <Text style={styles.eliteTripsText}>{allOrders.length} viajes totales</Text>
+              </View>
             </View>
-            <View style={styles.eliteMetricsRow}>
-              <View style={styles.eliteMetricCol}>
-                <Text style={styles.eliteMetricVal}>{globalMetrics.acceptanceRate.toFixed(1)}%</Text>
-                <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
+
+            <View style={styles.eliteMetricsContainer}>
+              {/* Metric 1 */}
+              <View style={styles.eliteMetricRow}>
+                <View style={styles.eliteMetricHeader}>
+                  <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
+                  <Text style={styles.eliteMetricValue}>{globalMetrics.acceptanceRate.toFixed(1)}%</Text>
+                </View>
+                <View style={styles.meterTrack}>
+                  <View style={[styles.meterFill, { width: `${globalMetrics.acceptanceRate}%`, backgroundColor: '#10B981' }]} />
+                  <View style={[styles.meterThreshold, { left: '80%' }]} />
+                </View>
+                <View style={styles.meterLabels}>
+                  <Text style={styles.meterMinMaxText}>0%</Text>
+                  <Text style={styles.meterThresholdLabel}>Mín. Oro (80%)</Text>
+                  <Text style={styles.meterMinMaxText}>100%</Text>
+                </View>
               </View>
-              <View style={styles.eliteDivider} />
-              <View style={styles.eliteMetricCol}>
-                <Text style={styles.eliteMetricVal}>{globalMetrics.cancellationRate.toFixed(1)}%</Text>
-                <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
+
+              {/* Metric 2 */}
+              <View style={styles.eliteMetricRow}>
+                <View style={styles.eliteMetricHeader}>
+                  <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
+                  <Text style={[styles.eliteMetricValue, { color: globalMetrics.cancellationRate > 15 ? '#EF4444' : '#F59E0B' }]}>
+                    {globalMetrics.cancellationRate.toFixed(1)}%
+                  </Text>
+                </View>
+                <View style={styles.meterTrack}>
+                  <View style={[
+                    styles.meterFill, 
+                    { 
+                      width: `${Math.min(globalMetrics.cancellationRate * 3.3, 100)}%`, 
+                      backgroundColor: globalMetrics.cancellationRate > 15 ? '#EF4444' : '#F59E0B' 
+                    }
+                  ]} />
+                  <View style={[styles.meterThreshold, { left: '50%' }]} />
+                </View>
+                <View style={styles.meterLabels}>
+                  <Text style={styles.meterMinMaxText}>0%</Text>
+                  <Text style={styles.meterThresholdLabel}>Límite Max (15%)</Text>
+                  <Text style={styles.meterMinMaxText}>30%</Text>
+                </View>
+              </View>
+            </View>
+
+            <TouchableOpacity style={styles.eliteFooterButton} activeOpacity={0.8}>
+              <Text style={styles.eliteFooterButtonText}>Ver beneficios y recompensas de Nivel</Text>
+              <Icon name="arrow-forward-outline" size={14} color="#22D3EE" />
+            </TouchableOpacity>
+          </View>
+
+          {/* Eficiencia de Manejo (Rebuild) */}
+          <Text style={styles.sectionTitle}>EFICIENCIA Y RENDIMIENTO</Text>
+          <View style={styles.performanceCard}>
+            <View style={styles.perfHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.perfTitle}>Diagnóstico de Operación</Text>
+                <Text style={styles.perfSubtitle}>Datos clave para optimizar tus trayectos y ganancias</Text>
+              </View>
+              <View style={styles.perfBadge}>
+                <Text style={styles.perfBadgeText}>Activo</Text>
+              </View>
+            </View>
+
+            <View style={styles.perfMetricsRow}>
+              {/* Avg Per KM Card */}
+              <View style={styles.perfMetricBox}>
+                <View style={styles.perfIconRow}>
+                  <View style={[styles.perfMiniIconBg, { backgroundColor: '#ECFDF5' }]}>
+                    <Icon name="speedometer-outline" size={16} color="#10B981" />
+                  </View>
+                  <Text style={styles.perfLabel}>Ganancia / KM</Text>
+                </View>
+                <Text style={styles.perfValue}>${globalMetrics.avgPerKm.toFixed(2)}</Text>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressBar, { width: `${Math.min((globalMetrics.avgPerKm / 50) * 100, 100)}%` }]} />
+                </View>
+                <Text style={styles.progressHint}>
+                  {globalMetrics.avgPerKm >= 30 ? '¡Excelente rendimiento!' : 'Meta óptima: $30/km'}
+                </Text>
+              </View>
+
+              {/* Multiplier Card */}
+              <View style={styles.perfMetricBox}>
+                <View style={styles.perfIconRow}>
+                  <View style={[styles.perfMiniIconBg, { backgroundColor: '#FFFBEB' }]}>
+                    <Icon name="trending-up-outline" size={16} color="#F59E0B" />
+                  </View>
+                  <Text style={styles.perfLabel}>Multiplicador</Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text style={styles.perfValue}>×{multiplier.toFixed(2)}</Text>
+                  {multiplier > 1.0 && (
+                    <View style={styles.surgeBadge}>
+                      <Text style={styles.surgeBadgeText}>Dinámico</Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={styles.multiplierHint}>
+                  {multiplier > 1.0 ? '⚡ Tarifa dinámica activa' : 'Tarifa regular base'}
+                </Text>
               </View>
             </View>
           </View>
-
-          {/* Eficiencia de Manejo */}
-          <Text style={styles.sectionTitle}>EFICIENCIA DE MANEJO</Text>
-          <View style={styles.efficiencyRow}>
-            <View style={styles.efficiencyCard}>
-              <View style={styles.efficiencyIconBg}>
-                <Icon name="speedometer-outline" size={20} color="#059669" />
-              </View>
-              <Text style={styles.efficiencyVal}>${globalMetrics.avgPerKm.toFixed(2)}</Text>
-              <Text style={styles.efficiencyLabel}>Ganancia / KM (período)</Text>
-            </View>
-            <View style={styles.efficiencyCard}>
-              <View style={styles.efficiencyIconBg}>
-                <Icon name="trending-up-outline" size={20} color="#D4AF37" />
-              </View>
-              <Text style={styles.efficiencyVal}>×{multiplier.toFixed(2)}</Text>
-              <Text style={styles.efficiencyLabel}>Multiplicador Activo</Text>
-            </View>
-          </View>
-
-          {globalMetrics.peakHour && (
-            <View style={styles.infoCardsRow}>
-              <View style={styles.infoCard}>
-                <Icon name="flash-outline" size={22} color="#38BDF8" />
-                <Text style={styles.infoCardVal}>{globalMetrics.peakHour}</Text>
-                <Text style={styles.infoCardLabel}>Hora Pico Histórica</Text>
-              </View>
-            </View>
-          )}
 
           {/* Gráfico de Viajes por Período */}
           <Text style={styles.sectionTitle}>{chartTitle}</Text>
           <View style={styles.tripsCard}>
-            {chartStats.map((item, i) => {
-              const isSelected = (activeTab === 'week' || activeTab === 'day') 
-                ? i === selectedDayIndex 
-                : false;
-              
-              const maxVal = Math.max(...chartStats.map((d) => d.count), 1);
-              const barWidthPercentage = item.count > 0 ? Math.min((item.count / maxVal) * 100, 100) : 1;
+            <View style={styles.chartContainer}>
+              {chartStats.map((item, i) => {
+                const isSelected = (activeTab === 'week' || activeTab === 'day') 
+                  ? i === selectedDayIndex 
+                  : false;
+                
+                const maxVal = Math.max(...chartStats.map((d) => d.count), 1);
+                const barHeightPercentage = item.count > 0 ? Math.min((item.count / maxVal) * 100, 100) : 0;
 
-              return (
-                <TouchableOpacity
-                  key={item.label}
-                  style={[styles.tripRowSelector, isSelected && styles.tripRowSelected]}
-                  onPress={() => {
-                    if (activeTab === 'week' || activeTab === 'day') {
-                      setSelectedDayIndex(i);
-                      // Zoom interactivo: Ajustar currentDate al día de la semana seleccionado
-                      const nextDate = new Date(currentDate);
-                      const diff = i - nextDate.getDay();
-                      nextDate.setDate(nextDate.getDate() + diff);
-                      
-                      // No permitir hacer zoom en días futuros
-                      if (nextDate <= new Date()) {
-                        setCurrentDate(nextDate);
-                        setActiveTab('day');
+                return (
+                  <TouchableOpacity
+                    key={item.label}
+                    style={styles.barCol}
+                    onPress={() => {
+                      if (activeTab === 'week' || activeTab === 'day') {
+                        setSelectedDayIndex(i);
+                        const nextDate = new Date(currentDate);
+                        const diff = i - nextDate.getDay();
+                        nextDate.setDate(nextDate.getDate() + diff);
+                        
+                        if (nextDate <= new Date()) {
+                          setCurrentDate(nextDate);
+                          setActiveTab('day');
+                        }
                       }
-                    }
-                  }}
-                  activeOpacity={ (activeTab === 'week' || activeTab === 'day') ? 0.7 : 1 }
-                >
-                  <Text style={[
-                    styles.tripDay, 
-                    (activeTab === 'week' || activeTab === 'day') && i === today && styles.tripDayToday, 
-                    isSelected && styles.tripDaySelected
-                  ]}>
-                    {item.label}
-                  </Text>
-                  <View style={styles.tripBarTrack}>
-                    <View
-                      style={[
-                        styles.tripBarFill,
-                        { width: `${barWidthPercentage}%` },
-                        isSelected 
-                          ? styles.tripBarFillSelected 
-                          : ((activeTab === 'week' || activeTab === 'day') && i === today) 
-                            ? styles.tripBarFillToday 
-                            : styles.tripBarFillDefault,
-                      ]}
-                    />
-                  </View>
-                  <Text style={[styles.tripCount, isSelected && styles.tripCountSelected]}>
-                    {item.count}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+                    }}
+                    activeOpacity={(activeTab === 'week' || activeTab === 'day') ? 0.7 : 1}
+                  >
+                    <Text style={[styles.barValue, isSelected && styles.barValueSelected]}>
+                      {item.count > 0 ? item.count : ''}
+                    </Text>
+                    <View style={styles.barTrack}>
+                      <View
+                        style={[
+                          styles.barFill,
+                          { height: `${barHeightPercentage}%` },
+                          isSelected 
+                            ? styles.barFillSelected 
+                            : ((activeTab === 'week' || activeTab === 'day') && i === today) 
+                              ? styles.barFillToday 
+                              : styles.barFillDefault,
+                        ]}
+                      />
+                    </View>
+                    <Text style={[
+                      styles.barLabel, 
+                      (activeTab === 'week' || activeTab === 'day') && i === today && styles.barLabelToday, 
+                      isSelected && styles.barLabelSelected
+                    ]}>
+                      {item.label.substring(0, 3)}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
           {/* Detalle de viajes del período */}
@@ -662,7 +767,11 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           ) : (
             <View style={styles.tripsListContainer}>
               {filteredData.map((order) => (
-                <TripItem key={order.id} item={order} />
+                <TripItem 
+                  key={order.id} 
+                  item={order} 
+                  onPress={() => setSelectedTrip(order)}
+                />
               ))}
             </View>
           )}
@@ -670,6 +779,19 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           <View style={{ height: 40 }} />
         </ScrollView>
       )}
+
+      {/* Modal para Ver Detalles de Viaje Histórico */}
+      <Modal visible={!!selectedTrip} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedTrip(null)}>
+        {selectedTrip && (
+          <TripSummaryScreen 
+            order={selectedTrip} 
+            fareTotal={selectedTrip.fareTotal ?? 0}
+            distanceKm={selectedTrip.distance ?? 0}
+            durationMin={selectedTrip.duration ?? 0}
+            onContinue={() => setSelectedTrip(null)}
+          />
+        )}
+      </Modal>
     </View>
   );
 }
@@ -680,13 +802,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 52,
-    paddingBottom: 16,
-    paddingHorizontal: 16,
+    paddingTop: 56,
+    paddingBottom: 20,
+    paddingHorizontal: 20,
     backgroundColor: '#FAF9F6',
   },
-  backBtn: { padding: 4 },
-  headerTitle: { color: C.textPrimary, ...T.h3, fontSize: 18 },
+  backBtn: { padding: 8, backgroundColor: '#FFFFFF', borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  headerTitle: { color: '#0F172A', fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: C.textSecond, fontSize: 14 },
   scroll: { padding: 20 },
@@ -695,26 +817,26 @@ const styles = StyleSheet.create({
   tabsContainer: { marginVertical: 4, marginBottom: 12 },
   tabsWrapper: {
     flexDirection: 'row',
-    backgroundColor: '#EFEEDD',
-    borderRadius: 24,
-    padding: 4,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 28,
+    padding: 6,
   },
   tabButton: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 12,
     alignItems: 'center',
-    borderRadius: 20,
+    borderRadius: 24,
   },
   tabButtonActive: {
-    backgroundColor: '#581C87',
+    backgroundColor: '#FFFFFF',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.1,
     shadowRadius: 4,
-    elevation: 4,
+    elevation: 2,
   },
-  tabText: { color: '#78716C', fontSize: 13, fontWeight: '600' },
-  tabTextActive: { color: '#FFFFFF', fontWeight: '800' },
+  tabText: { color: '#64748B', fontSize: 14, fontWeight: '600' },
+  tabTextActive: { color: '#0F172A', fontWeight: '800' },
 
   // Date Nav
   dateNavRow: {
@@ -729,9 +851,9 @@ const styles = StyleSheet.create({
   dateNavCenterText: { color: C.textPrimary, fontSize: 15, fontWeight: '700', textTransform: 'capitalize' },
 
   // Earnings Display
-  earningsDisplay: { alignItems: 'center', marginVertical: 14, marginBottom: 24 },
-  earningsAmount: { color: C.textPrimary, fontSize: 56, fontWeight: '900', letterSpacing: -1.5 },
-  earningsPeriodLabel: { color: C.textSecond, fontSize: 13, fontWeight: '500', marginTop: 4 },
+  earningsDisplay: { alignItems: 'center', marginVertical: 16, marginBottom: 32 },
+  earningsAmount: { color: '#0F172A', fontSize: 64, fontWeight: '900', letterSpacing: -2 },
+  earningsPeriodLabel: { color: '#64748B', fontSize: 14, fontWeight: '600', marginTop: 6 },
 
   sectionTitle: {
     color: '#9CA3AF',
@@ -745,93 +867,241 @@ const styles = StyleSheet.create({
 
   // Elite Card
   eliteCard: {
-    backgroundColor: '#111827',
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 8,
+    backgroundColor: '#0F172A',
+    borderRadius: 24,
+    padding: 24,
+    marginBottom: 24,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: '#334155',
+    position: 'relative',
+    overflow: 'hidden',
   },
-  eliteHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  eliteBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(212,175,55,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, gap: 6 },
-  eliteBadgeText: { color: '#D4AF37', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
-  eliteStatus: { color: '#10B981', fontSize: 13, fontWeight: '700' },
-  eliteMetricsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
-  eliteMetricCol: { alignItems: 'center', gap: 4 },
-  eliteMetricVal: { color: '#FFFFFF', fontSize: 28, fontWeight: '900' },
-  eliteMetricLabel: { color: '#9CA3AF', fontSize: 12, fontWeight: '600' },
-  eliteDivider: { width: 1, height: 36, backgroundColor: '#374151' },
+  eliteGlowBg: {
+    position: 'absolute',
+    top: -80,
+    right: -80,
+    width: 200,
+    height: 200,
+    borderRadius: 100,
+    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+  },
+  eliteHeader: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    marginBottom: 20 
+  },
+  eliteBadge: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    backgroundColor: 'rgba(212,175,55,0.15)', 
+    paddingHorizontal: 12, 
+    paddingVertical: 6, 
+    borderRadius: 24, 
+    gap: 6, 
+    borderWidth: 1, 
+    borderColor: 'rgba(212,175,55,0.3)' 
+  },
+  eliteBadgeText: { 
+    color: '#FCD34D', 
+    fontSize: 11, 
+    fontWeight: '800', 
+    letterSpacing: 0.5 
+  },
+  eliteTripsBadge: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  eliteTripsText: { 
+    color: '#E2E8F0', 
+    fontSize: 12, 
+    fontWeight: '700' 
+  },
+  eliteMetricsContainer: {
+    gap: 20,
+    marginBottom: 16,
+  },
+  eliteMetricRow: {
+    gap: 8,
+  },
+  eliteMetricHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  eliteMetricLabel: { 
+    color: '#94A3B8', 
+    fontSize: 13, 
+    fontWeight: '600' 
+  },
+  eliteMetricValue: { 
+    color: '#FFFFFF', 
+    fontSize: 20, 
+    fontWeight: '900' 
+  },
+  meterTrack: {
+    height: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 4,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  meterFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  meterThreshold: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 2,
+    backgroundColor: '#FFFFFF',
+    opacity: 0.5,
+  },
+  meterLabels: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  meterMinMaxText: {
+    color: '#475569',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  meterThresholdLabel: {
+    color: '#64748B',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  eliteFooterButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    marginTop: 8,
+  },
+  eliteFooterButtonText: {
+    color: '#22D3EE',
+    fontSize: 12,
+    fontWeight: '700',
+  },
 
   // Efficiency Row
-  efficiencyRow: { flexDirection: 'row', gap: 14, marginBottom: 20 },
+  efficiencyRow: { flexDirection: 'row', gap: 16, marginBottom: 24 },
   efficiencyCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 18,
+    borderRadius: 24,
+    padding: 20,
     alignItems: 'flex-start',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
-  efficiencyIconBg: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#F3F4F6', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  efficiencyVal: { color: C.textPrimary, fontSize: 24, fontWeight: '900', marginBottom: 2 },
-  efficiencyLabel: { color: '#6B7280', fontSize: 12, fontWeight: '600' },
+  efficiencyIconBg: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F8FAFC', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
+  efficiencyVal: { color: '#0F172A', fontSize: 26, fontWeight: '900', marginBottom: 4, letterSpacing: -0.5 },
+  efficiencyLabel: { color: '#64748B', fontSize: 13, fontWeight: '600' },
 
   // Info Cards Row
-  infoCardsRow: { flexDirection: 'row', gap: 14, marginBottom: 20 },
+  infoCardsRow: { flexDirection: 'row', gap: 16, marginBottom: 24 },
   infoCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: 24,
+    padding: 20,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
-  infoCardVal: { color: C.textPrimary, fontSize: 20, fontWeight: '900', marginTop: 8, marginBottom: 2 },
-  infoCardLabel: { color: '#6B7280', fontSize: 11, fontWeight: '600' },
+  infoCardVal: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginTop: 12, marginBottom: 4, letterSpacing: -0.5 },
+  infoCardLabel: { color: '#64748B', fontSize: 13, fontWeight: '600' },
 
-  // Trips horizontal bars
+  // Trips Vertical Bar Chart
   tripsCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 16,
-    gap: 6,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
+    borderRadius: 24,
+    padding: 24,
+    marginBottom: 24,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
   },
-  tripRowSelector: {
+  chartContainer: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+    height: 180,
+    paddingTop: 10,
   },
-  tripRowSelected: { backgroundColor: '#F3F4F6' },
-  tripDay: { color: '#6B7280', fontSize: 13, fontWeight: '600', width: 44 },
-  tripDayToday: { color: C.textPrimary, fontWeight: '800' },
-  tripDaySelected: { color: '#581C87', fontWeight: '800' },
-  tripBarTrack: { flex: 1, height: 8, backgroundColor: '#E5E7EB', borderRadius: 4, overflow: 'hidden' },
-  tripBarFill: { height: '100%', borderRadius: 4, minWidth: 6 },
-  tripBarFillDefault: { backgroundColor: '#9CA3AF' },
-  tripBarFillToday: { backgroundColor: C.textPrimary },
-  tripBarFillSelected: { backgroundColor: '#581C87' },
-  tripCount: { color: '#6B7280', fontSize: 13, fontWeight: '700', width: 24, textAlign: 'right' },
-  tripCountSelected: { color: C.textPrimary, fontWeight: '800' },
+  barCol: {
+    alignItems: 'center',
+    flex: 1,
+  },
+  barValue: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#94A3B8',
+    marginBottom: 6,
+    height: 16,
+  },
+  barValueSelected: {
+    color: '#0F172A',
+  },
+  barTrack: {
+    width: '100%',
+    maxWidth: 28,
+    height: 120,
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  barFill: {
+    width: '100%',
+    borderRadius: 8,
+    minHeight: 4,
+  },
+  barFillDefault: { backgroundColor: '#CBD5E1' },
+  barFillToday: { backgroundColor: '#0F172A' },
+  barFillSelected: { backgroundColor: '#38BDF8' },
+  barLabel: {
+    marginTop: 10,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#94A3B8',
+    textTransform: 'capitalize',
+  },
+  barLabelToday: {
+    color: '#0F172A',
+    fontWeight: '900',
+  },
+  barLabelSelected: {
+    color: '#38BDF8',
+    fontWeight: '900',
+  },
 
   // Trip List Styles (from EarningsHistoryScreen)
   tripsListContainer: { gap: 14 },
@@ -887,4 +1157,167 @@ const styles = StyleSheet.create({
     borderColor: C.border,
   },
   emptyText: { textAlign: 'center', color: C.textSecond, fontSize: 14, fontWeight: '500' },
+  passengerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  passengerName: {
+    color: '#4B5563',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+
+  // Premium Efficiency Card Styles
+  performanceCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    marginBottom: 24,
+    shadowColor: '#64748B',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  perfHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    marginBottom: 20,
+  },
+  perfTitle: {
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.3,
+  },
+  perfSubtitle: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  perfBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  perfBadgeText: {
+    color: '#047857',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  perfMetricsRow: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  perfMetricBox: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+  },
+  perfIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  perfMiniIconBg: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  perfLabel: {
+    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  perfValue: {
+    color: '#0F172A',
+    fontSize: 22,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  progressTrack: {
+    height: 6,
+    backgroundColor: '#E2E8F0',
+    borderRadius: 3,
+    marginTop: 12,
+    overflow: 'hidden',
+  },
+  progressBar: {
+    height: '100%',
+    backgroundColor: '#10B981',
+    borderRadius: 3,
+  },
+  progressHint: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 6,
+  },
+  surgeBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  surgeBadgeText: {
+    color: '#D97706',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  multiplierHint: {
+    color: '#64748B',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 18,
+  },
+  perfSeparator: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 20,
+  },
+  recommendationBox: {
+    flexDirection: 'row',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    padding: 16,
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  recIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recTitle: {
+    color: '#1E40AF',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  recText: {
+    color: '#3B82F6',
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 18,
+  },
 });

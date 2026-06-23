@@ -38,6 +38,10 @@ local.properties
 # Firebase credentials — NUNCA subir al repo (contienen claves privadas)
 google-services.json
 GoogleService-Info.plist
+firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+*.private-key.json
 
 
 # node.js
@@ -72,6 +76,9 @@ out.txt
 
 # Bundle artifact
 *.jsbundle
+*.apk
+*.aab
+*.zip
 
 # Ruby / CocoaPods
 **/Pods/

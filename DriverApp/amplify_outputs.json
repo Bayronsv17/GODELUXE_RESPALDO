@@ -28,7 +28,7 @@
   "data": {
     "url": "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql",
     "aws_region": "us-east-1",
-    "api_key": "da2-wmrah4mvibgjjjkhjrepkqmp4e",
+    "api_key": "da2-gfwxkt7pjbdwpjgtt4n4fwe6iq",
     "default_authorization_type": "API_KEY",
     "authorization_types": [
       "API_KEY",

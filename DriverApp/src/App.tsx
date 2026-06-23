@@ -6,7 +6,6 @@ import {
   Animated,
   AppState,
   Easing,
-  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -16,7 +15,6 @@ import {
   Image,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getUrl } from 'aws-amplify/storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
@@ -35,14 +33,14 @@ try {
 }
 import { APP_CONFIG } from './config/appConfig';
 import { configureAmplify } from './services/amplifyConfig';
-import { restoreCurrentSession, closeSession } from './services/authService';
-import { fetchProviderStatus, fetchFullProviderAccount, subscribeToProviderStatus, updateProviderMultiplier } from './services/providerOnboardingService';
+import { restoreCurrentSession, closeSession, deleteCurrentUserAccount } from './services/authService';
+import { fetchFullProviderAccount, subscribeToProviderStatus, updateProviderMultiplier } from './services/providerOnboardingService';
 import { listUserCars, createDriverCar, fetchCompletedOrders } from './services/amplifyDataService';
 import { LAST_LOCATION_KEY } from './hooks/useDriverLocation';
 import { TIER_MOCK_DATA } from './constants/driverConstants';
 import { initializePushNotifications, registerForegroundMessageHandler, registerTokenRefreshListener, revokeFCMToken } from './services/pushNotificationService';
 import { clearProviderFcmToken, updateProviderFcmToken } from './services/providerOnboardingService';
-import { AuthSessionUser, DriverAccount, VehicleTier } from './types';
+import { DriverAccount, VehicleTier } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
 
@@ -75,8 +73,8 @@ const rnBiometrics = new ReactNativeBiometrics();
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
-const STARTUP_HYDRATION_TIMEOUT_MS = 2500;
-const ENABLE_BIOMETRICS_LOCK = true;
+const STARTUP_HYDRATION_TIMEOUT_MS = 10000;
+const ENABLE_BIOMETRICS_LOCK = false;
 
 const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T | null> => {
   try {
@@ -130,9 +128,9 @@ function AppContent() {
 
   // ─── Stores ──────────────────────────────────────────────────────────
   const { authUser, setAuthUser, isUnlocked, setIsUnlocked } = useAuthStore();
-  const { driverAccount, setDriverAccount, setCar, setPhotoUrl, setLastLocation } = useDriverStore();
+  const { driverAccount, setDriverAccount, setCar, setLastLocation } = useDriverStore();
   // SCRUM-140: para limpiar suscripciones al cerrar sesión
-  const { resetOrderState, setTotalEarnings, activeOrder, driverStatus } = useOrderStore();
+  const { resetOrderState, setTotalEarnings, activeOrder } = useOrderStore();
 
   const [alertConfig, setAlertConfig] = useState<{
     title: string;
@@ -152,7 +150,6 @@ function AppContent() {
   const [showInbox, setShowInbox] = useState(false);
   const [showSupportChat, setShowSupportChat] = useState(false);
   const [showWallet, setShowWallet] = useState(false);
-  const [acceptAllTypes, setAcceptAllTypes] = useState(false);
   // US-65: Onboarding para conductor recién aprobado
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [isHydrating, setIsHydrating] = useState(true);
@@ -175,7 +172,7 @@ function AppContent() {
 
       if (newStatus !== driverAccount.status) {
         // Bajamos el perfil completo para asegurar que tenemos todos los datos
-        const fullAccount = await fetchFullProviderAccount(authUser.userId);
+        const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
         if (fullAccount) {
           // Auto-healing de multiplicadores (GO Black, etc) para registros previos o erróneos
           const tierInfo = TIER_MOCK_DATA[fullAccount.vehicleTier as VehicleTier];
@@ -225,31 +222,17 @@ function AppContent() {
         );
         if (raw) {
           account = JSON.parse(raw) as DriverAccount;
-          fetchFullProviderAccount(session.userId).then((remote) => {
-            console.log('[AppHydration] fetchFullProviderAccount result documents:', remote?.documents);
+          fetchFullProviderAccount(session.userId, session.email).then((remote) => {
             if (remote) {
               setDriverAccount(remote);
               saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`, JSON.stringify(remote));
-              if (remote.documents?.profilePhotoUri) {
-                console.log('[AppHydration] Intentando getUrl (remote) con path:', remote.documents.profilePhotoUri);
-                getUrl({
-                  key: remote.documents.profilePhotoUri.replace(/^public\//, ''),
-                  options: { accessLevel: 'guest', expiresIn: 3600 },
-                }).then((res) => {
-                  console.log('[AppHydration] getUrl ÉXITO (remote):', res.url.toString());
-                  setPhotoUrl(res.url.toString().replace(/\+/g, '%2B'));
-                }).catch((e) => {
-                  console.error('[AppHydration] getUrl ERROR (remote):', e);
-                });
-              } else {
-                console.log('[AppHydration] remote.documents.profilePhotoUri está VACÍO en DynamoDB!');
-              }
-            }
-          }).catch((e) => {
-            console.error('[AppHydration] fetchFullProviderAccount ERROR:', e);
-          });
+
+          }
+        }).catch((e) => {
+          console.log('[AppHydration] Perfil remoto no disponible en background:', e?.errors?.[0]?.message || e?.message || e);
+        });
         } else {
-          const remoteAccount = await withTimeout(fetchFullProviderAccount(session.userId), STARTUP_HYDRATION_TIMEOUT_MS);
+          const remoteAccount = await withTimeout(fetchFullProviderAccount(session.userId, session.email), STARTUP_HYDRATION_TIMEOUT_MS);
           if (remoteAccount) {
             account = remoteAccount;
             await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`, JSON.stringify(account));
@@ -278,36 +261,15 @@ function AppContent() {
           }
         }
 
-        // 4. Seguridad Biométrica
-        if (ENABLE_BIOMETRICS_LOCK) {
-          setIsUnlocked(false);
-          attemptBiometrics();
-        } else {
-          setIsUnlocked(true);
-        }
+        // 1. Biometría / Bloqueo deshabilitado por defecto a petición del usuario
+        setIsUnlocked(true);
 
         // 5. Ganancias y Onboarding
         restoreDailyEarnings(session.userId).then((saved) => {
           if (saved > 0) setTotalEarnings(saved, session.userId);
         }).catch(() => { });
 
-        // 6. Pre-carga de Foto de Perfil (Uber/Didi Style)
-        if (account?.documents?.profilePhotoUri) {
-          console.log('[AppHydration] Intentando getUrl (local) con path:', account.documents.profilePhotoUri);
-          getUrl({
-            key: account.documents.profilePhotoUri.replace(/^public\//, ''),
-            options: { accessLevel: 'guest', expiresIn: 3600 },
-          }).then((res) => {
-            console.log('[AppHydration] getUrl ÉXITO (local):', res.url.toString());
-            const cleanUrl = res.url.toString().replace(/\+/g, '%2B');
-            setPhotoUrl(cleanUrl);
-          }).catch((e) => {
-            console.error('[AppHydration] getUrl ERROR (local):', e);
-            setPhotoUrl(null);
-          });
-        } else {
-          console.log('[AppHydration] account.documents.profilePhotoUri (local) está VACÍO!');
-        }
+
 
         // 7. Pre-carga de Última Ubicación (Uber/Didi Style) - Await para tener la ubicación cargada antes de desmontar el Splash
         try {
@@ -320,7 +282,9 @@ function AppContent() {
         }
 
         const onboardingDone = await AsyncStorage.getItem(ONBOARDING_DONE_KEY).catch(() => null);
-        if (!onboardingDone) setShowOnboarding(true);
+        if (!onboardingDone) {
+          setShowOnboarding(true);
+        }
 
       } catch (e) {
         console.warn('[App] Pipeline de hidratación falló:', e);
@@ -346,12 +310,9 @@ function AppContent() {
     if (!authUser?.userId || !driverAccount) return;
 
     const shouldEnablePush =
-      driverAccount.status === 'APPROVED' &&
-      driverStatus === 'ONLINE' &&
-      !activeOrder;
+      driverAccount.status === 'APPROVED';
 
     if (!shouldEnablePush) {
-      void revokeFCMToken();
       void clearProviderFcmToken(authUser.userId);
       return;
     }
@@ -371,22 +332,21 @@ function AppContent() {
       if (token && authUser?.userId) {
         void updateProviderFcmToken(authUser.userId, token);
       }
+    }).catch((error) => {
+      console.warn('[App][Push] initializePushNotifications failed:', error);
     });
 
     return () => {
       unsubForeground();
       unsubRefresh();
-      void revokeFCMToken();
-      void clearProviderFcmToken(authUser.userId);
     };
-  }, [authUser?.userId, driverAccount?.status, driverStatus, activeOrder?.id]);
+  }, [authUser?.userId, driverAccount?.status]);
 
 
   // Fetch driver account dynamically if user signs in without reloading the app
   useEffect(() => {
     if (authUser && !driverAccount) {
       setIsLoadingProfile(true);
-
       const loadProfileAndData = async () => {
         try {
           // 1. Intentar local
@@ -399,7 +359,7 @@ function AppContent() {
           } else {
             // 2. Si no hay local, intentar remoto (nuevo dispositivo)
             console.log('[App] Perfil no encontrado localmente, intentando remoto para:', authUser.userId);
-            account = await fetchFullProviderAccount(authUser.userId);
+            account = await fetchFullProviderAccount(authUser.userId, authUser.email);
             if (account) {
               setDriverAccount(account);
               await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(account));
@@ -422,15 +382,7 @@ function AppContent() {
               if (newCar) setCar(newCar);
             }
 
-            // 4. Pre-carga de Foto si existe
-            if (account.documents?.profilePhotoUri) {
-              getUrl({
-                path: account.documents.profilePhotoUri,
-                options: { expiresIn: 3600 },
-              }).then((res) => {
-                setPhotoUrl(res.url.toString());
-              }).catch(() => { });
-            }
+
 
             // 5. Ganancias diarias
             restoreDailyEarnings(authUser.userId).then((saved) => {
@@ -491,6 +443,10 @@ function AppContent() {
         resetOrderState();
         // Limpiar caché de chat
         useChatStore.getState().clearAll();
+        if (authUser?.userId) {
+          await clearProviderFcmToken(authUser.userId);
+        }
+        await revokeFCMToken();
         // Limpiar todo el estado local
         if (authUser?.userId) {
           await removeSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
@@ -499,6 +455,47 @@ function AppContent() {
         setAuthUser(null);
         setShowHistory(false);
         setIsUnlocked(true);
+      },
+      onCancel: () => setAlertConfig(null),
+    });
+  };
+
+  const handleDeleteAccount = () => {
+    if (activeOrder) {
+      Alert.alert(
+        t('home.activeTrip', 'Viaje activo'),
+        t('home.cannotDeleteAccountDuringTrip', 'No puedes eliminar tu cuenta mientras tienes un viaje activo.')
+      );
+      return;
+    }
+    setAlertConfig({
+      title: 'Eliminar cuenta',
+      message: '¿Estás seguro de que deseas eliminar tu cuenta permanentemente? Esta acción no se puede deshacer y perderás todo tu historial.',
+      confirmText: 'Eliminar cuenta',
+      cancelText: 'Cancelar',
+      isDestructive: true,
+      onConfirm: async () => {
+        setDrawerOpen(false);
+        closeDrawer();
+        try {
+          await deleteCurrentUserAccount();
+          resetOrderState();
+          useChatStore.getState().clearAll();
+          if (authUser?.userId) {
+            await removeSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
+          }
+          setDriverAccount(null);
+          setAuthUser(null);
+          setShowHistory(false);
+          setShowProfile(false);
+          setIsUnlocked(true);
+        } catch (e: any) {
+          console.warn('[App] Error al eliminar cuenta:', e);
+          Alert.alert(
+            'Error',
+            e.message || 'No se pudo eliminar la cuenta. Por favor, intenta de nuevo.'
+          );
+        }
       },
       onCancel: () => setAlertConfig(null),
     });
@@ -516,9 +513,16 @@ function AppContent() {
       const { success } = await rnBiometrics.simplePrompt({
         promptMessage: t('app.verifyIdentity', 'Confirma tu identidad'),
       });
-      if (success) await AsyncStorage.setItem(BIOMETRICS_VERIFIED_KEY, Date.now().toString());
-      setIsUnlocked(true);
-    } catch { setIsUnlocked(true); }
+      if (success) {
+        await AsyncStorage.setItem(BIOMETRICS_VERIFIED_KEY, Date.now().toString());
+        setIsUnlocked(true);
+      } else {
+        setIsUnlocked(false);
+      }
+    } catch (err) {
+      console.warn('[App] Error during biometrics verification:', err);
+      setIsUnlocked(false);
+    }
   };
 
   // ─── Animaciones ───────────────────────────────────────────────────────────
@@ -560,8 +564,9 @@ function AppContent() {
     return <DriverRegistrationScreen />;
   };
 
+
   const renderHomeScreen = () => {
-    return <HomeScreen onSwitchAccount={handleSignOut} onOpenDrawer={openDrawer} acceptAllTypes={acceptAllTypes} />;
+    return <HomeScreen onSwitchAccount={handleSignOut} onOpenDrawer={openDrawer} />;
   };
 
   const renderInboxScreen = () => {
@@ -569,7 +574,7 @@ function AppContent() {
   };
 
   const renderProfileScreen = () => {
-    return <ProfileScreen onBack={() => setShowProfile(false)} />;
+    return <ProfileScreen onBack={() => setShowProfile(false)} onDeleteAccount={handleDeleteAccount} />;
   };
 
   const renderHistoryScreen = () => {
@@ -652,16 +657,14 @@ function AppContent() {
           activeRouteId={activeRouteId}
           email={authUser?.email}
           onClose={closeDrawer}
-          onNavigateHome={() => { closeDrawer(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); }}
-          onNavigateInbox={() => { closeDrawer(); setShowInbox(true); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); }}
-          onNavigateAccount={() => { closeDrawer(); setShowProfile(true); setShowInbox(false); setShowAnalytics(false); setShowHistory(false); }}
-          onNavigateEarnings={() => { openHistory(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); }}
-          onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); setShowInbox(false); setShowProfile(false); setShowHistory(false); }}
+          onNavigateHome={() => { closeDrawer(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); setShowWallet(false); }}
+          onNavigateInbox={() => { closeDrawer(); setShowInbox(true); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); setShowWallet(false); }}
+          onNavigateAccount={() => { closeDrawer(); setShowProfile(true); setShowInbox(false); setShowAnalytics(false); setShowHistory(false); setShowWallet(false); }}
+          onNavigateEarnings={() => { closeDrawer(); openHistory(); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); setShowWallet(false); }}
+          onNavigateAnalytics={() => { closeDrawer(); setShowAnalytics(true); setShowInbox(false); setShowProfile(false); setShowHistory(false); setShowWallet(false); }}
           onNavigateSupport={() => { setShowSupportChat(true); }}
           onNavigateWallet={() => { closeDrawer(); setShowWallet(true); setShowInbox(false); setShowProfile(false); setShowAnalytics(false); setShowHistory(false); }}
           onSignOut={handleSignOut}
-          acceptAllTypes={acceptAllTypes}
-          onToggleAcceptAllTypes={() => setAcceptAllTypes(prev => !prev)}
           hasActiveOrder={Boolean(activeOrder)}
         />
       </View>
@@ -722,7 +725,7 @@ function AppContent() {
                 onRefresh={async () => {
                   if (!authUser) return;
                   try {
-                    const updated = await fetchFullProviderAccount(authUser.userId);
+                    const updated = await fetchFullProviderAccount(authUser.userId, authUser.email);
                     if (updated) {
                       if (updated.status === 'APPROVED') {
                         setDriverAccount(updated);

@@ -55,6 +55,7 @@ interface OrderState {
   setActiveOrder: (order: Order | null) => void;
   setOrdersQueue: (orders: Order[]) => void;
   addOrderToQueue: (order: Order) => void;
+  upsertOrderInQueue: (order: Order) => void;
   removeOrderFromQueue: (orderId: string) => void;
   setCompletedOrder: (order: Order | null | ((prev: Order | null) => Order | null)) => void;
   setCompletedOrderId: (id: string | null) => void;
@@ -65,6 +66,7 @@ interface OrderState {
   /** Guarda el tripId de RDS al aceptar un viaje */
   setRestTripId: (tripId: string | null) => void;
   setAllOrdersCache: (orders: Order[]) => void;
+  updateOrderInCache: (orderId: string, fields: Partial<Order>) => void;
   /** Mapa de ID de orden -> timestamp (ms) de cuando fue rechazada */
   declinedOrderTimestamps: Record<string, number>;
   declineOrder: (orderId: string) => void;
@@ -92,15 +94,30 @@ export const useOrderStore = create<OrderState>((set) => ({
   setActiveOrder: (order) => set({ activeOrder: order }),
   setOrdersQueue: (orders) => set({ ordersQueue: orders }),
   addOrderToQueue: (order) => set((state) => {
-    if (state.ordersQueue.some(o => o.id === order.id)) return state;
-
     // Si fue rechazada hace menos de 2 minutos (120,000 ms), ignorar
     const declinedAt = state.declinedOrderTimestamps[order.id];
     if (declinedAt && Date.now() - declinedAt < 120000) {
       return state;
     }
 
+    if (state.ordersQueue.some(o => o.id === order.id)) return state;
+
     return { ordersQueue: [...state.ordersQueue, order] };
+  }),
+  upsertOrderInQueue: (order) => set((state) => {
+    const declinedAt = state.declinedOrderTimestamps[order.id];
+    if (declinedAt && Date.now() - declinedAt < 120000) {
+      return state;
+    }
+
+    const existingIndex = state.ordersQueue.findIndex(o => o.id === order.id);
+    if (existingIndex === -1) {
+      return { ordersQueue: [...state.ordersQueue, order] };
+    }
+
+    const nextQueue = [...state.ordersQueue];
+    nextQueue[existingIndex] = { ...nextQueue[existingIndex], ...order };
+    return { ordersQueue: nextQueue };
   }),
   removeOrderFromQueue: (orderId) => set((state) => ({
     ordersQueue: state.ordersQueue.filter(o => o.id !== orderId)
@@ -146,6 +163,10 @@ export const useOrderStore = create<OrderState>((set) => ({
 
     set({ allOrdersCache: orders, lastOrdersFetchTime: Date.now(), totalTrips, totalHours, totalEarnings });
   },
+  updateOrderInCache: (orderId, fields) => set((state) => {
+    const updatedCache = state.allOrdersCache.map(o => o.id === orderId ? { ...o, ...fields } : o);
+    return { allOrdersCache: updatedCache };
+  }),
   /** SCRUM-140: Limpieza completa al cerrar sesión */
   resetOrderState: () => set({
     driverStatus: 'OFFLINE',

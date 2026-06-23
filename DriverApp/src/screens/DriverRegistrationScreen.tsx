@@ -22,6 +22,7 @@ import { DriverAccount, VehicleTier } from '../types';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
 import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { saveSecureData } from '../utils/secureStorage';
 
 
 export default function DriverRegistrationScreen() {
@@ -74,11 +75,15 @@ export default function DriverRegistrationScreen() {
     licenseNumberText.trim().length >= 5 &&
     regexName.test(autoColor.trim()); // Validar color aquí
 
-  // Step 4: Documents
   const [inePhotoUri, setInePhotoUri] = useState('');
   const [licensePhotoUri, setLicensePhotoUri] = useState('');
   const [profilePhotoUri, setProfilePhotoUri] = useState('');
   const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
+
+  const [ineBase64, setIneBase64] = useState('');
+  const [licenseBase64, setLicenseBase64] = useState('');
+  const [profileBase64, setProfileBase64] = useState('');
+  const [circulationBase64, setCirculationBase64] = useState('');
 
   const uploadedDocsCount = [
     inePhotoUri,
@@ -151,6 +156,12 @@ export default function DriverRegistrationScreen() {
           setLicenseNumberText(localData.licenseNumberText || '');
           setAutoColor(localData.autoColor || '');
           
+          if (localData.inePhotoUri) setInePhotoUri(localData.inePhotoUri);
+          if (localData.licensePhotoUri) setLicensePhotoUri(localData.licensePhotoUri);
+          if (localData.profilePhotoUri) setProfilePhotoUri(localData.profilePhotoUri);
+          if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
+          if (localData.selectedTier) setSelectedTier(localData.selectedTier);
+          
           if (localData.step) setStep(localData.step);
         }
       } catch (e) {
@@ -182,15 +193,25 @@ export default function DriverRegistrationScreen() {
   ]);
 
   const pickDocumentImage = async (field: 'ine' | 'license' | 'profile' | 'circulation') => {
-    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
+    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, includeBase64: true });
     if (result.didCancel || !result.assets || result.assets.length === 0) return;
     const uri = result.assets[0].uri || '';
+    const base64 = result.assets[0].base64 || '';
     if (!uri) return;
 
-    if (field === 'ine') setInePhotoUri(uri);
-    else if (field === 'license') setLicensePhotoUri(uri);
-    else if (field === 'profile') setProfilePhotoUri(uri);
-    else if (field === 'circulation') setCirculationCardPhotoUri(uri);
+    if (field === 'ine') {
+      setInePhotoUri(uri);
+      setIneBase64(base64);
+    } else if (field === 'license') {
+      setLicensePhotoUri(uri);
+      setLicenseBase64(base64);
+    } else if (field === 'profile') {
+      setProfilePhotoUri(uri);
+      setProfileBase64(base64);
+    } else if (field === 'circulation') {
+      setCirculationCardPhotoUri(uri);
+      setCirculationBase64(base64);
+    }
   };
 
   const submitRegistration = async () => {
@@ -224,7 +245,12 @@ export default function DriverRegistrationScreen() {
       };
 
       // 1. Subir archivos a S3 si es necesario
-      const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account);
+      const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account, {
+        profilePhotoUri: profileBase64,
+        licensePhotoUri: licenseBase64,
+        inePhotoUri: ineBase64,
+        circulationCardPhotoUri: circulationBase64,
+      });
 
       // 2. Registrar/Actualizar en AppSync
       await submitProviderOnboarding(authUser, accountWithS3Links);
@@ -235,7 +261,7 @@ export default function DriverRegistrationScreen() {
       const finalPayload = { ...accountWithS3Links, status: 'PENDING_APPROVAL' } as DriverAccount;
       setDriverAccount(finalPayload);
       
-      await AsyncStorage.setItem(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
+      await saveSecureData(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
       
     } catch (e: any) {
       console.error('[Registration] Error:', e);

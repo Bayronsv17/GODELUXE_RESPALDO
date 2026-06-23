@@ -8,6 +8,7 @@ import {
   signUp,
   confirmSignUp,
   resendSignUpCode,
+  deleteUser,
 } from 'aws-amplify/auth';
 
 import { AuthSessionUser } from '../types';
@@ -41,7 +42,11 @@ export const restoreCurrentSession = async (): Promise<AuthSessionUser | null> =
   }
 
   const current = await getCurrentUser();
-  const email = extractEmail((current as any)?.signInDetails?.loginId ? { email: (current as any).signInDetails.loginId } : undefined);
+  const tokenPayload = session.tokens.idToken?.payload as Record<string, any> | undefined;
+  const email = extractEmail({
+    email: (current as any)?.signInDetails?.loginId || tokenPayload?.email || '',
+    preferred_username: tokenPayload?.preferred_username || '',
+  });
 
   return {
     userId: current.userId,
@@ -151,4 +156,9 @@ export const resendVerificationCode = async (email: string) => {
   const normalizedEmail = normalizeEmail(email);
 
   return resendSignUpCode({ username: normalizedEmail });
+};
+
+export const deleteCurrentUserAccount = async () => {
+  if (!isAuthConfigured()) return;
+  await deleteUser();
 };

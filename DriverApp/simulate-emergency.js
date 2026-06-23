@@ -1,7 +1,7 @@
 const CryptoJS = require('crypto-js');
 
 const APPSYNC_URL = "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql";
-const API_KEY = "da2-wmrah4mvibgjjjkhjrepkqmp4e";
+const APPSYNC_JWT = process.env.APPSYNC_JWT;
 
 const APP_SALT = 'GODELUX_SECURE_CHAT_v1';
 
@@ -23,11 +23,15 @@ function encryptMessage(plainText, key) {
 }
 
 async function runGraphQL(query, variables) {
+    if (!APPSYNC_JWT) {
+        throw new Error("Configura APPSYNC_JWT con un token Cognito valido antes de ejecutar esta simulacion.");
+    }
+
     const response = await fetch(APPSYNC_URL, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'x-api-key': API_KEY,
+            Authorization: APPSYNC_JWT,
         },
         body: JSON.stringify({ query, variables })
     });

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, memo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, FlatList } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
@@ -34,6 +34,15 @@ const EarningsItem = memo(({ item, t }: { item: Order, t: any }) => {
       <View style={styles.cardHeader}>
         <View style={{ flex: 1, marginRight: 8 }}>
           <Text style={styles.cardDate}>{dateString}</Text>
+          
+          {/* Nombre real del usuario pasajero */}
+          <View style={styles.passengerRow}>
+            <Icon name="person-outline" size={13} color="#6B7280" />
+            <Text style={styles.passengerName}>
+              {item.passengerUsername || 'Usuario'}
+            </Text>
+          </View>
+
           <View style={styles.routeTimeline}>
             <View style={styles.routeNode}>
               <View style={styles.originDot} />
@@ -85,31 +94,32 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
   const { allOrdersCache, lastOrdersFetchTime, setAllOrdersCache } = useOrderStore();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [allOrders, setAllOrders] = useState<Order[]>([]);
   const [activeTab, setActiveTab] = useState<'day' | 'week' | 'month' | 'year'>('day');
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
 
   useEffect(() => {
     if (carId || user?.userId) {
-      void fetchAllHistory();
+      void fetchAllHistory(true); // Siempre forzar descarga fresca en segundo plano al montar para ver calificaciones
     }
   }, [carId, user?.userId]);
 
-  const fetchAllHistory = async () => {
+  const fetchAllHistory = async (force = false) => {
     setLoading(allOrdersCache.length === 0);
     let allOrders = allOrdersCache;
     if (carId) {
       const now = Date.now();
-      if (allOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
+      if (force || allOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
         try {
-          console.log('[EarningsHistory] Caché vacía o expirada (>5 min). Descargando de AWS AppSync...');
+          console.log('[EarningsHistory] Descargando de AWS AppSync...');
           allOrders = await fetchAllOrdersByCar(carId);
           setAllOrdersCache(allOrders);
         } catch (e) {
           console.warn('[EarningsHistory] Error AppSync:', e);
         }
       } else {
-        console.log('[EarningsHistory] Usando caché local instantánea (Zustand). Cero peticiones a AWS.');
+        console.log('[EarningsHistory] Usando caché local instantánea (Zustand).');
       }
     }
     const completedOrders = allOrders.filter(o => o.status === 'COMPLETED');
@@ -150,6 +160,29 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
       console.error('Error processing history', e);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (!carId) return;
+    setRefreshing(true);
+    try {
+      console.log('[EarningsHistory] Pull-to-refresh: recargando viajes y calificaciones...');
+      const allOrders = await fetchAllOrdersByCar(carId);
+      setAllOrdersCache(allOrders);
+      const completedOrders = allOrders.filter(o => o.status === 'COMPLETED');
+      const parsedOrders = completedOrders.map((o) => {
+        const fare = o.fareTotal || estimateFareFromCoords(
+          o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude,
+          user?.earningsMultiplier || 1,
+        );
+        return { ...o, fareTotal: fare };
+      });
+      setAllOrders(parsedOrders);
+    } catch (err) {
+      console.warn('[EarningsHistory] Error en refresh:', err);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -298,6 +331,14 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => <EarningsItem item={item} t={t} />}
           contentContainerStyle={styles.listContainer}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              colors={['#581C87']}
+              tintColor="#581C87"
+            />
+          }
           ListEmptyComponent={
             <Text style={styles.emptyText}>
               {t('history.empty', 'No hay viajes completados en este período.')}
@@ -385,4 +426,16 @@ const styles = StyleSheet.create({
   loadingWrap: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   loadingText: { marginTop: 12, color: C.textSecond, fontWeight: '500' },
   emptyText: { textAlign: 'center', color: C.textSecond, marginTop: 48, fontSize: 14, fontWeight: '500' },
+  passengerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  passengerName: {
+    color: '#4B5563',
+    fontSize: 13,
+    fontWeight: '700',
+  },
 });

@@ -35,42 +35,34 @@ const SLIDES: Slide[] = [
   {
     icon: 'crown',
     iconColor: C.gold,
-    title: '¡Bienvenido a la Élite GODELUXE!',
+    title: '¡Bienvenido a GO DELUXE!',
     description:
-      'Tu cuenta ha sido verificada y aprobada con éxito. Ahora formas parte de nuestra flota premium de conductores con acceso a las mejores tarifas del mercado.',
-    highlight: 'Flota Premium Verificada',
+      'Tu cuenta ha sido verificada con éxito. Ya puedes comenzar a recibir viajes y generar ganancias adicionales con las mejores tarifas.',
+    highlight: 'Cuenta Aprobada',
   },
   {
     icon: 'lightning-bolt',
     iconColor: '#10B981',
-    title: 'Conexión Inteligente',
+    title: 'Recibe Viajes',
     description:
-      'Presiona el botón CONECTARME en tu panel inferior para ponerte en línea. El sistema buscará automáticamente los mejores viajes cercanos a tu ubicación.',
-    highlight: 'Búsqueda Activa en Tiempo Real',
+      'Presiona el botón principal en la pantalla de inicio para conectarte. El sistema te asignará los viajes más cercanos a tu ubicación.',
+    highlight: 'Fácil y Rápido',
   },
   {
-    icon: 'cash-multiple',
+    icon: 'wallet',
     iconColor: '#3B82F6',
-    title: 'Control Total de tus Ganancias',
+    title: 'Ganancias Claras',
     description:
-      'Monitorea tus ingresos del día, viajes completados y horas activas directamente desde tu widget principal. Aprovecha los multiplicadores exclusivos de tu categoría (Go Lite, Taxi, Lux, Crew, Green).',
-    highlight: 'Transparencia Financiera',
+      'Monitorea tus ingresos diarios y el historial de viajes desde la sección de Billetera. Mantén el control total de lo que generas en cada ruta.',
+    highlight: 'Transparencia',
   },
   {
-    icon: 'navigation',
+    icon: 'shield-check',
     iconColor: '#8B5CF6',
-    title: 'Navegación y Chat Integrado',
+    title: 'Seguridad y Soporte',
     description:
-      'Gestiona cada fase de tu viaje (En camino, Esperando, En viaje) con fluidez. Comunícate de forma segura con el pasajero a través de nuestro chat cifrado en tiempo real.',
-    highlight: 'Herramientas de Viaje Avanzadas',
-  },
-  {
-    icon: 'shield-star',
-    iconColor: '#EF4444',
-    title: 'Seguridad Total en cada Kilómetro',
-    description:
-      'Tu tranquilidad es nuestra prioridad. Cuentas con un botón SOS de emergencia visible en todo momento y monitoreo GPS continuo durante cada servicio.',
-    highlight: 'Protección GODELUXE 24/7',
+      'Estamos contigo en cada kilómetro. Cuentas con herramientas de seguridad como el botón SOS de emergencia y chat directo con soporte.',
+    highlight: 'Protección 24/7',
   },
 ];
 
@@ -82,6 +74,12 @@ export default function OnboardingScreen({ onDone }: Props) {
   const [current, setCurrent] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
   const progressAnim = useRef(new Animated.Value(0)).current;
+
+  React.useEffect(() => {
+    // Marcar como completado inmediatamente al montar la pantalla
+    // Esto asegura que si el conductor cierra la app o cambia de pantalla, no lo vuelva a ver en el futuro.
+    AsyncStorage.setItem(ONBOARDING_DONE_KEY, '1').catch(() => {});
+  }, []);
 
   const isLast = current === SLIDES.length - 1;
 

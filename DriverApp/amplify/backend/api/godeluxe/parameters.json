@@ -1,5 +1,6 @@
 {
   "AppSyncApiName": "godeluxe",
   "DynamoDBBillingMode": "PAY_PER_REQUEST",
-  "DynamoDBEnableServerSideEncryption": false
+  "DynamoDBEnableServerSideEncryption": false,
+  "AuthCognitoUserPoolId": "us-east-1_AcM4iAdY4"
 }

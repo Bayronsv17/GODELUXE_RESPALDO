@@ -52,9 +52,6 @@ interface Props {
     onNavigateSupport: () => void;
     onNavigateWallet: () => void;
     onSignOut: () => void;
-    /** Modo prueba: ignora el filtro de tier y acepta todos los tipos de servicio */
-    acceptAllTypes?: boolean;
-    onToggleAcceptAllTypes?: () => void;
     hasActiveOrder?: boolean;
 }
 
@@ -132,8 +129,6 @@ export function DrawerMenu({
     onNavigateSupport,
     onNavigateWallet,
     onSignOut,
-    acceptAllTypes = false,
-    onToggleAcceptAllTypes,
     hasActiveOrder = false,
 }: Props) {
     const insets = useSafeAreaInsets();
@@ -141,8 +136,6 @@ export function DrawerMenu({
     const [statsError, setStatsError] = useState(false);
     const carId = useDriverStore((s) => s.carId);
     const car = useDriverStore((s) => s.car);
-    const photoUrl = useDriverStore((s) => s.photoUrl);
-    const [imgError, setImgError] = useState(false);
     
     // Evita consultas repetitivas de red al abrir/cerrar el drawer o al recibir updates de GPS
     const lastRefreshRef = useRef<number>(0);
@@ -155,10 +148,6 @@ export function DrawerMenu({
             void loadStatsWithCache(driverAccount.userId);
         }
     }, [visible, driverAccount?.userId, resolvedCarId]);
-
-    useEffect(() => {
-        setImgError(false);
-    }, [photoUrl, driverAccount?.documents?.profilePhotoUri]);
 
     const CACHE_KEY = `drawer_stats_${driverAccount?.userId ?? 'unknown'}`;
 
@@ -356,9 +345,7 @@ export function DrawerMenu({
                             accessibilityLabel={`Foto de perfil de ${cleanDriverName(driverAccount)}`}
                         >
                             <View style={styles.avatar} accessible={false}>
-                                {photoUrl && !imgError ? (
-                                    <Image source={{ uri: photoUrl, cache: 'force-cache' }} style={styles.avatarImage} resizeMode="cover" onError={() => setImgError(true)} />
-                                ) : driverAccount.documents?.profilePhotoUri && !imgError ? (
+                                {driverAccount.documents?.profilePhotoUri ? (
                                     <S3Image path={driverAccount.documents.profilePhotoUri} style={styles.avatarImage} resizeMode="cover" fallbackInitials={getInitials(driverAccount)} />
                                 ) : (
                                     <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
@@ -432,41 +419,6 @@ export function DrawerMenu({
 
                         <View style={styles.section}>
                             {driverItems.map(renderItem)}
-
-                            {/* ── Switch: Aceptar todos los servicios (modo prueba) ── */}
-                            <TouchableOpacity
-                                style={styles.menuItem}
-                                onPress={() => {
-                                    if (hasActiveOrder) {
-                                        Alert.alert('Viaje activo', 'No puedes cambiar tus preferencias de servicio durante un viaje.');
-                                        return;
-                                    }
-                                    onToggleAcceptAllTypes?.();
-                                }}
-                                activeOpacity={0.7}
-                                accessibilityRole="switch"
-                                accessibilityLabel="Aceptar todos los servicios"
-                                accessibilityHint={acceptAllTypes ? 'Activado. Filtrando por tu tier. Toca para ver todos los tipos.' : 'Desactivado. Toca para aceptar cualquier tipo de servicio'}
-                                accessibilityState={{ checked: acceptAllTypes }}
-                            >
-                                <View style={[styles.menuItemIcon, acceptAllTypes && styles.menuItemIconTestActive]} accessible={false}>
-                                    <Icon
-                                        name="options-outline"
-                                        size={20}
-                                        color={acceptAllTypes ? '#FF9500' : '#3C3C43'}
-                                        accessible={false}
-                                    />
-                                </View>
-                                <View style={{ flex: 1 }} accessible={false}>
-                                    <Text style={styles.menuItemText} accessible={false}>Todos los servicios</Text>
-                                    <Text style={styles.menuItemSubtext} accessible={false}>Modo prueba</Text>
-                                </View>
-                                <View style={[styles.menuBadge, acceptAllTypes && styles.testPillActive]} accessible={false}>
-                                    <Text style={[styles.menuBadgeText, acceptAllTypes && { color: '#FFFFFF' }]} accessible={false}>
-                                        {acceptAllTypes ? 'ON' : 'OFF'}
-                                    </Text>
-                                </View>
-                            </TouchableOpacity>
                         </View>
 
                         {/* Cerrar sesión: inline en la lista, igual que app cliente */}
@@ -719,18 +671,6 @@ const styles = StyleSheet.create({
         color: '#fff',
         fontSize: 10,
         fontWeight: '800',
-    },
-    menuItemIconTestActive: {
-        backgroundColor: 'rgba(255, 149, 0, 0.12)',
-        borderColor: 'rgba(255, 149, 0, 0.3)',
-    },
-    menuItemSubtext: {
-        color: '#AEAEB2',
-        fontSize: 11,
-        marginTop: 1,
-    },
-    testPillActive: {
-        backgroundColor: '#FF9500',
     },
     // ── Cerrar sesión: inline en la lista, separador arriba, igual que cliente ──
     signOutSection: {

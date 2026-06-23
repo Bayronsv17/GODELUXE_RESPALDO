@@ -93,19 +93,53 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
         });
     }, []);
 
+    const [showLocationDisclosure, setShowLocationDisclosure] = useState(false);
+
     useEffect(() => {
-        const timer = setTimeout(async () => {
-            try {
-                const { granted, denied } = await requestLocationPermission();
-                setHasLocationPermission(granted);
-                setLocationPermissionDenied(denied);
-            } catch (err) {
-                console.warn('[useDriverLocation] Error checking location permission on startup:', err);
+        const checkExistingPermission = async () => {
+            if (Platform.OS === 'android') {
+                const hasFine = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+                if (hasFine) {
+                    setHasLocationPermission(true);
+                } else {
+                    // Si no está concedido, mostramos la divulgación prominente (exigido por Google Play)
+                    setShowLocationDisclosure(true);
+                }
+            } else {
+                // iOS: el mapa solicita permiso nativamente
+                setHasLocationPermission(true);
             }
+        };
+
+        const timer = setTimeout(() => {
+            checkExistingPermission().catch((err) => {
+                console.warn('[useDriverLocation] Error checking location permission on startup:', err);
+            });
         }, 500);
 
         return () => clearTimeout(timer);
     }, []);
+
+    const handleAcceptLocationDisclosure = async () => {
+        setShowLocationDisclosure(false);
+        try {
+            const { granted, denied } = await requestLocationPermission();
+            setHasLocationPermission(granted);
+            setLocationPermissionDenied(denied);
+            
+            // Si concede ubicación fine y es Android 10+ (API 29+), solicitamos segundo plano para rastreo continuo.
+            if (granted && Platform.OS === 'android' && Platform.Version >= 29) {
+                await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION);
+            }
+        } catch (err) {
+            console.warn('[useDriverLocation] Error requesting location permission:', err);
+        }
+    };
+
+    const handleDeclineLocationDisclosure = () => {
+        setShowLocationDisclosure(false);
+        setLocationPermissionDenied(true);
+    };
 
     const carIdRef = useRef(car?.id);
     useEffect(() => {
@@ -201,6 +235,8 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
         currentLocation,
         hasLocationPermission,
         locationPermissionDenied, // SCRUM-141
-        // handleUserLocationChange, // Removido, ahora es manejado internamente
+        showLocationDisclosure,
+        handleAcceptLocationDisclosure,
+        handleDeclineLocationDisclosure,
     };
 }

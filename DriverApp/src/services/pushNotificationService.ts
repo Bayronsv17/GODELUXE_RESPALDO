@@ -30,6 +30,25 @@ export interface PushNotificationPayload {
   data?: Record<string, string>;
 }
 
+const orderPushListeners = new Set<() => void>();
+
+export function registerOrderPushListener(listener: () => void): () => void {
+  orderPushListeners.add(listener);
+  return () => {
+    orderPushListeners.delete(listener);
+  };
+}
+
+function notifyOrderPushListeners(): void {
+  orderPushListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (e) {
+      console.warn('[PushNotification] order push listener error:', e);
+    }
+  });
+}
+
 // ── Helpers de import dinámico (resistentes a errores de native module) ─────────
 
 const getMessaging = (): any | null => {
@@ -101,7 +120,9 @@ export async function requestNotificationPermission(): Promise<boolean> {
   }
   try {
     const status = await messaging.requestPermission();
-    return status === 1 || status === 3; // AUTHORIZED | PROVISIONAL
+    const granted = status === 1 || status === 2 || status === 3;
+    console.log('[PushNotification] Permission status:', status, 'granted:', granted);
+    return granted;
   } catch (e) {
     console.warn('[PushNotification] requestPermission error:', e);
     return false;
@@ -114,9 +135,6 @@ export async function getFCMToken(): Promise<string | null> {
   const messaging = getMessaging();
   if (!messaging) return null;
   try {
-    const cached = await AsyncStorage.getItem(FCM_TOKEN_KEY);
-    if (cached) return cached;
-
     const token = await messaging.getToken();
     if (token) {
       await AsyncStorage.setItem(FCM_TOKEN_KEY, token);
@@ -188,14 +206,24 @@ export async function showLocalNotification(payload: PushNotificationPayload): P
 
 export function registerForegroundMessageHandler(): () => void {
   const messaging = getMessaging();
-  if (!messaging) return () => {};
+  if (!messaging) {
+    console.warn('[PushNotification] Foreground handler no registrado: messaging no disponible');
+    return () => {};
+  }
   try {
+    console.log('[PushNotification] Foreground handler registrado');
     return messaging.onMessage(async (msg: any) => {
+      console.log('[PushNotification] Mensaje FCM en foreground:', {
+        messageId: msg.messageId,
+        title: msg.notification?.title ?? msg.data?.title,
+        data: msg.data,
+      });
       await showLocalNotification({
         title: msg.notification?.title ?? 'Nuevo viaje disponible',
         body: msg.notification?.body ?? 'Hay un viaje cerca de ti',
         data: msg.data,
       });
+      notifyOrderPushListeners();
     });
   } catch {
     return () => {};
@@ -209,7 +237,14 @@ export function registerBackgroundMessageHandler(): void {
     return;
   }
   try {
+    console.log('[PushNotification] Background handler registrado');
     messaging.setBackgroundMessageHandler(async (msg: any) => {
+      console.log('[PushNotification] Mensaje FCM en background:', {
+        messageId: msg.messageId,
+        title: msg.notification?.title ?? msg.data?.title,
+        data: msg.data,
+        hasNotification: Boolean(msg.notification),
+      });
       // Si el mensaje contiene un objeto 'notification', el SDK de Firebase ya muestra
       // la notificación automáticamente en el sistema cuando la app está en background.
       // Evitamos duplicarla aquí.

@@ -1,0 +1,86 @@
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+require('react-native-gesture-handler/jestSetup');
+
+jest.mock('aws-amplify', () => ({
+  Amplify: {
+    configure: jest.fn(),
+  },
+}));
+
+const mockGraphqlClient = {
+  graphql: jest.fn(() => ({
+    subscribe: jest.fn(() => ({ unsubscribe: jest.fn() })),
+  })),
+};
+
+jest.mock('aws-amplify/api', () => ({
+  generateClient: jest.fn(() => mockGraphqlClient),
+}));
+
+jest.mock('aws-amplify/auth', () => ({
+  confirmResetPassword: jest.fn(),
+  fetchAuthSession: jest.fn(async () => ({})),
+  getCurrentUser: jest.fn(),
+  resetPassword: jest.fn(),
+  signIn: jest.fn(),
+  signOut: jest.fn(),
+  signUp: jest.fn(),
+  confirmSignUp: jest.fn(),
+  resendSignUpCode: jest.fn(),
+  deleteUser: jest.fn(),
+}));
+
+jest.mock('aws-amplify/storage', () => ({
+  getUrl: jest.fn(),
+  uploadData: jest.fn(() => ({ result: Promise.resolve({}) })),
+}));
+
+jest.mock('react-native-compressor', () => ({
+  Image: {
+    compress: jest.fn(async () => ''),
+  },
+}));
+
+jest.mock('@react-native-community/netinfo', () => ({
+  addEventListener: jest.fn(() => jest.fn()),
+  fetch: jest.fn(async () => ({
+    isConnected: true,
+    isInternetReachable: true,
+  })),
+}));
+
+jest.mock('@react-native-community/geolocation', () => ({
+  setRNConfiguration: jest.fn(),
+  watchPosition: jest.fn(() => 1),
+  clearWatch: jest.fn(),
+  getCurrentPosition: jest.fn(),
+}));
+
+jest.mock('react-native-maps', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const MockMapView = React.forwardRef((props, ref) => <View ref={ref} {...props} />);
+  return {
+    __esModule: true,
+    default: MockMapView,
+    Marker: (props) => <View {...props} />,
+    Polygon: (props) => <View {...props} />,
+    Polyline: (props) => <View {...props} />,
+    Circle: (props) => <View {...props} />,
+    PROVIDER_GOOGLE: 'google',
+  };
+});
+
+jest.mock('react-native-maps-directions', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return (props) => <View {...props} />;
+});
+
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(async () => ({ didCancel: true })),
+  launchCamera: jest.fn(async () => ({ didCancel: true })),
+}));

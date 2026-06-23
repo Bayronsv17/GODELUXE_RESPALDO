@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface Props {
     onBack: () => void;
+    onDeleteAccount?: () => void;
 }
 
 const TIER_LABELS: Record<string, string> = {
@@ -25,7 +26,7 @@ const TIER_LABELS: Record<string, string> = {
     GREEN: 'Go Green',
 };
 
-export default function ProfileScreen({ onBack }: Props) {
+export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
     const { driverAccount: user } = useDriverStore();
     const insets = useSafeAreaInsets();
 
@@ -201,6 +202,18 @@ export default function ProfileScreen({ onBack }: Props) {
                         Para modificar tus datos o actualizar los documentos oficiales del vehículo, por favor comunícate con el canal de soporte.
                     </Text>
                 </View>
+
+                {/* Account Deletion */}
+                {onDeleteAccount && (
+                    <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={onDeleteAccount}
+                        activeOpacity={0.7}
+                    >
+                        <Icon name="trash-outline" size={18} color="#FF3B30" />
+                        <Text style={styles.deleteText}>Eliminar mi cuenta</Text>
+                    </TouchableOpacity>
+                )}
             </ScrollView>
         </View>
     );
@@ -500,5 +513,22 @@ const styles = StyleSheet.create({
         fontSize: 12,
         lineHeight: 18,
         flex: 1,
+    },
+    deleteBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: 'rgba(255, 59, 48, 0.08)',
+        borderRadius: 14,
+        paddingVertical: 14,
+        marginTop: 20,
+        gap: 8,
+        borderWidth: 1,
+        borderColor: 'rgba(255, 59, 48, 0.2)',
+    },
+    deleteText: {
+        color: '#FF3B30',
+        fontSize: 14,
+        fontWeight: '700',
     },
 });

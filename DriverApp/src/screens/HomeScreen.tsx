@@ -232,7 +232,7 @@ const localStyles = StyleSheet.create({
 import { useDriverStore } from '../store/useDriverStore';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 
-export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTypes = false }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void; acceptAllTypes?: boolean }) {
+export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
   const { driverAccount: user, car, setCar, photoUrl, lastLocation } = useDriverStore();
@@ -249,7 +249,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   const sweepIndexRef = useRef(0);
   const sweepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { currentLocation, hasLocationPermission, locationPermissionDenied } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
+  const {
+    currentLocation,
+    hasLocationPermission,
+    locationPermissionDenied,
+    showLocationDisclosure,
+    handleAcceptLocationDisclosure,
+    handleDeclineLocationDisclosure,
+  } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
   const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
   const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
@@ -262,8 +269,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
 
   // ─── Demand zones (heatmap) ────────────────────────────────────────────────
   const [demandZones, setDemandZones] = useState<DemandZone[]>([]);
-  // Muestra preferencias del pasajero al aceptar el viaje
-  const [showPreferences, setShowPreferences] = useState(false);
 
   const {
     driverStatus,
@@ -287,7 +292,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
     car,
     setCar,
     earningsMultiplier,
-    vehicleTier: acceptAllTypes ? undefined : user?.vehicleTier,
+    vehicleTier: user?.vehicleTier,
     travelInfoDistance: travelInfo.distance,
     clearTravelInfo: () => setTravelInfo({}),
     driverLocation: currentLocation ?? null,
@@ -299,7 +304,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
     if (!activeOrder) {
       setChatOrderId(prev => (prev && !prev.startsWith('support-') ? null : prev));
       setIsCancelModalVisible(false);
-      setShowPreferences(false);
     }
   }, [activeOrder]);
 
@@ -419,13 +423,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
     if (!isOnline) return;
     getDemandZones(user?.city).then(setDemandZones).catch(() => { });
   }, [isOnline, user?.city]);
-
-  // Mostrar preferencias al aceptar una nueva orden
-  useEffect(() => {
-    if (activeOrder && driverStatus === 'PICKING_UP_CLIENT') {
-      setShowPreferences(true);
-    }
-  }, [activeOrder?.id, driverStatus]);
 
   // Sincronizar animaciones del botón GO con el estado online
   useEffect(() => {
@@ -695,8 +692,22 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   const handleOpenCancelModal = useCallback(() => {
     closeMainMenu();
     if (!activeOrder) return;
+    if (driverStatus === 'STARTED') {
+      Alert.alert(
+        'Viaje en curso',
+        'Cuando el pasajero ya va contigo, el viaje no se puede cancelar desde esta pantalla. Si hay un incidente, contacta a soporte o usa el centro de seguridad.',
+        [
+          { text: 'Entendido', style: 'cancel' },
+          {
+            text: 'Abrir soporte',
+            onPress: () => setChatOrderId(`support-${user?.userId}`),
+          },
+        ],
+      );
+      return;
+    }
     setIsCancelModalVisible(true);
-  }, [closeMainMenu, activeOrder]);
+  }, [closeMainMenu, activeOrder, driverStatus, user?.userId]);
 
   const handleConfirmCancel = useCallback(async (reason: string) => {
     setIsCancelModalVisible(false);
@@ -728,7 +739,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
   if (showRatingScreen && completedOrder) {
     return (
       <RatingScreen
-        riderName={completedOrder.passengerUsername ?? completedOrder.userId}
+        riderName={completedOrder.passengerUsername || 'Usuario'}
         onSubmit={(score, comment) => {
           // Enviar calificación en background sin bloquear la transición de pantalla
           updateOrderData({
@@ -910,14 +921,13 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
         )}
       </MapView>
 
-      {/* ── Preferencias del pasajero (floating card) ──────────────────── */}
-      {showPreferences && activeOrder && (
+      {activeOrder?.preferences?.length && driverStatus === 'PICKING_UP_CLIENT' ? (
         <PassengerPreferencesCard
-          preferences={activeOrder.preferences ?? ['quiet_ride']}
+          key={activeOrder.id}
+          preferences={activeOrder.preferences}
           passengerName={activeOrder.passengerUsername ?? undefined}
-          onDismiss={() => setShowPreferences(false)}
         />
-      )}
+      ) : null}
 
       <View style={styles.overlay} pointerEvents="box-none">
         {/* Capa de oscurecimiento del mapa para el estado REQUEST */}
@@ -944,7 +954,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
             accessibilityRole="button"
             accessibilityLabel="GPS desactivado o bloqueado. Presione aquí para abrir ajustes."
           >
-            <Icon name="navigate-outline" size={16} color="#FFFFFF" />
+            <Icon name="navigate-outline" size={16} color="#fbbf24" />
             <Text style={styles.gpsBlockedPillText}>
               {t('home.gpsBlockedBanner', 'GPS Bloqueado — Activar')}
             </Text>
@@ -1034,6 +1044,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
         visible={isCancelModalVisible}
         onConfirm={handleConfirmCancel}
         onDismiss={() => setIsCancelModalVisible(false)}
+        phase={driverStatus === 'ARRIVED' ? 'atPickup' : 'beforePickup'}
       />
 
       <Modal
@@ -1050,11 +1061,178 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, acceptAllTyp
           />
         )}
       </Modal>
+
+      {/* Prominent Location Disclosure Modal (Google Play Compliance) */}
+      <Modal
+        visible={showLocationDisclosure}
+        transparent
+        animationType="fade"
+      >
+        <View style={styles.disclosureOverlay}>
+          <View style={styles.disclosureCard}>
+            <View style={styles.disclosureIconContainer}>
+              <Icon name="location" size={36} color="#fbbf24" />
+            </View>
+            
+            <Text style={styles.disclosureTitle}>
+              Uso de tu ubicación
+            </Text>
+            
+            <Text style={styles.disclosureText}>
+              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> recopila datos de tu ubicación en tiempo real, incluso cuando la aplicación está cerrada o no está en uso, con el fin de:
+            </Text>
+
+            <View style={styles.disclosureList}>
+              <View style={styles.disclosureItem}>
+                <Icon name="car-outline" size={18} color="#fbbf24" />
+                <Text style={styles.disclosureItemText}>
+                  Asignar y sugerir viajes cerca de tu ubicación exacta.
+                </Text>
+              </View>
+              <View style={styles.disclosureItem}>
+                <Icon name="shield-checkmark-outline" size={18} color="#fbbf24" />
+                <Text style={styles.disclosureItemText}>
+                  Garantizar tu seguridad durante la ruta (soporte y alerta SOS).
+                </Text>
+              </View>
+              <View style={styles.disclosureItem}>
+                <Icon name="cash-outline" size={18} color="#fbbf24" />
+                <Text style={styles.disclosureItemText}>
+                  Calcular tarifas de viaje exactas basadas en la distancia recorrida.
+                </Text>
+              </View>
+            </View>
+
+            <Text style={styles.disclosureFooter}>
+              Puedes revocar este permiso en cualquier momento desde los ajustes del sistema.
+            </Text>
+
+            <View style={styles.disclosureBtnRow}>
+              <TouchableOpacity
+                style={[styles.disclosureBtn, styles.disclosureBtnAccept]}
+                onPress={handleAcceptLocationDisclosure}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.disclosureBtnAcceptText}>Permitir Acceso al GPS</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.disclosureBtn, styles.disclosureBtnDecline]}
+                onPress={handleDeclineLocationDisclosure}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.disclosureBtnDeclineText}>Quizás más tarde</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  disclosureOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+    zIndex: 9999,
+  },
+  disclosureCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 10,
+  },
+  disclosureIconContainer: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: 'rgba(251, 191, 36, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  disclosureTitle: {
+    color: '#1C1C1E',
+    fontSize: 20,
+    fontWeight: '800',
+    marginBottom: 12,
+    textAlign: 'center',
+    letterSpacing: -0.4,
+  },
+  disclosureText: {
+    color: '#636366',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  disclosureList: {
+    width: '100%',
+    gap: 12,
+    marginBottom: 20,
+    backgroundColor: '#F8F9FA',
+    padding: 16,
+    borderRadius: 16,
+  },
+  disclosureItem: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  disclosureItemText: {
+    flex: 1,
+    color: '#1C1C1E',
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  disclosureFooter: {
+    color: '#8E8E93',
+    fontSize: 11,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 16,
+  },
+  disclosureBtnRow: {
+    flexDirection: 'column',
+    width: '100%',
+    gap: 12,
+  },
+  disclosureBtn: {
+    width: '100%',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  disclosureBtnDecline: {
+    backgroundColor: '#F8F9FA',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  disclosureBtnDeclineText: {
+    color: '#64748B',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  disclosureBtnAccept: {
+    backgroundColor: '#1C1C1E',
+  },
+  disclosureBtnAcceptText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
   container: {
     flex: 1,
     backgroundColor: '#000',
@@ -1589,23 +1767,25 @@ const styles = StyleSheet.create({
   gpsBlockedPill: {
     position: 'absolute',
     alignSelf: 'center',
-    backgroundColor: '#dc2626', // Red-600
+    backgroundColor: '#1C1C1E',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 24,
     shadowColor: '#000',
     shadowOpacity: 0.3,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
     elevation: 8,
     zIndex: L.layer.float + 100,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.3)',
   },
   gpsBlockedPillText: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    color: '#fbbf24',
+    fontSize: 13,
     fontWeight: '700',
     letterSpacing: 0.2,
   },
