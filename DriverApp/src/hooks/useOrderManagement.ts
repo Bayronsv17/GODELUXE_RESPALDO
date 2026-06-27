@@ -15,8 +15,9 @@ import {
     subscribeToAllOrderUpdates,
     subscribeToCarUpdates,
     fetchAllOrdersByCar,
+    describeAppSyncError,
 } from '../services/amplifyDataService';
-import { transferTripEarnings } from '../services/walletService';
+import { settleWalletTrip } from '../services/walletService';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { isOrderCompatible } from '../constants/driverConstants';
@@ -24,6 +25,7 @@ import { Car, Order } from '../types';
 import { VehicleTier } from '../types/driver';
 import { useOrderStore } from '../store/useOrderStore';
 import { useChatStore } from '../store/useChatStore';
+import { useDriverStore } from '../store/useDriverStore';
 
 import { enterDrivingMode, exitDrivingMode } from '../services/dndService';
 import { APP_CONFIG } from '../config/appConfig';
@@ -41,14 +43,21 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 
 const isExplicitCashPaymentStatus = (paymentStatus?: string | null) => {
     const normalized = (paymentStatus ?? '').trim().toUpperCase();
-    return normalized === 'NO_PAYMENT_INTENT' || normalized === 'CASH' || normalized === 'CASH_CAPTURED';
+    return normalized === 'CASH' || normalized === 'CASH_CAPTURED';
+};
+
+const shouldCaptureAsCashOnCompletion = (paymentStatus?: string | null) => {
+    const normalized = (paymentStatus ?? '').trim().toUpperCase();
+    return isExplicitCashPaymentStatus(normalized) ||
+        normalized === '' ||
+        normalized === 'PAYMENT_PENDING' ||
+        normalized === 'NO_PAYMENT_INTENT';
 };
 
 const isCardLikePaymentStatus = (paymentStatus?: string | null) => {
     const normalized = (paymentStatus ?? '').trim().toUpperCase();
     return normalized === 'AUTHORIZED' ||
         normalized === 'PENDING_CAPTURE' ||
-        normalized === 'CAPTURED' ||
         normalized === 'SUCCEEDED' ||
         normalized === 'PROCESSING' ||
         normalized === 'REQUIRES_CAPTURE';
@@ -354,18 +363,27 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         }
 
         let currentCar = car;
+        let carRecoveryError: unknown = null;
+        const resolvedDriverId = driverId || useDriverStore.getState().driverAccount?.userId;
+
         // Si no hay coche en el estado, intentar recuperarlo de AWS antes de rendirse
-        if (!currentCar && driverId) {
+        if (!currentCar && resolvedDriverId) {
             try {
-                const cars = await listUserCars(driverId);
+                const cars = await listUserCars(resolvedDriverId);
                 if (cars && cars.length > 0) {
                     currentCar = cars[0];
                     setCar(currentCar);
-                } else {
-                    // Si realmente no existe, intentar crear uno con los datos del registro (Auto-Healing)
+                }
+            } catch (e) {
+                carRecoveryError = e;
+                console.warn('[useOrderManagement] Failed to list driver car', e);
+            }
+
+            if (!currentCar) {
+                try {
                     const created = await createDriverCar({
-                        userId: driverId,
-                        type: vehicleTier || 'LITE',
+                        userId: resolvedDriverId,
+                        type: vehicleTier || 'UberX',
                         isActive: false,
                         latitude: driverLocation?.latitude ?? 0,
                         longitude: driverLocation?.longitude ?? 0,
@@ -375,18 +393,32 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                         currentCar = created;
                         setCar(created);
                     }
+                } catch (e) {
+                    carRecoveryError = e;
+                    console.warn('[useOrderManagement] Failed to create driver car', e);
                 }
-            } catch (e) {
-                console.warn('[useOrderManagement] Failed to recover car', e);
             }
         }
 
         if (!currentCar) {
-            Alert.alert('Error de perfil', 'No pudimos encontrar ni crear un perfil para tu vehÃ­culo. Por favor, contacta a soporte.');
+            const reason = describeAppSyncError(carRecoveryError, 'driverId no disponible');
+            Alert.alert(
+                'Error de perfil',
+                `No pudimos encontrar ni crear un perfil para tu vehículo. Motivo: ${reason}`
+            );
             return;
         }
 
         const nextActive = !isOnline;
+        const driverAccount = useDriverStore.getState().driverAccount;
+        if (nextActive && driverAccount?.isBlocked) {
+            Alert.alert(
+                'Cuenta restringida',
+                'Regulariza tu balance pendiente para volver a recibir viajes.'
+            );
+            return;
+        }
+
         const previousCar = currentCar;
         const previousStatus = driverStatus;
 
@@ -399,7 +431,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             const updatedCar = await updateDriverCar({
                 id: currentCar.id,
                 isActive: nextActive,
-                userId: driverId // Asegura que el cliente pueda encontrar nuestro nombre
+                userId: resolvedDriverId // Asegura que el cliente pueda encontrar nuestro nombre
             }, { allowOfflineQueue: false });
 
             if (updatedCar) {
@@ -423,7 +455,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setCar(previousCar);
             setDriverStatus(previousStatus);
             if (!nextActive) stopGpsTimer();
-            Alert.alert('Error de conexiÃ³n', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexiÃ³n a internet e intÃ©ntalo de nuevo.');
+            Alert.alert('Error de conexión', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexión a internet e inténtalo de nuevo.');
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -496,8 +528,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             } else {
                 const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
                     isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
-                    ? 'No pudimos confirmar la aceptaciÃ³n del viaje con el servidor. El cliente todavÃ­a no ve este cambio. Revisa tu conexiÃ³n e intÃ©ntalo de nuevo.'
-                    : 'OcurriÃ³ un error al aceptar el viaje. IntÃ©ntalo nuevamente.';
+                    ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
+                    : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
                 Alert.alert('No se pudo aceptar el viaje', message);
             }
         } finally {
@@ -569,7 +601,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo actualizar el viaje',
-                'No logramos confirmar con el servidor que ya llegaste. El pasajero aÃºn no verÃ¡ ese cambio.'
+                'No logramos confirmar con el servidor que ya llegaste. El pasajero aún no verá ese cambio.'
             );
         }
     };
@@ -598,7 +630,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setDriverStatus(previousStatus);
             Alert.alert(
                 'No se pudo iniciar el viaje',
-                'No logramos confirmar con el servidor que el viaje comenzÃ³. El pasajero aÃºn no verÃ¡ ese cambio.'
+                'No logramos confirmar con el servidor que el viaje comenzó. El pasajero aún no verá ese cambio.'
             );
         }
     };
@@ -647,11 +679,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 activeOrder.paymentStatus,
             );
             const paymentIntentId = resolvedPayment.paymentIntentId;
+            const shouldSettleAsCash = !paymentIntentId && shouldCaptureAsCashOnCompletion(resolvedPayment.paymentStatus);
             const initialPaymentStatus = paymentIntentId
                 ? 'PENDING_CAPTURE'
                 : isCardLikePaymentStatus(resolvedPayment.paymentStatus)
                     ? resolvedPayment.paymentStatus
-                    : 'NO_PAYMENT_INTENT';
+                    : shouldSettleAsCash
+                        ? 'CASH_CAPTURED'
+                        : 'PAYMENT_PENDING';
             const orderForCompletion = resolvedPayment.latestOrder
                 ? { ...activeOrder, ...resolvedPayment.latestOrder, fareTotal: completedFare }
                 : activeOrder;
@@ -701,35 +736,31 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     const piId = paymentIntentId;
                         const amountCents = Math.round(completedFare * 100);
 
-                        capturePaymentIntent(piId, amountCents)
+                        capturePaymentIntent(piId, amountCents, completedId)
                             .then(async (result) => {
                                 let finalPaymentStatus = 'FAILED_CAPTURE';
                                 if (result.success) {
                                     finalPaymentStatus = 'SUCCEEDED';
-                                    // Transfer 80% to driver
+                                    // Registrar balance semanal. El depósito se procesa por job semanal.
                                     fetchAuthSession().then(session => {
                                         const driverToken = session.tokens?.idToken?.toString();
                                         if (driverToken) {
-                                            transferTripEarnings(driverToken, piId, completedId).then(transferResult => {
-                                                if (transferResult && (transferResult as any).success === false) {
-                                                    console.warn(`[useOrderManagement] FallÃ³ la transferencia al conductor: ${(transferResult as any).error}`);
-                                                    Alert.alert('Fallo en Transferencia', `Stripe no pudo transferir las ganancias. Error: ${(transferResult as any).error}`);
-                                                } else {
-                                                    Alert.alert('Pago Transferido', 'Tus ganancias han sido transferidas a tu cuenta Stripe.');
+                                            settleWalletTrip(driverToken, completedId).then(settlement => {
+                                                if (settlement.isBlocked) {
+                                                    Alert.alert('Cuenta restringida', 'Tu balance superó el límite permitido. Regulariza tu cuenta para volver a recibir viajes.');
                                                 }
                                             }).catch(err => {
-                                                console.error(`[useOrderManagement] Error ejecutando la transferencia:`, err);
-                                                Alert.alert('Error de Transferencia', err.message || 'La funciÃ³n lambda fallÃ³.');
+                                                console.error(`[useOrderManagement] Error registrando balance semanal:`, err);
                                             });
                                         }
-                                    }).catch(err => console.error("Error obteniendo sesiÃ³n para transfer", err));
+                                    }).catch(err => console.error("Error obteniendo sesión para transfer", err));
                                 } else {
                                     finalPaymentStatus = result.status || 'FAILED_CAPTURE';
-                                    console.warn(`[useOrderManagement] FallÃ³ la captura del pago en background: ${result.error}`);
+                                    console.warn(`[useOrderManagement] Falló la captura del pago en background: ${result.error}`);
 
                                     Alert.alert(
-                                        'Cobro AutomÃ¡tico Fallido',
-                                        'No fue posible procesar el cobro automÃ¡tico de este viaje con tarjeta. El viaje se completÃ³ pero el pago quedarÃ¡ bajo revisiÃ³n.\nMotivo: ' + (result.error || 'Desconocido'),
+                                        'Cobro Automático Fallido',
+                                        'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se completó pero el pago quedará bajo revisión.\nMotivo: ' + (result.error || 'Desconocido'),
                                         [{ text: 'Entendido' }]
                                     );
                                 }
@@ -745,7 +776,28 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                                 console.error('[useOrderManagement] Error en captura de Stripe en background:', captureErr);
                             });
                 }).catch(err => console.warn('Error completando orden antes de captura:', err));
+            } else if (shouldSettleAsCash) {
+                completePromise.then(() => {
+                    fetchAuthSession().then(session => {
+                        const driverToken = session.tokens?.idToken?.toString();
+                        if (!driverToken) return;
+
+                        settleWalletTrip(driverToken, completedId).then(settlement => {
+                            if (settlement.isBlocked) {
+                                setDriverStatus('OFFLINE');
+                                Alert.alert(
+                                    'Balance pendiente',
+                                    'Tu cuenta superó el límite permitido de comisiones en efectivo. Regulariza tu balance para volver a recibir viajes.',
+                                    [{ text: 'Entendido' }]
+                                );
+                            }
+                        }).catch(err => {
+                            console.error('[useOrderManagement] Error registrando balance de efectivo:', err);
+                        });
+                    }).catch(err => console.error('Error obteniendo sesión para balance cash', err));
+                }).catch(err => console.warn('Error completando orden antes de balance cash:', err));
             } else {
+                console.warn(`[useOrderManagement] Viaje ${completedId} completado sin metodo de pago resuelto; no se liquida balance todavia.`);
             }
 
             // Limpiar cachÃ© de chat del viaje finalizado
@@ -758,7 +810,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             console.warn('Error completing order', error);
             Alert.alert(
                 'No se pudo completar el viaje',
-                'No logramos cerrar el viaje en el servidor. No se aplicarÃ¡n cambios visibles al cliente hasta que se confirme la operaciÃ³n.'
+                'No logramos cerrar el viaje en el servidor. No se aplicarán cambios visibles al cliente hasta que se confirme la operación.'
             );
         }
     };
@@ -797,7 +849,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             console.warn('Error cancelling trip', error);
             Alert.alert(
                 'No se pudo cancelar el viaje',
-                'No logramos actualizar la cancelaciÃ³n en el servidor. El cliente todavÃ­a no verÃ¡ este cambio.'
+                'No logramos actualizar la cancelación en el servidor. El cliente todavía no verá este cambio.'
             );
         }
     };
@@ -903,11 +955,21 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const unsub = subscribeToCarUpdates(
             car.id,
             (updated) => {
+                const currentStatus = useOrderStore.getState().driverStatus;
+                const togglingAvailability = useOrderStore.getState().isTogglingAvailability;
+                if (!activeOrder && updated.isActive === true && currentStatus === 'OFFLINE' && !togglingAvailability) {
+                    setCar({ ...updated, isActive: false });
+                    void updateDriverCar({ id: updated.id, isActive: false }, { allowOfflineQueue: false }).catch((err) => {
+                        console.warn('[useOrderManagement] Ignorando disponibilidad remota al iniciar:', err);
+                    });
+                    return;
+                }
+
                 setCar(updated);
                 if (!activeOrder && updated.isActive !== undefined) {
                     const nextStatus = updated.isActive ? 'ONLINE' : 'OFFLINE';
                     // Solo actualizar si el estado es diferente para evitar parpadeos
-                    if (useOrderStore.getState().driverStatus !== nextStatus) {
+                    if (currentStatus !== nextStatus) {
                         setDriverStatus(nextStatus);
                     }
                 }

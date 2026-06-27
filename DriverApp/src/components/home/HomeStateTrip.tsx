@@ -193,7 +193,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         accessibilityRole="button"
         accessibilityLabel="Mi ubicación"
       >
-        <Icon name="navigate" size={20} color="#fbbf24" style={{ transform: [{ rotate: '45deg' }] }} />
+        <Icon name="navigate" size={20} color="#111111" style={{ transform: [{ rotate: '45deg' }] }} />
       </TouchableOpacity>
 
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
@@ -204,7 +204,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         accessibilityRole="button"
         accessibilityLabel="Centro de seguridad"
       >
-        <Icon name="shield-checkmark" size={22} color="#fbbf24" />
+        <Icon name="shield-checkmark" size={22} color="#111111" />
         {unreadSupportCount > 0 && (
           <View style={styles.badgeContainer}>
             <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
@@ -225,7 +225,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderLeft}>
                 <View style={styles.shieldIconBg}>
-                  <Icon name="shield-checkmark" size={24} color="#fbbf24" />
+                  <Icon name="shield-checkmark" size={24} color="#FFFFFF" />
                 </View>
                 <View>
                   <Text style={styles.modalTitle}>Centro de Seguridad</Text>
@@ -290,7 +290,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                 activeOpacity={0.8}
               >
                 <View style={[styles.optionIconBox, styles.supportIconBox]}>
-                  <Icon name="headset" size={22} color="#fbbf24" />
+                  <Icon name="headset" size={22} color="#FFFFFF" />
                   {unreadSupportCount > 0 && (
                     <View style={styles.innerBadgeContainer}>
                       <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
@@ -453,7 +453,7 @@ const styles = StyleSheet.create({
   },
   phasePill: {
     backgroundColor: 'rgba(255,255,255,0.14)',
-    color: '#fbbf24',
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '800',
     paddingHorizontal: 8,
@@ -644,12 +644,12 @@ const styles = StyleSheet.create({
     shadowColor: C.gold,
   },
   startButton: {
-    backgroundColor: '#34C759', // Green for starting
-    shadowColor: '#34C759',
+    backgroundColor: '#111111',
+    shadowColor: '#111111',
   },
   completeButton: {
-    backgroundColor: C.error,
-    shadowColor: C.error,
+    backgroundColor: '#111111',
+    shadowColor: '#111111',
   },
   buttonText: {
     color: 'white',
@@ -677,11 +677,11 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#fbbf24',
+    borderColor: '#E5E5EA',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -694,12 +694,12 @@ const styles = StyleSheet.create({
     right: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#111111',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -715,7 +715,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   yellowIconContainer: {
-    backgroundColor: '#fbbf24',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     width: 20,
     height: 20,
@@ -728,11 +728,11 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#fbbf24',
+    borderColor: '#E5E5EA',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,

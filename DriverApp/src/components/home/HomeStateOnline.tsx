@@ -36,33 +36,95 @@ const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
 // Borde giratorio 360° alrededor de la tarjeta
 const SpinningBorder: React.FC<{ width: number; height: number }> = ({ width, height }) => {
   const rotation = useRef(new Animated.Value(0)).current;
+  const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const loop = Animated.loop(
+    const spinLoop = Animated.loop(
       Animated.timing(rotation, {
         toValue: 1,
-        duration: 2800,
+        duration: 3200,
         easing: Easing.linear,
-        useNativeDriver: false,
+        useNativeDriver: true,
       })
     );
+    const pulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 1300,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 1300,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
 
-    loop.start();
+    spinLoop.start();
+    pulseLoop.start();
 
     return () => {
-      loop.stop();
+      spinLoop.stop();
+      pulseLoop.stop();
       rotation.stopAnimation();
+      pulse.stopAnimation();
     };
-  }, [rotation]);
+  }, [pulse, rotation]);
 
-  const rotate = rotation.interpolate({
+  const runnerWidth = 92;
+  const runnerHeight = 42;
+  const maxX = Math.max(width - runnerWidth - 10, 10);
+  const maxY = Math.max(height - runnerHeight - 8, 8);
+  const topX = rotation.interpolate({
+    inputRange: [0, 0.25],
+    outputRange: [10, maxX],
+    extrapolate: 'clamp',
+  });
+  const rightY = rotation.interpolate({
+    inputRange: [0.25, 0.5],
+    outputRange: [8, maxY],
+    extrapolate: 'clamp',
+  });
+  const bottomX = rotation.interpolate({
+    inputRange: [0.5, 0.75],
+    outputRange: [maxX, 10],
+    extrapolate: 'clamp',
+  });
+  const leftY = rotation.interpolate({
+    inputRange: [0.75, 1],
+    outputRange: [maxY, 8],
+    extrapolate: 'clamp',
+  });
+  const topOpacity = rotation.interpolate({
+    inputRange: [0, 0.24, 0.26, 1],
+    outputRange: [1, 1, 0, 0],
+    extrapolate: 'clamp',
+  });
+  const rightOpacity = rotation.interpolate({
+    inputRange: [0, 0.24, 0.26, 0.49, 0.51, 1],
+    outputRange: [0, 0, 1, 1, 0, 0],
+    extrapolate: 'clamp',
+  });
+  const bottomOpacity = rotation.interpolate({
+    inputRange: [0, 0.49, 0.51, 0.74, 0.76, 1],
+    outputRange: [0, 0, 1, 1, 0, 0],
+    extrapolate: 'clamp',
+  });
+  const leftOpacity = rotation.interpolate({
+    inputRange: [0, 0.74, 0.76, 1],
+    outputRange: [0, 0, 1, 1],
+    extrapolate: 'clamp',
+  });
+  const glowOpacity = pulse.interpolate({
     inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
+    outputRange: [0.22, 0.5],
   });
 
   // Tamaño del cuadrado que rota (diagonal del rectángulo para cubrir todas las esquinas)
-  const size = Math.sqrt(width * width + height * height) * 1.1;
-
   return (
     <View
       style={[
@@ -71,35 +133,45 @@ const SpinningBorder: React.FC<{ width: number; height: number }> = ({ width, he
       ]}
       pointerEvents="none"
     >
+      <Animated.View style={[styles.searchCardGlow, { opacity: glowOpacity }]} />
+      <Animated.View style={[styles.searchRunnerSoftHorizontal, { opacity: topOpacity, transform: [{ translateX: topX }] }]} />
+      <Animated.View style={[styles.searchRunnerHorizontal, { opacity: topOpacity, transform: [{ translateX: topX }] }]} />
+      <Animated.View style={[styles.searchRunnerSoftVertical, { opacity: rightOpacity, right: 0, transform: [{ translateY: rightY }] }]} />
+      <Animated.View style={[styles.searchRunnerVertical, { opacity: rightOpacity, right: 0, transform: [{ translateY: rightY }] }]} />
+      <Animated.View style={[styles.searchRunnerSoftHorizontal, { opacity: bottomOpacity, bottom: 0, transform: [{ translateX: bottomX }] }]} />
+      <Animated.View style={[styles.searchRunnerHorizontal, { opacity: bottomOpacity, bottom: 0, transform: [{ translateX: bottomX }] }]} />
+      <Animated.View style={[styles.searchRunnerSoftVertical, { opacity: leftOpacity, left: 0, transform: [{ translateY: leftY }] }]} />
+      <Animated.View style={[styles.searchRunnerVertical, { opacity: leftOpacity, left: 0, transform: [{ translateY: leftY }] }]} />
       {/* Capa interior que oculta el centro, dejando solo el borde visible */}
       <Animated.View
         style={[
+          styles.searchNeonRunner,
           {
             position: 'absolute',
-            width: size,
-            height: size,
-            left: (width - size) / 2,
-            top: (height - size) / 2,
-            borderRadius: size / 2,
-            transform: [{ rotate }],
+            width: 82,
+            height: 5,
+            left: 0,
+            top: 0,
+            opacity: 0,
+            borderRadius: 999,
+            transform: [{ translateX: topX }],
             // Gradiente simulado: mitad dorada, mitad transparente
-            backgroundColor: 'transparent',
-            borderWidth: size / 2,
-            borderTopColor: '#ffffff',
-            borderRightColor: '#fbbf24',
+            backgroundColor: '#F6D365',
+            borderWidth: 0,
+            borderTopColor: '#F6D365',
+            borderRightColor: '#F6D365',
             borderBottomColor: 'transparent',
             borderLeftColor: 'transparent',
           },
         ]}
       />
       {/* Capa de máscara interior para dejar solo el borde del card */}
-      <View
+      <Animated.View
         style={[
-          StyleSheet.absoluteFillObject,
+          styles.searchNeonRunnerSoft,
           {
-            margin: 2.5,
-            borderRadius: 19,
-            backgroundColor: '#0f172a',
+            opacity: 0,
+            transform: [{ translateX: topX }],
           },
         ]}
       />
@@ -309,7 +381,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
         accessibilityRole="button"
         accessibilityLabel="Centro de seguridad"
       >
-        <Icon name="shield-checkmark" size={22} color="#fbbf24" />
+        <Icon name="shield-checkmark" size={22} color="#111111" />
         {unreadSupportCount > 0 && (
           <View style={styles.badgeContainer}>
             <Text style={styles.badgeText}>{unreadSupportCount}</Text>
@@ -384,7 +456,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderLeft}>
                 <View style={styles.shieldIconBg}>
-                  <Icon name="shield-checkmark" size={24} color="#fbbf24" />
+                  <Icon name="shield-checkmark" size={24} color="#FFFFFF" />
                 </View>
                 <View>
                   <Text style={styles.modalTitle}>Centro de Seguridad</Text>
@@ -431,7 +503,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
                 activeOpacity={0.8}
               >
                 <View style={[styles.optionIconBox, styles.supportIconBox]}>
-                  <Icon name="headset" size={22} color="#fbbf24" />
+                  <Icon name="headset" size={22} color="#FFFFFF" />
                   {unreadSupportCount > 0 && (
                     <View style={styles.innerBadgeContainer}>
                       <Text style={styles.badgeText}>{unreadSupportCount}</Text>
@@ -516,12 +588,12 @@ const styles = StyleSheet.create({
     right: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#111111',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -537,7 +609,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   yellowIconContainer: {
-    backgroundColor: '#fbbf24',
+    backgroundColor: '#FFFFFF',
     borderRadius: 10,
     width: 20,
     height: 20,
@@ -545,7 +617,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   darkStatusCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     borderRadius: 19,
     paddingHorizontal: 20,
     paddingVertical: 20,
@@ -560,6 +632,85 @@ const styles = StyleSheet.create({
     padding: 2.5,
     overflow: 'hidden',
     position: 'relative',
+    backgroundColor: '#CFAE3E',
+    shadowColor: '#F6D365',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.28,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  searchCardGlow: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#F6D365',
+    backgroundColor: '#CFAE3E',
+  },
+  searchNeonRunner: {
+    position: 'absolute',
+    width: 82,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    shadowColor: '#F6D365',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+  searchNeonRunnerSoft: {
+    position: 'absolute',
+    width: 112,
+    height: 13,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    opacity: 0.28,
+  },
+  searchRunnerHorizontal: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 92,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    shadowColor: '#F6D365',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  searchRunnerSoftHorizontal: {
+    position: 'absolute',
+    top: -4,
+    left: 0,
+    width: 118,
+    height: 14,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    opacity: 0.24,
+  },
+  searchRunnerVertical: {
+    position: 'absolute',
+    top: 0,
+    width: 5,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    shadowColor: '#F6D365',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 1,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  searchRunnerSoftVertical: {
+    position: 'absolute',
+    top: 0,
+    width: 14,
+    height: 64,
+    borderRadius: 999,
+    backgroundColor: '#F6D365',
+    opacity: 0.24,
   },
   darkCardDecorCircle: {
     position: 'absolute',
@@ -580,7 +731,7 @@ const styles = StyleSheet.create({
   darkCardBrand: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#fbbf24',
+    color: '#FFFFFF',
     letterSpacing: 0.6,
   },
   darkCardTitle: {
@@ -626,11 +777,11 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 23,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#fbbf24',
+    borderColor: '#E5E5EA',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -744,7 +895,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   disconnectButton: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     width: '100%',
     height: 48,
     borderRadius: 14,
@@ -752,7 +903,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 6,
-    shadowColor: '#0f172a',
+    shadowColor: '#111111',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
@@ -949,13 +1100,13 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 3,
-    backgroundColor: 'rgba(251, 191, 36, 0.05)',
+    backgroundColor: '#F4F4F5',
     overflow: 'hidden',
   },
   loaderBar: {
     width: 80,
     height: '100%',
-    backgroundColor: '#fbbf24',
+    backgroundColor: '#111111',
   },
   dotContainer: {
     width: 8,

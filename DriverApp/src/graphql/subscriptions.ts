@@ -130,6 +130,9 @@ export const onProviderStripeUpdated = /* GraphQL */ `
       stripeDetailsSubmitted
       stripeExternalAccountLast4
       stripeOnboardingCompletedAt
+      isBlocked
+      blockedReason
+      blockedAt
     }
   }
 `;

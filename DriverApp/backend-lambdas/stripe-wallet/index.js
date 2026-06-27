@@ -1,13 +1,18 @@
 ﻿const crypto = require('crypto');
 const https = require('https');
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
+const { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
 
 const dbClient = new DynamoDBClient({ region: "us-east-1" });
 const docClient = DynamoDBDocumentClient.from(dbClient);
 const TABLE_NAME = process.env.API_GODELUXE_PROVIDERTABLE_NAME || "Provider-ighbnatywjdc3jucff2n4suz7u-dev";
 const ORDER_TABLE_NAME = process.env.API_GODELUXE_ORDERTABLE_NAME || "Order-ighbnatywjdc3jucff2n4suz7u-dev";
 const CAR_TABLE_NAME = process.env.API_GODELUXE_CARTABLE_NAME || "Car-ighbnatywjdc3jucff2n4suz7u-dev";
+const DRIVER_BALANCE_TABLE_NAME = process.env.API_GODELUXE_DRIVERBALANCETABLE_NAME || "DriverBalance-ighbnatywjdc3jucff2n4suz7u-dev";
+const DRIVER_BALANCE_MOVEMENT_TABLE_NAME = process.env.API_GODELUXE_DRIVERBALANCEMOVEMENTTABLE_NAME || "DriverBalanceMovement-ighbnatywjdc3jucff2n4suz7u-dev";
+const PAYOUT_TABLE_NAME = process.env.API_GODELUXE_PAYOUTTABLE_NAME || "Payout-ighbnatywjdc3jucff2n4suz7u-dev";
+const PLATFORM_FEE_BPS = Math.max(0, Math.min(10000, Number.parseInt(process.env.PLATFORM_FEE_BPS || '1200', 10) || 1200));
+const DRIVER_DEBT_LIMIT_CENTS = Number.parseInt(process.env.DRIVER_DEBT_LIMIT_CENTS || '-100000', 10) || -100000;
 
 
 // Resolver de SSM de AWS Amplify (para extraer secretos en producciÃ³n)
@@ -54,7 +59,21 @@ const Y = async (url, options) => {
             res.on('data', (chunk) => { data += chunk; });
             res.on('end', () => {
                 if (res.statusCode < 200 || res.statusCode >= 300) {
-                    reject(new Error(data || `Stripe request failed with status: ${res.statusCode}`));
+                    let message = data || `Stripe request failed with status: ${res.statusCode}`;
+                    let stripeCode;
+                    let stripeType;
+                    try {
+                        const parsed = JSON.parse(data || '{}');
+                        message = parsed.error?.message || parsed.message || message;
+                        stripeCode = parsed.error?.code;
+                        stripeType = parsed.error?.type;
+                    } catch (e) {}
+
+                    const err = new Error(message);
+                    err.statusCode = res.statusCode;
+                    err.stripeCode = stripeCode;
+                    err.stripeType = stripeType;
+                    reject(err);
                 } else {
                     try {
                         resolve(JSON.parse(data));
@@ -128,6 +147,37 @@ const getOrderById = async (orderId) => {
     return result.Item || null;
 };
 
+const updateOrderPaymentState = async ({ orderId, paymentIntentId, paymentStatus }) => {
+    if (!orderId) return null;
+
+    const expressionNames = {};
+    const expressionValues = {};
+    const setParts = [];
+
+    if (paymentIntentId) {
+        setParts.push('paymentIntentId = :paymentIntentId');
+        expressionValues[':paymentIntentId'] = paymentIntentId;
+    }
+
+    if (paymentStatus) {
+        setParts.push('paymentStatus = :paymentStatus');
+        expressionValues[':paymentStatus'] = paymentStatus;
+    }
+
+    if (setParts.length === 0) return null;
+
+    const result = await docClient.send(new UpdateCommand({
+        TableName: ORDER_TABLE_NAME,
+        Key: { id: orderId },
+        UpdateExpression: `SET ${setParts.join(', ')}`,
+        ExpressionAttributeNames: Object.keys(expressionNames).length ? expressionNames : undefined,
+        ExpressionAttributeValues: expressionValues,
+        ReturnValues: 'ALL_NEW'
+    }));
+
+    return result.Attributes || null;
+};
+
 const getCarById = async (carId) => {
     if (!carId) return null;
 
@@ -163,6 +213,360 @@ const getDriverSubFromOrder = async (orderId) => {
     return car.userId;
 };
 
+const toCents = (amount) => Math.round((Number(amount) || 0) * 100);
+
+const getWeekStart = (date = new Date()) => {
+    const d = new Date(date);
+    const day = d.getUTCDay();
+    const diff = (day + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - diff);
+    d.setUTCHours(0, 0, 0, 0);
+    return d.toISOString();
+};
+
+const getBalanceId = (providerUserId, weekStart = getWeekStart()) => `${providerUserId}#${weekStart.slice(0, 10)}`;
+
+const getDriverBalance = async (providerUserId, weekStart = getWeekStart()) => {
+    const id = getBalanceId(providerUserId, weekStart);
+    const result = await docClient.send(new GetCommand({
+        TableName: DRIVER_BALANCE_TABLE_NAME,
+        Key: { id }
+    }));
+
+    return result.Item || {
+        id,
+        providerUserId,
+        weekStart,
+        saldoTarjetaCents: 0,
+        comisionEfectivoPendienteCents: 0,
+        balanceGeneralCents: 0,
+        isBlocked: false,
+        lastMovementAt: null
+    };
+};
+
+const resolvePaymentMethod = (order) => {
+    if (order.paymentIntentId) return 'CARD';
+    const provider = String(order.paymentProvider || '').trim().toUpperCase();
+    if (provider === 'CASH') return 'CASH';
+
+    const status = String(order.paymentStatus || '').trim().toUpperCase();
+    if (['CASH', 'CASH_CAPTURED'].includes(status)) {
+        return 'CASH';
+    }
+    if (provider === 'STRIPE' && ['AUTHORIZED', 'PENDING_CAPTURE', 'CAPTURED', 'SUCCEEDED', 'PROCESSING', 'REQUIRES_CAPTURE'].includes(status)) {
+        return 'CARD';
+    }
+    if (['AUTHORIZED', 'PENDING_CAPTURE', 'CAPTURED', 'SUCCEEDED', 'PROCESSING', 'REQUIRES_CAPTURE'].includes(status)) {
+        return 'CARD';
+    }
+    return null;
+};
+
+const buildBalanceMovement = ({ providerUserId, order, paymentMethod }) => {
+    const grossCents = toCents(order.fareTotal);
+    const platformFeeCents = Math.round((grossCents * PLATFORM_FEE_BPS) / 10000);
+    const netCents = Math.max(0, grossCents - platformFeeCents);
+    const weekStart = getWeekStart(order.createdAt ? new Date(order.createdAt) : new Date());
+    const balanceId = getBalanceId(providerUserId, weekStart);
+    const isCard = paymentMethod === 'CARD';
+    const occurredAt = new Date().toISOString();
+
+    return {
+        id: `settle:${order.id}`,
+        providerUserId,
+        balanceId,
+        orderId: order.id,
+        movementType: 'TRIP_SETTLED',
+        paymentMethod,
+        grossCents,
+        platformFeeCents,
+        netCents,
+        saldoTarjetaDeltaCents: isCard ? netCents : 0,
+        comisionEfectivoDeltaCents: isCard ? 0 : platformFeeCents,
+        balanceGeneralDeltaCents: isCard ? netCents : -platformFeeCents,
+        idempotencyKey: `settle:${order.id}`,
+        currency: (order.currency || 'MXN').toUpperCase(),
+        occurredAt,
+        createdAt: occurredAt,
+        weekStart,
+    };
+};
+
+const findMovementByIdempotencyKey = async (idempotencyKey) => {
+    const result = await docClient.send(new QueryCommand({
+        TableName: DRIVER_BALANCE_MOVEMENT_TABLE_NAME,
+        IndexName: 'byIdempotencyKey',
+        KeyConditionExpression: 'idempotencyKey = :idempotencyKey',
+        ExpressionAttributeValues: {
+            ':idempotencyKey': idempotencyKey
+        },
+        Limit: 1
+    }));
+
+    return result.Items?.[0] || null;
+};
+
+const blockDriverForDebtIfNeeded = async ({ providerUserId, carId, balance, paymentMethod }) => {
+    const shouldBlock = paymentMethod === 'CASH' && balance.balanceGeneralCents <= DRIVER_DEBT_LIMIT_CENTS;
+    if (!shouldBlock) return false;
+
+    const provider = await getProviderByUserId(providerUserId);
+    const now = new Date().toISOString();
+
+    if (provider?.id) {
+        await docClient.send(new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { id: provider.id },
+            UpdateExpression: 'SET isBlocked = :blocked, blockedReason = :reason, blockedAt = :blockedAt',
+            ExpressionAttributeValues: {
+                ':blocked': true,
+                ':reason': 'DEBT_LIMIT_EXCEEDED',
+                ':blockedAt': now
+            }
+        }));
+    }
+
+    if (carId) {
+        await docClient.send(new UpdateCommand({
+            TableName: CAR_TABLE_NAME,
+            Key: { id: carId },
+            UpdateExpression: 'SET isActive = :inactive',
+            ExpressionAttributeValues: {
+                ':inactive': false
+            }
+        }));
+    }
+
+    await docClient.send(new UpdateCommand({
+        TableName: DRIVER_BALANCE_TABLE_NAME,
+        Key: { id: balance.id },
+        UpdateExpression: 'SET isBlocked = :blocked',
+        ExpressionAttributeValues: {
+            ':blocked': true
+        }
+    }));
+
+    return true;
+};
+
+const settleTripFinancials = async ({ providerUserId, order }) => {
+    if (!order?.id) {
+        const err = new Error('orderId invalido');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const paymentMethod = resolvePaymentMethod(order);
+    if (!paymentMethod) {
+        const err = new Error('Metodo de pago aun no resuelto para liquidar el viaje');
+        err.statusCode = 409;
+        err.code = 'PAYMENT_METHOD_NOT_RESOLVED';
+        throw err;
+    }
+
+    const movement = buildBalanceMovement({ providerUserId, order, paymentMethod });
+    const existing = await findMovementByIdempotencyKey(movement.idempotencyKey);
+    if (existing) {
+        const balance = await getDriverBalance(providerUserId, existing.weekStart || movement.weekStart);
+        return { balance, movement: existing, isBlocked: Boolean(balance.isBlocked), alreadySettled: true };
+    }
+
+    try {
+        await docClient.send(new TransactWriteCommand({
+            TransactItems: [
+                {
+                    Update: {
+                        TableName: DRIVER_BALANCE_TABLE_NAME,
+                        Key: { id: movement.balanceId },
+                        UpdateExpression: [
+                            'SET providerUserId = :providerUserId',
+                            'weekStart = :weekStart',
+                            'saldoTarjetaCents = if_not_exists(saldoTarjetaCents, :zero) + :saldoDelta',
+                            'comisionEfectivoPendienteCents = if_not_exists(comisionEfectivoPendienteCents, :zero) + :cashFeeDelta',
+                            'balanceGeneralCents = if_not_exists(balanceGeneralCents, :zero) + :balanceDelta',
+                            'isBlocked = if_not_exists(isBlocked, :notBlocked)',
+                            'lastMovementAt = :lastMovementAt'
+                        ].join(', '),
+                        ExpressionAttributeValues: {
+                            ':providerUserId': providerUserId,
+                            ':weekStart': movement.weekStart,
+                            ':zero': 0,
+                            ':saldoDelta': movement.saldoTarjetaDeltaCents,
+                            ':cashFeeDelta': movement.comisionEfectivoDeltaCents,
+                            ':balanceDelta': movement.balanceGeneralDeltaCents,
+                            ':notBlocked': false,
+                            ':lastMovementAt': movement.occurredAt,
+                        }
+                    }
+                },
+                {
+                    Put: {
+                        TableName: DRIVER_BALANCE_MOVEMENT_TABLE_NAME,
+                        Item: movement,
+                        ConditionExpression: 'attribute_not_exists(id)'
+                    }
+                }
+            ]
+        }));
+    } catch (err) {
+        if (err.name === 'TransactionCanceledException') {
+            const duplicated = await findMovementByIdempotencyKey(movement.idempotencyKey);
+            if (duplicated) {
+                const balance = await getDriverBalance(providerUserId, duplicated.weekStart || movement.weekStart);
+                return { balance, movement: duplicated, isBlocked: Boolean(balance.isBlocked), alreadySettled: true };
+            }
+        }
+        throw err;
+    }
+
+    const balance = await getDriverBalance(providerUserId, movement.weekStart);
+    const isBlocked = await blockDriverForDebtIfNeeded({
+        providerUserId,
+        carId: order.carId,
+        balance,
+        paymentMethod
+    });
+
+    return {
+        balance: isBlocked ? { ...balance, isBlocked: true } : balance,
+        movement,
+        isBlocked
+    };
+};
+
+const transferWeeklyBalance = async ({ provider, balance }) => {
+    if (!provider?.stripeAccountId) {
+        throw new Error('Provider sin cuenta Stripe Connect');
+    }
+
+    const amountCents = balance.saldoTarjetaCents || 0;
+    if (amountCents <= 0) {
+        return null;
+    }
+
+    const params = new URLSearchParams();
+    params.set('amount', String(amountCents));
+    params.set('currency', 'mxn');
+    params.set('destination', provider.stripeAccountId);
+    params.set('metadata[providerUserId]', balance.providerUserId);
+    params.set('metadata[balanceId]', balance.id);
+    params.set('metadata[weekStart]', balance.weekStart);
+    params.set('metadata[payoutType]', 'weekly_driver_balance');
+
+    return Y('https://api.stripe.com/v1/transfers', {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${stripeSecretKey}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Stripe-Version': stripeApiVersion,
+            'Idempotency-Key': `weekly-balance:${balance.id}:${amountCents}`
+        },
+        body: params
+    });
+};
+
+const resetPaidWeeklyBalance = async ({ provider, balance, transfer }) => {
+    const now = new Date().toISOString();
+    const movement = {
+        id: `weekly-payout:${balance.id}:${transfer.id}`,
+        providerUserId: balance.providerUserId,
+        balanceId: balance.id,
+        weekStart: balance.weekStart,
+        orderId: null,
+        movementType: 'WEEKLY_PAYOUT_RESET',
+        paymentMethod: 'PAYOUT',
+        grossCents: balance.saldoTarjetaCents,
+        platformFeeCents: 0,
+        netCents: balance.saldoTarjetaCents,
+        saldoTarjetaDeltaCents: -balance.saldoTarjetaCents,
+        comisionEfectivoDeltaCents: 0,
+        balanceGeneralDeltaCents: -balance.saldoTarjetaCents,
+        idempotencyKey: `weekly-payout:${balance.id}:${transfer.id}`,
+        currency: 'MXN',
+        occurredAt: now,
+        createdAt: now
+    };
+
+    await docClient.send(new TransactWriteCommand({
+        TransactItems: [
+            {
+                Put: {
+                    TableName: PAYOUT_TABLE_NAME,
+                    Item: {
+                        id: `payout:${transfer.id}`,
+                        providerUserId: balance.providerUserId,
+                        transferId: transfer.id,
+                        destinationAccountId: provider.stripeAccountId,
+                        amountCents: balance.saldoTarjetaCents,
+                        currency: 'MXN',
+                        status: 'PENDING',
+                        scheduledAt: now,
+                    },
+                    ConditionExpression: 'attribute_not_exists(id)'
+                }
+            },
+            {
+                Put: {
+                    TableName: DRIVER_BALANCE_MOVEMENT_TABLE_NAME,
+                    Item: movement,
+                    ConditionExpression: 'attribute_not_exists(id)'
+                }
+            },
+            {
+                Update: {
+                    TableName: DRIVER_BALANCE_TABLE_NAME,
+                    Key: { id: balance.id },
+                    UpdateExpression: 'SET saldoTarjetaCents = :zero, balanceGeneralCents = balanceGeneralCents - :paid, lastMovementAt = :now',
+                    ExpressionAttributeValues: {
+                        ':zero': 0,
+                        ':paid': balance.saldoTarjetaCents,
+                        ':now': now,
+                    }
+                }
+            }
+        ]
+    }));
+
+    return movement;
+};
+
+const processWeeklyPayouts = async () => {
+    const result = await docClient.send(new ScanCommand({
+        TableName: DRIVER_BALANCE_TABLE_NAME,
+        FilterExpression: 'saldoTarjetaCents > :zero',
+        ExpressionAttributeValues: {
+            ':zero': 0
+        }
+    }));
+
+    let success = 0;
+    let failed = 0;
+    let totalCents = 0;
+
+    for (const balance of result.Items || []) {
+        try {
+            const provider = await getProviderByUserId(balance.providerUserId);
+            if (!provider?.stripeAccountId) {
+                console.warn(`[WeeklyPayout] Provider ${balance.providerUserId} sin Stripe Connect.`);
+                continue;
+            }
+
+            const transfer = await transferWeeklyBalance({ provider, balance });
+            if (!transfer?.id) continue;
+
+            await resetPaidWeeklyBalance({ provider, balance, transfer });
+            success += 1;
+            totalCents += balance.saldoTarjetaCents || 0;
+        } catch (err) {
+            failed += 1;
+            console.error(`[WeeklyPayout] Error en balance ${balance.id}:`, err);
+        }
+    }
+
+    return { success, failed, totalCents };
+};
+
 const getStripePaymentIntent = async (paymentIntentId) => {
     return Y(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`, {
         method: 'GET',
@@ -173,122 +577,15 @@ const getStripePaymentIntent = async (paymentIntentId) => {
     });
 };
 
-const getStripeTransfer = async (transferId) => {
-    return Y(`https://api.stripe.com/v1/transfers/${encodeURIComponent(transferId)}`, {
-        method: 'GET',
-        headers: {
-            Authorization: `Bearer ${stripeSecretKey}`,
-            'Stripe-Version': stripeApiVersion
-        }
-    });
-};
-
-const markPaymentIntentWithTransfer = async (paymentIntentId, transfer, orderId) => {
-    const params = new URLSearchParams();
-    params.set('metadata[driverTransferId]', transfer.id);
-    params.set('metadata[driverTransferAmountCents]', String(transfer.amount));
-    params.set('metadata[driverTransferCurrency]', transfer.currency || 'mxn');
-    if (orderId) params.set('metadata[orderId]', String(orderId));
-
-    return Y(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${stripeSecretKey}`,
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Stripe-Version': stripeApiVersion
-        },
-        body: params
-    });
-};
-
-const ensureDriverTransfer = async ({ driverSub, paymentIntentId, orderId }) => {
-    if (!paymentIntentId) {
-        throw new Error('paymentIntentId es requerido');
-    }
-
-    const accountId = await getStripeAccountIdFromDB(driverSub);
-    if (!accountId) {
-        const err = new Error('El conductor no tiene cuenta Stripe vinculada. Completa el onboarding primero.');
-        err.statusCode = 400;
-        throw err;
-    }
-
-    const pi = await getStripePaymentIntent(paymentIntentId);
-
-    if (pi.status !== 'succeeded') {
-        const err = new Error(`El PaymentIntent tiene status "${pi.status}". Solo se puede transferir si fue capturado (succeeded).`);
-        err.statusCode = 400;
-        throw err;
-    }
-
-    const existingTransferId = pi.metadata?.driverTransferId;
-    if (existingTransferId) {
-        const existingTransfer = await getStripeTransfer(existingTransferId);
-        console.info(`[Transfer] Ya existia transfer para PI ${paymentIntentId}. transferId=${existingTransfer.id}`);
-        return {
-            transferId: existingTransfer.id,
-            amountCents: existingTransfer.amount,
-            currency: (existingTransfer.currency || 'mxn').toUpperCase(),
-            destination: existingTransfer.destination,
-            status: 'ALREADY_TRANSFERRED'
-        };
-    }
-
-    const chargeId = pi.latest_charge;
-    if (!chargeId) {
-        const err = new Error('El PaymentIntent no tiene charge asociado.');
-        err.statusCode = 400;
-        throw err;
-    }
-
-    const grossCents = pi.amount_received || pi.amount;
-    const driverCents = Math.round(grossCents * 0.80);
-
-    console.info(`[Transfer] gross=${grossCents} | driver(80%)=${driverCents} | dest=${accountId} | chargeId=${chargeId}`);
-
-    const transferParams = new URLSearchParams();
-    transferParams.set('amount', String(driverCents));
-    transferParams.set('currency', pi.currency || 'mxn');
-    transferParams.set('destination', accountId);
-    transferParams.set('source_transaction', chargeId);
-    transferParams.set('transfer_group', orderId ? `order_${orderId}` : `pi_${paymentIntentId}`);
-    transferParams.set('metadata[paymentIntentId]', paymentIntentId);
-    transferParams.set('metadata[driverSub]', driverSub);
-    if (orderId) transferParams.set('metadata[orderId]', String(orderId));
-
-    const transfer = await Y('https://api.stripe.com/v1/transfers', {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${stripeSecretKey}`,
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'Stripe-Version': stripeApiVersion,
-            'Idempotency-Key': `transfer:${paymentIntentId}:${driverSub}`
-        },
-        body: transferParams
-    });
-
-    await markPaymentIntentWithTransfer(paymentIntentId, transfer, orderId);
-
-    console.info(`[Transfer] Completado. transferId=${transfer.id} | amount=${transfer.amount} ${transfer.currency}`);
-
-    return {
-        transferId: transfer.id,
-        amountCents: transfer.amount,
-        currency: (transfer.currency || 'mxn').toUpperCase(),
-        destination: transfer.destination,
-        status: 'TRANSFERRED'
-    };
-};
-
-const ensureDriverTransferForOrder = async ({ paymentIntentId, orderId }) => {
-    if (!orderId) {
-        const err = new Error('orderId es requerido para reconciliar sin token de conductor');
-        err.statusCode = 400;
-        throw err;
-    }
-
-    const driverSub = await getDriverSubFromOrder(orderId);
-    return ensureDriverTransfer({ driverSub, paymentIntentId, orderId });
+const toOrderPaymentStatus = (stripeStatus) => {
+    const status = String(stripeStatus || '').toLowerCase();
+    if (status === 'requires_capture') return 'PENDING_CAPTURE';
+    if (status === 'succeeded') return 'SUCCEEDED';
+    if (status === 'processing') return 'PROCESSING';
+    if (status === 'requires_payment_method') return 'REQUIRES_PAYMENT_METHOD';
+    if (status === 'requires_confirmation') return 'PAYMENT_PENDING';
+    if (status === 'canceled') return 'FAILED_CAPTURE';
+    return 'PAYMENT_PENDING';
 };
 
 const getRawBody = (event) => {
@@ -350,7 +647,15 @@ const handleStripeWebhook = async (event) => {
 
     console.info(`[Stripe Webhook] Evento recibido: ${stripeEvent.type}`);
 
-    if (stripeEvent.type !== 'payment_intent.succeeded' && stripeEvent.type !== 'charge.succeeded') {
+    const supportedEvents = new Set([
+        'payment_intent.amount_capturable_updated',
+        'payment_intent.canceled',
+        'payment_intent.payment_failed',
+        'payment_intent.succeeded',
+        'charge.succeeded'
+    ]);
+
+    if (!supportedEvents.has(stripeEvent.type)) {
         return c(200, { received: true, ignored: stripeEvent.type });
     }
 
@@ -359,6 +664,9 @@ const handleStripeWebhook = async (event) => {
 
     const object = stripeEvent.data?.object || {};
     if (stripeEvent.type === 'payment_intent.succeeded') {
+        paymentIntentId = object.id;
+        orderId = object.metadata?.orderId;
+    } else if (stripeEvent.type === 'payment_intent.amount_capturable_updated' || stripeEvent.type === 'payment_intent.payment_failed' || stripeEvent.type === 'payment_intent.canceled') {
         paymentIntentId = object.id;
         orderId = object.metadata?.orderId;
     } else if (stripeEvent.type === 'charge.succeeded') {
@@ -383,14 +691,31 @@ const handleStripeWebhook = async (event) => {
         return c(200, { received: true, skipped: 'NO_ORDER_ID', paymentIntentId });
     }
 
-    const transferResult = await ensureDriverTransferForOrder({ paymentIntentId, orderId });
-    console.info(`[Stripe Webhook] Transfer asegurado para orden ${orderId}: ${transferResult.transferId}`);
+    const paymentStatus = stripeEvent.type === 'charge.succeeded'
+        ? 'SUCCEEDED'
+        : toOrderPaymentStatus(object.status);
+
+    await updateOrderPaymentState({ orderId, paymentIntentId, paymentStatus });
+
+    if (stripeEvent.type !== 'payment_intent.succeeded' && stripeEvent.type !== 'charge.succeeded') {
+        return c(200, {
+            received: true,
+            paymentIntentId,
+            orderId,
+            paymentStatus
+        });
+    }
+
+    const driverSub = await getDriverSubFromOrder(orderId);
+    const order = await getOrderById(orderId);
+    const settlement = order ? await settleTripFinancials({ providerUserId: driverSub, order }) : null;
+    console.info(`[Stripe Webhook] Balance semanal asegurado para orden ${orderId}: ${settlement?.movement?.id || 'NO_ORDER'}`);
 
     return c(200, {
         received: true,
         paymentIntentId,
         orderId,
-        transfer: transferResult
+        settlement
     });
 };
 
@@ -409,16 +734,22 @@ const saveStripeAccountIdToDB = async (driverId, accountId) => {
 
         const provider = result.Items?.[0];
         if (!provider || !provider.id) {
-            throw new Error(`No se encontrÃ³ registro del proveedor para el userId ${driverId}`);
+            const err = new Error('No se encontro el perfil de conductor en pagos. Completa o verifica tu registro de conductor antes de vincular la cuenta bancaria.');
+            err.statusCode = 404;
+            throw err;
         }
 
         // Actualizamos usando su ID principal
         await docClient.send(new UpdateCommand({
             TableName: TABLE_NAME,
             Key: { id: provider.id },
-            UpdateExpression: "SET stripeAccountId = :stripeAccountId",
+            UpdateExpression: "SET stripeAccountId = :stripeAccountId, stripeAccountStatus = :stripeAccountStatus, stripeChargesEnabled = :stripeChargesEnabled, stripePayoutsEnabled = :stripePayoutsEnabled, stripeDetailsSubmitted = :stripeDetailsSubmitted",
             ExpressionAttributeValues: {
-                ":stripeAccountId": accountId
+                ":stripeAccountId": accountId,
+                ":stripeAccountStatus": "PENDING_VERIFICATION",
+                ":stripeChargesEnabled": false,
+                ":stripePayoutsEnabled": false,
+                ":stripeDetailsSubmitted": false
             }
         }));
         console.info(`[DB] stripeAccountId guardado con Ã©xito para el proveedor ${provider.id}`);
@@ -439,6 +770,118 @@ const c = (statusCode, body) => ({
     },
     body: JSON.stringify(body)
 });
+
+const parseJsonBody = (event) => {
+    try {
+        return JSON.parse(event.body || '{}');
+    } catch (e) {
+        return {};
+    }
+};
+
+const encodePageToken = (key) => key ? Buffer.from(JSON.stringify(key), 'utf8').toString('base64') : null;
+const decodePageToken = (token) => {
+    if (!token) return undefined;
+    try {
+        return JSON.parse(Buffer.from(token, 'base64').toString('utf8'));
+    } catch {
+        return undefined;
+    }
+};
+
+const listWalletTrips = async ({ providerUserId, limit = 20, nextToken, fromDate }) => {
+    const car = await getCarByUserId(providerUserId);
+    if (!car?.id) {
+        return { items: [], nextToken: null, hasMore: false };
+    }
+
+    const safeLimit = Math.max(1, Math.min(50, Number.parseInt(String(limit), 10) || 20));
+    const expressionValues = {
+        ':carId': car.id,
+        ':completed': 'COMPLETED',
+    };
+    let keyCondition = 'carId = :carId';
+
+    if (fromDate) {
+        keyCondition += ' AND createdAt >= :fromDate';
+        expressionValues[':fromDate'] = fromDate;
+    }
+
+    const result = await docClient.send(new QueryCommand({
+        TableName: ORDER_TABLE_NAME,
+        IndexName: 'byCarCreatedAt',
+        KeyConditionExpression: keyCondition,
+        FilterExpression: '#status = :completed',
+        ExpressionAttributeNames: {
+            '#status': 'status',
+        },
+        ExpressionAttributeValues: expressionValues,
+        ScanIndexForward: false,
+        Limit: safeLimit,
+        ExclusiveStartKey: decodePageToken(nextToken),
+    }));
+
+    return {
+        items: result.Items || [],
+        nextToken: encodePageToken(result.LastEvaluatedKey),
+        hasMore: Boolean(result.LastEvaluatedKey),
+    };
+};
+
+const getProviderByUserId = async (driverId) => {
+    const result = await docClient.send(new QueryCommand({
+        TableName: TABLE_NAME,
+        IndexName: "byUserId",
+        KeyConditionExpression: "userId = :userId",
+        ExpressionAttributeValues: {
+            ":userId": driverId
+        },
+        Limit: 1
+    }));
+
+    return result.Items?.[0] || null;
+};
+
+const getCarByUserId = async (driverId) => {
+    const result = await docClient.send(new QueryCommand({
+        TableName: CAR_TABLE_NAME,
+        IndexName: "byUser",
+        KeyConditionExpression: "userId = :userId",
+        ExpressionAttributeValues: {
+            ":userId": driverId
+        },
+        Limit: 1
+    }));
+
+    return result.Items?.[0] || null;
+};
+
+const normalizeCountry = (value) => {
+    const country = typeof value === 'string' ? value.trim().toUpperCase() : '';
+    return /^[A-Z]{2}$/.test(country) ? country : 'MX';
+};
+
+const getOnboardingErrorResponse = (err) => {
+    const statusCode = err.statusCode || 500;
+    const message = err.message || 'Error creando el enlace de vinculacion bancaria';
+
+    if (statusCode === 404) {
+        return c(404, { error: message, code: 'PROVIDER_PROFILE_NOT_FOUND' });
+    }
+
+    if (statusCode >= 400 && statusCode < 500) {
+        return c(400, {
+            error: message,
+            code: err.stripeCode || err.stripeType || 'STRIPE_ONBOARDING_REJECTED'
+        });
+    }
+
+    return c(502, {
+        error: 'No se pudo crear el enlace de vinculacion bancaria con Stripe. Intenta de nuevo en unos minutos.',
+        details: message,
+        code: err.stripeCode || err.stripeType || 'STRIPE_ONBOARDING_FAILED'
+    });
+};
 
 exports.handler = async (event) => {
     const incomingMethod = event.httpMethod || event.requestContext?.http?.method;
@@ -599,6 +1042,18 @@ exports.handler = async (event) => {
         return c(500, { error: 'Falta configurar STRIPE_SECRET_KEY en el backend' });
     }
 
+    if (event.source === 'aws.events' || path.endsWith('/wallet/run-weekly-payouts')) {
+        if (path.endsWith('/wallet/run-weekly-payouts')) {
+            const adminSecret = process.env.WEEKLY_PAYOUT_ADMIN_SECRET;
+            const providedSecret = event.headers?.['x-admin-secret'] || event.headers?.['X-Admin-Secret'];
+            if (!adminSecret || providedSecret !== adminSecret) {
+                return c(401, { error: 'No autorizado' });
+            }
+        }
+        const result = await processWeeklyPayouts();
+        return c(200, result);
+    }
+
     if (path.endsWith('/wallet/stripe-webhook') && method === 'POST') {
         try {
             return await handleStripeWebhook(event);
@@ -615,57 +1070,174 @@ exports.handler = async (event) => {
     }
 
     try {
+        if (path.endsWith('/wallet/trips') && method === 'GET') {
+            const params = event.queryStringParameters || {};
+            const page = await listWalletTrips({
+                providerUserId: driver.sub,
+                limit: params.limit,
+                nextToken: params.nextToken,
+                fromDate: params.fromDate
+            });
+            return c(200, page);
+        }
+
+        if (path.endsWith('/wallet/trips/settle') && method === 'POST') {
+            const reqBody = parseJsonBody(event);
+            if (!reqBody.orderId) {
+                return c(400, { error: 'orderId es requerido' });
+            }
+
+            const order = await getOrderById(reqBody.orderId);
+            if (!order) {
+                return c(404, { error: 'Viaje no encontrado' });
+            }
+
+            const orderDriverSub = await getDriverSubFromOrder(reqBody.orderId);
+            if (orderDriverSub !== driver.sub) {
+                return c(403, { error: 'No puedes liquidar un viaje de otro conductor' });
+            }
+
+            const result = await settleTripFinancials({ providerUserId: driver.sub, order });
+            return c(200, result);
+        }
+
+        // Crear PaymentIntent para un viaje de cliente. Debe llamarse antes de completar el viaje.
+        if (path.endsWith('/wallet/payment-intent') && method === 'POST') {
+            const reqBody = parseJsonBody(event);
+            const { orderId } = reqBody;
+            if (!orderId) {
+                return c(400, { error: 'orderId es requerido' });
+            }
+
+            const order = await getOrderById(orderId);
+            if (!order) {
+                return c(404, { error: 'Viaje no encontrado' });
+            }
+
+            if (order.userId && order.userId !== driver.sub) {
+                return c(403, { error: 'No puedes crear un pago para un viaje de otro usuario' });
+            }
+
+            const amountCents = Math.round(Number(reqBody.amountCents || toCents(order.fareTotal)));
+            if (!Number.isFinite(amountCents) || amountCents <= 0) {
+                return c(400, { error: 'Monto invalido para crear PaymentIntent' });
+            }
+
+            const currency = String(reqBody.currency || order.currency || 'mxn').trim().toLowerCase();
+            const params = new URLSearchParams();
+            params.set('amount', String(amountCents));
+            params.set('currency', currency);
+            params.set('capture_method', 'manual');
+            params.set('automatic_payment_methods[enabled]', 'true');
+            params.set('metadata[orderId]', order.id);
+            params.set('metadata[userId]', order.userId || driver.sub);
+            if (order.carId) params.set('metadata[carId]', order.carId);
+
+            const paymentIntent = await Y('https://api.stripe.com/v1/payment_intents', {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${stripeSecretKey}`,
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Stripe-Version': stripeApiVersion,
+                    'Idempotency-Key': `create-payment-intent:${order.id}:${amountCents}`
+                },
+                body: params
+            });
+
+            const paymentStatus = toOrderPaymentStatus(paymentIntent.status);
+            await updateOrderPaymentState({
+                orderId: order.id,
+                paymentIntentId: paymentIntent.id,
+                paymentStatus
+            });
+
+            return c(200, {
+                paymentIntentId: paymentIntent.id,
+                clientSecret: paymentIntent.client_secret,
+                amountCents: paymentIntent.amount,
+                currency: paymentIntent.currency,
+                status: paymentIntent.status,
+                paymentStatus
+            });
+        }
+
         // â”€â”€â”€ 1. VINCULACIÃ“N / REGISTRO DE CUENTA (/wallet/onboard) â”€â”€â”€
         if (path.endsWith('/wallet/onboard') && method === 'POST') {
-            let accountId = await getStripeAccountIdFromDB(driver.sub);
+            try {
+                let accountId = await getStripeAccountIdFromDB(driver.sub);
+                const reqBody = parseJsonBody(event);
 
-            let reqBody = {};
-            try { reqBody = JSON.parse(event.body || '{}'); } catch(e){}
+                // Si no tiene cuenta Stripe registrada, la creamos Express.
+                if (!accountId) {
+                    const searchParams = new URLSearchParams();
+                    searchParams.set("type", "express");
+                    searchParams.set("country", normalizeCountry(reqBody.country));
+                    searchParams.set("business_type", "individual");
+                    searchParams.set("capabilities[transfers][requested]", "true");
+                    searchParams.set("metadata[userId]", driver.sub);
 
-            // Si no tiene cuenta Stripe registrada, la creamos Express
-            if (!accountId) {
-                const searchParams = new URLSearchParams();
-                searchParams.set("type", "express");
-                searchParams.set("country", "MX");
-                searchParams.set("business_type", "individual");
-                searchParams.set("capabilities[transfers][requested]", "true");
-                if (driver.email) {
-                    searchParams.set("email", driver.email);
+                    const email = typeof reqBody.email === 'string' && reqBody.email.trim()
+                        ? reqBody.email.trim()
+                        : driver.email;
+                    if (email) {
+                        searchParams.set("email", email);
+                    }
+
+                    const account = await Y("https://api.stripe.com/v1/accounts", {
+                        method: "POST",
+                        headers: {
+                            Authorization: `Bearer ${stripeSecretKey}`,
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Stripe-Version": stripeApiVersion,
+                            "Idempotency-Key": `connect:${driver.sub}`
+                        },
+                        body: searchParams
+                    });
+
+                    if (!account.id) {
+                        const err = new Error('Stripe no devolvio el ID de la cuenta Connect.');
+                        err.statusCode = 502;
+                        throw err;
+                    }
+
+                    accountId = account.id;
+                    await saveStripeAccountIdToDB(driver.sub, accountId);
                 }
 
-                const account = await Y("https://api.stripe.com/v1/accounts", {
+                // Generar enlace temporal de Onboarding usando el host de la peticiÃ³n actual.
+                const host = event.headers?.host || event.headers?.Host || event.requestContext?.domainName || "nzx17tqoaf.execute-api.us-east-2.amazonaws.com";
+                const redirectBase = `https://${host}`;
+
+                const linkParams = new URLSearchParams();
+                linkParams.set("account", accountId);
+                linkParams.set("refresh_url", `${redirectBase}/wallet/redirect?status=refresh`);
+                linkParams.set("return_url", `${redirectBase}/wallet/redirect?status=success`);
+                linkParams.set("type", "account_onboarding");
+
+                const accountLink = await Y("https://api.stripe.com/v1/account_links", {
                     method: "POST",
                     headers: {
                         Authorization: `Bearer ${stripeSecretKey}`,
-                        "Content-Type": "application/x-www-form-urlencoded"
+                        "Content-Type": "application/x-www-form-urlencoded",
+                        "Stripe-Version": stripeApiVersion
                     },
-                    body: searchParams
+                    body: linkParams
                 });
 
-                accountId = account.id;
-                await saveStripeAccountIdToDB(driver.sub, accountId);
+                if (!accountLink.url) {
+                    const err = new Error('Stripe no devolvio una URL de onboarding.');
+                    err.statusCode = 502;
+                    throw err;
+                }
+
+                return c(200, {
+                    url: accountLink.url,
+                    expiresAt: accountLink.expires_at ? new Date(accountLink.expires_at * 1000).toISOString() : null
+                });
+            } catch (err) {
+                console.error('[Wallet Onboard] Error creando enlace de vinculacion:', err);
+                return getOnboardingErrorResponse(err);
             }
-
-            // Generar enlace temporal de Onboarding usando el host de la peticiÃ³n actual
-            const host = event.headers?.host || event.headers?.Host || event.requestContext?.domainName || "nzx17tqoaf.execute-api.us-east-2.amazonaws.com";
-            const redirectBase = `https://${host}`;
-
-            const linkParams = new URLSearchParams();
-            linkParams.set("account", accountId);
-            linkParams.set("refresh_url", `${redirectBase}/wallet/redirect?status=refresh`);
-            linkParams.set("return_url", `${redirectBase}/wallet/redirect?status=success`);
-            linkParams.set("type", "account_onboarding");
-
-            const accountLink = await Y("https://api.stripe.com/v1/account_links", {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${stripeSecretKey}`,
-                    "Content-Type": "application/x-www-form-urlencoded"
-                },
-                body: linkParams
-            });
-
-            return c(200, { url: accountLink.url });
         }
 
         // â”€â”€â”€ 2. CONSULTAR ESTADO DE LA CUENTA (/wallet/account) â”€â”€â”€
@@ -701,9 +1273,19 @@ exports.handler = async (event) => {
 
         // â”€â”€â”€ 3. CONSULTAR SALDO DISPONIBLE (/wallet/balance) â”€â”€â”€
         if (path.endsWith('/wallet/balance') && method === 'GET') {
+            const localBalance = await getDriverBalance(driver.sub);
             const accountId = await getStripeAccountIdFromDB(driver.sub);
             if (!accountId) {
-                return c(400, { error: 'Cuenta Stripe no vinculada' });
+                return c(200, {
+                    available: 0,
+                    pending: 0,
+                    currency: 'mxn',
+                    saldoTarjetaCents: localBalance.saldoTarjetaCents ?? 0,
+                    comisionEfectivoPendienteCents: localBalance.comisionEfectivoPendienteCents ?? 0,
+                    balanceGeneralCents: localBalance.balanceGeneralCents ?? 0,
+                    isBlocked: Boolean(localBalance.isBlocked),
+                    weekStart: localBalance.weekStart
+                });
             }
 
             const bal = await Y("https://api.stripe.com/v1/balance", {
@@ -721,57 +1303,20 @@ exports.handler = async (event) => {
             return c(200, {
                 available,
                 pending,
-                currency: 'mxn'
+                currency: 'mxn',
+                saldoTarjetaCents: localBalance.saldoTarjetaCents ?? 0,
+                comisionEfectivoPendienteCents: localBalance.comisionEfectivoPendienteCents ?? 0,
+                balanceGeneralCents: localBalance.balanceGeneralCents ?? 0,
+                isBlocked: Boolean(localBalance.isBlocked),
+                weekStart: localBalance.weekStart
             });
         }
 
         // â”€â”€â”€ 4. TRANSFERENCIA A BANCO / RETIRO (/wallet/payout) â”€â”€â”€
         if (path.endsWith('/wallet/payout') && method === 'POST') {
-            const accountId = await getStripeAccountIdFromDB(driver.sub);
-            if (!accountId) {
-                return c(400, { error: 'Cuenta Stripe no vinculada' });
-            }
-
-            let reqBody = {};
-            try { reqBody = JSON.parse(event.body || '{}'); } catch(e){}
-            let amount = reqBody.amountCents;
-
-            // Si el monto no viene o es 0, retirar todo lo disponible
-            if (!amount) {
-                const bal = await Y("https://api.stripe.com/v1/balance", {
-                    method: "GET",
-                    headers: {
-                        Authorization: `Bearer ${stripeSecretKey}`,
-                        "Stripe-Version": stripeApiVersion,
-                        "Stripe-Account": accountId
-                    }
-                });
-                amount = bal.available?.find(b => b.currency === 'mxn')?.amount || 0;
-            }
-
-            if (amount <= 0) {
-                return c(400, { error: 'Saldo insuficiente para transferir' });
-            }
-
-            const payBody = new URLSearchParams();
-            payBody.set("amount", String(amount));
-            payBody.set("currency", "mxn");
-
-            const pay = await Y("https://api.stripe.com/v1/payouts", {
-                method: "POST",
-                headers: {
-                    Authorization: `Bearer ${stripeSecretKey}`,
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "Stripe-Account": accountId
-                },
-                body: payBody
-            });
-
-            return c(200, {
-                id: pay.id,
-                amount: pay.amount,
-                status: pay.status,
-                arrivalDate: new Date(pay.arrival_date * 1000).toISOString()
+            return c(403, {
+                error: 'Los retiros manuales estan deshabilitados. Los depositos se ejecutan automaticamente cada semana.',
+                code: 'MANUAL_PAYOUT_DISABLED'
             });
         }
 
@@ -782,7 +1327,13 @@ exports.handler = async (event) => {
                 return c(200, []); // Array vacÃ­o
             }
 
-            const payouts = await Y("https://api.stripe.com/v1/payouts?limit=20", {
+            const params = event.queryStringParameters || {};
+            const payoutLimit = Math.max(1, Math.min(100, Number.parseInt(params.limit || '20', 10) || 20));
+            const stripeParams = new URLSearchParams();
+            stripeParams.set('limit', String(payoutLimit));
+            if (params.startingAfter) stripeParams.set('starting_after', params.startingAfter);
+
+            const payouts = await Y(`https://api.stripe.com/v1/payouts?${stripeParams.toString()}`, {
                 method: "GET",
                 headers: {
                     Authorization: `Bearer ${stripeSecretKey}`,
@@ -909,25 +1460,26 @@ exports.handler = async (event) => {
                     return c(400, { error: `No se pudo completar el cobro. Estado actual: ${pi.status}`, status: pi.status });
                 }
 
-                console.info(`[Wallet Capture] âœ… PI ${paymentIntentId} capturado con Ã©xito.`);
-                let transferResult = null;
-                try {
-                    transferResult = await ensureDriverTransfer({
-                        driverSub: driver.sub,
-                        paymentIntentId,
-                        orderId
-                    });
-                    console.info(`[Wallet Capture] Transfer asegurado para PI ${paymentIntentId}: ${transferResult.transferId}`);
-                } catch (transferErr) {
-                    console.error('[Wallet Capture] Pago capturado, pero fallo el transfer al conductor:', transferErr);
-                    return c(207, {
-                        paymentIntentId: pi.id,
-                        status: pi.status,
-                        amountCapturedCents: pi.amount_received || pi.amount,
-                        currency: (pi.currency || 'mxn').toUpperCase(),
-                        transferStatus: 'FAILED_TRANSFER',
-                        transferError: transferErr.message || 'Error creando transfer al conductor'
-                    });
+                console.info(`[Wallet Capture] PI ${paymentIntentId} capturado con exito.`);
+                let settlement = null;
+                if (orderId) {
+                    try {
+                        const order = await getOrderById(orderId);
+                        if (order) {
+                            settlement = await settleTripFinancials({ providerUserId: driver.sub, order });
+                            console.info(`[Wallet Capture] Movimiento semanal registrado para orden ${orderId}: ${settlement.movement.id}`);
+                        }
+                    } catch (settleErr) {
+                        console.error('[Wallet Capture] Pago capturado, pero fallo el registro de balance:', settleErr);
+                        return c(207, {
+                            paymentIntentId: pi.id,
+                            status: pi.status,
+                            amountCapturedCents: pi.amount_received || pi.amount,
+                            currency: (pi.currency || 'mxn').toUpperCase(),
+                            settlementStatus: 'FAILED_SETTLEMENT',
+                            settlementError: settleErr.message || 'Error registrando balance semanal'
+                        });
+                    }
                 }
 
                 return c(200, {
@@ -935,7 +1487,7 @@ exports.handler = async (event) => {
                     status: pi.status,
                     amountCapturedCents: pi.amount_received || pi.amount,
                     currency: (pi.currency || 'mxn').toUpperCase(),
-                    transfer: transferResult
+                    settlement
                 });
 
             } catch (err) {
@@ -944,106 +1496,11 @@ exports.handler = async (event) => {
             }
         }
 
-        // â”€â”€â”€ 6. TRANSFER AL CONDUCTOR TRAS CAPTURA (/wallet/transfer) â”€â”€â”€
-        if (path.endsWith('/wallet/reconcile-transfer') && method === 'POST') {
-            let reqBody = {};
-            try { reqBody = JSON.parse(event.body || '{}'); } catch(e){}
-
-            const { paymentIntentId, orderId } = reqBody;
-            if (!paymentIntentId) {
-                return c(400, { error: 'paymentIntentId es requerido' });
-            }
-
-            try {
-                const transferResult = await ensureDriverTransfer({
-                    driverSub: driver.sub,
-                    paymentIntentId,
-                    orderId
-                });
-                return c(200, transferResult);
-            } catch (err) {
-                return c(err.statusCode || 500, { error: err.message || 'Error creando transfer al conductor' });
-            }
-        }
-
-        if (path.endsWith('/wallet/transfer') && method === 'POST') {
-            let reqBody = {};
-            try { reqBody = JSON.parse(event.body || '{}'); } catch(e){}
-
-            const { paymentIntentId, orderId } = reqBody;
-            if (!paymentIntentId) {
-                return c(400, { error: 'paymentIntentId es requerido' });
-            }
-
-            try {
-                const transferResult = await ensureDriverTransfer({
-                    driverSub: driver.sub,
-                    paymentIntentId,
-                    orderId
-                });
-                return c(200, transferResult);
-            } catch (err) {
-                return c(err.statusCode || 500, { error: err.message || 'Error creando transfer al conductor' });
-            }
-
-            // 1. Obtener cuenta Stripe Connect del conductor autenticado
-            const accountId = await getStripeAccountIdFromDB(driver.sub);
-            if (!accountId) {
-                return c(400, { error: 'El conductor no tiene cuenta Stripe vinculada. Completa el onboarding primero.' });
-            }
-
-            // 2. Obtener el PaymentIntent para encontrar el charge y el monto real capturado
-            const pi = await Y(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}`, {
-                method: 'GET',
-                headers: {
-                    Authorization: `Bearer ${stripeSecretKey}`,
-                    'Stripe-Version': stripeApiVersion
-                }
-            });
-
-            if (pi.status !== 'succeeded') {
-                return c(400, { error: `El PaymentIntent tiene status "${pi.status}". Solo se puede transferir si fue capturado (succeeded).` });
-            }
-
-            const chargeId = pi.latest_charge;
-            if (!chargeId) {
-                return c(400, { error: 'El PaymentIntent no tiene charge asociado.' });
-            }
-
-            // 3. Calcular monto neto del conductor (80% del monto capturado, 20% plataforma)
-            const grossCents = pi.amount_received || pi.amount;
-            const driverCents = Math.round(grossCents * 0.80);
-
-            console.info(`[Transfer] gross=${grossCents} | driver(80%)=${driverCents} | dest=${accountId} | chargeId=${chargeId}`);
-
-            // 4. Crear el Stripe Transfer hacia la cuenta Connect del conductor
-            const transferParams = new URLSearchParams();
-            transferParams.set('amount', String(driverCents));
-            transferParams.set('currency', pi.currency || 'mxn');
-            transferParams.set('destination', accountId);
-            transferParams.set('source_transaction', chargeId);
-            if (orderId) transferParams.set('metadata[orderId]', String(orderId));
-            transferParams.set('metadata[driverSub]', driver.sub);
-
-            const transfer = await Y('https://api.stripe.com/v1/transfers', {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${stripeSecretKey}`,
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'Stripe-Version': stripeApiVersion,
-                    'Idempotency-Key': `transfer:${paymentIntentId}:${driver.sub}`
-                },
-                body: transferParams
-            });
-
-            console.info(`[Transfer] âœ… Completado. transferId=${transfer.id} | amount=${transfer.amount} ${transfer.currency}`);
-
-            return c(200, {
-                transferId: transfer.id,
-                amountCents: transfer.amount,
-                currency: (transfer.currency || 'mxn').toUpperCase(),
-                destination: transfer.destination,
-                status: 'TRANSFERRED'
+        // â”€â”€â”€ 6. TRANSFER DIRECTO DESHABILITADO: los pagos son semanales â”€â”€â”€
+        if ((path.endsWith('/wallet/reconcile-transfer') || path.endsWith('/wallet/transfer')) && method === 'POST') {
+            return c(403, {
+                error: 'Las transferencias directas al conductor estan deshabilitadas. Los depositos se ejecutan automaticamente cada semana.',
+                code: 'DIRECT_DRIVER_TRANSFER_DISABLED'
             });
         }
 

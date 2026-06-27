@@ -117,6 +117,9 @@ export const getProviderById = /* GraphQL */ `
       circulationCardPhotoUri
       reviewedAt
       rejectionReason
+      isBlocked
+      blockedReason
+      blockedAt
       fcmToken
       createdAt
       updatedAt
@@ -150,6 +153,9 @@ export const providersByUserId = /* GraphQL */ `
         autoColor
         reviewedAt
         rejectionReason
+        isBlocked
+        blockedReason
+        blockedAt
         fcmToken
         createdAt
         updatedAt
@@ -160,7 +166,7 @@ export const providersByUserId = /* GraphQL */ `
 
 export const ordersByCarId = /* GraphQL */ `
   query OrdersByCarId($carId: ID!, $limit: Int, $nextToken: String) {
-    ordersByCarId(carId: $carId, sortDirection: DESC, limit: $limit, nextToken: $nextToken) {
+    ordersByCarId(carId: $carId, limit: $limit, nextToken: $nextToken) {
       items {
         id
         status

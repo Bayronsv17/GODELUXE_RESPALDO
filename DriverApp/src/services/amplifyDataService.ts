@@ -10,7 +10,7 @@
  *          destLongitude, userId, carId, createdAt
  */
 
-import { client } from './amplifyConfig';
+import { authClient, client } from './amplifyConfig';
 import { Car, Order } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { calculateFare } from '../utils/fareUtils';
@@ -21,15 +21,54 @@ interface MutationExecutionOptions {
   allowOfflineQueue?: boolean;
 }
 
+export const describeAppSyncError = (value: unknown, fallback = 'Error de AppSync'): string => {
+  if (!value) return fallback;
+  if (typeof value === 'string') return value;
+  if (value instanceof Error && value.message) return value.message;
+  if (Array.isArray(value)) {
+    const message: string = value.map((item: unknown) => describeAppSyncError(item, '')).filter(Boolean).join(' | ');
+    return message || fallback;
+  }
+
+  if (typeof value === 'object') {
+    const err = value as any;
+    const graphQLErrors = err.errors || err.data?.errors || err.response?.errors || err.graphQLErrors;
+    if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+      return graphQLErrors
+        .map((error: any): string => error?.message || error?.errorType || error?.errorInfo || describeAppSyncError(error, 'GraphQL error'))
+        .join(' | ');
+    }
+
+    if (typeof err.message === 'string' && err.message) return err.message;
+    if (typeof err.error?.message === 'string' && err.error.message) return err.error.message;
+    if (typeof err.name === 'string' && err.name) return err.name;
+
+    try {
+      const json = JSON.stringify(err);
+      return json && json !== '{}' ? json.slice(0, 700) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  return fallback;
+};
+
 const getGraphQLErrorMessage = (result: any, fallback: string) => {
   const errors = result?.errors;
   if (!Array.isArray(errors) || errors.length === 0) {
     return fallback;
   }
 
-  return errors
-    .map((error: any) => error?.message || error?.errorType || 'GraphQL error')
-    .join(' | ');
+  return describeAppSyncError(errors, fallback);
+};
+
+const authenticatedGraphQL = async ({ query, variables }: { query: string; variables?: Record<string, any> }) => {
+  try {
+    return await authClient.graphql({ query, variables });
+  } catch (error) {
+    throw new Error(describeAppSyncError(error, 'No autorizado. Inicia sesion de nuevo.'));
+  }
 };
 
 const requireGraphQLField = <T,>(result: any, fieldName: string, fallbackMessage: string): T => {
@@ -47,12 +86,24 @@ const requireGraphQLField = <T,>(result: any, fieldName: string, fallbackMessage
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
-const LIST_CARS_BY_USER = /* GraphQL */ `
-  query CarsByUserId($userId: ID!) {
-    carsByUserId(userId: $userId) {
+const CARS_BY_USER_ID = /* GraphQL */ `
+  query CarsByUserId($userId: ID!, $limit: Int, $nextToken: String) {
+    carsByUserId(userId: $userId, limit: $limit, nextToken: $nextToken) {
       items {
         id type latitude longitude heading isActive userId orderID
       }
+      nextToken
+    }
+  }
+`;
+
+const LIST_CARS_BY_USER = /* GraphQL */ `
+  query ListCarsByUser($userId: ID!, $limit: Int, $nextToken: String) {
+    listCars(filter: { userId: { eq: $userId } }, limit: $limit, nextToken: $nextToken) {
+      items {
+        id type latitude longitude heading isActive userId orderID
+      }
+      nextToken
     }
   }
 `;
@@ -99,17 +150,26 @@ const LIST_PENDING_ORDERS = /* GraphQL */ `
 `;
 
 const LIST_ORDERS_BY_CAR = /* GraphQL */ `
-  query OrdersByCarId($carId: ID!, $limit: Int) {
-    ordersByCarId(carId: $carId, limit: $limit) {
+  query OrdersByCarId($carId: ID!, $limit: Int, $nextToken: String) {
+    ordersByCarId(carId: $carId, limit: $limit, nextToken: $nextToken) {
       items { ${ORDER_FIELDS} }
+      nextToken
     }
   }
 `;
 
 const LIST_COMPLETED_ORDERS_BY_CAR = /* GraphQL */ `
-  query CompletedOrdersByCarId($carId: ID!) {
-    ordersByCarId(carId: $carId) {
+  query CompletedOrdersByCarId($carId: ID!, $fromDate: String, $limit: Int, $nextToken: String) {
+    ordersByCarCreatedAt(
+      carId: $carId
+      createdAt: { ge: $fromDate }
+      sortDirection: DESC
+      filter: { status: { eq: "COMPLETED" } }
+      limit: $limit
+      nextToken: $nextToken
+    ) {
       items { ${ORDER_FIELDS} }
+      nextToken
     }
   }
 `;
@@ -174,15 +234,30 @@ const ON_UPDATE_CAR = /* GraphQL */ `
 // ─── Car operations ───────────────────────────────────────────────────────────
 
 export const listUserCars = async (userId: string): Promise<Car[]> => {
-  const res: any = await client.graphql({ query: LIST_CARS_BY_USER, variables: { userId } });
-  if (Array.isArray(res?.errors) && res.errors.length > 0) {
-    throw new Error(getGraphQLErrorMessage(res, 'No se pudieron listar los vehículos del conductor.'));
+  if (!userId) return [];
+
+  const variables = { userId, limit: 20, nextToken: null };
+
+  try {
+    const byIndex: any = await authenticatedGraphQL({ query: CARS_BY_USER_ID, variables });
+    if (Array.isArray(byIndex?.errors) && byIndex.errors.length > 0) {
+      throw new Error(getGraphQLErrorMessage(byIndex, 'No se pudieron listar los vehiculos del conductor por indice.'));
+    }
+    const indexedItems = byIndex?.data?.carsByUserId?.items?.filter(Boolean) ?? [];
+    if (indexedItems.length > 0) return indexedItems;
+  } catch (err) {
+    console.warn('[amplifyDataService] carsByUserId failed, falling back to listCars:', err);
   }
-  return res?.data?.carsByUserId?.items ?? [];
+
+  const byFilter: any = await authenticatedGraphQL({ query: LIST_CARS_BY_USER, variables });
+  if (Array.isArray(byFilter?.errors) && byFilter.errors.length > 0) {
+    throw new Error(getGraphQLErrorMessage(byFilter, 'No se pudieron listar los vehiculos del conductor.'));
+  }
+  return byFilter?.data?.listCars?.items?.filter(Boolean) ?? [];
 };
 
 export const getCarById = async (id: string): Promise<Car | null> => {
-  const res: any = await client.graphql({ query: GET_CAR, variables: { id } });
+  const res: any = await authenticatedGraphQL({ query: GET_CAR, variables: { id } });
   if (Array.isArray(res?.errors) && res.errors.length > 0) {
     throw new Error(getGraphQLErrorMessage(res, 'No se pudo obtener el vehículo.'));
   }
@@ -190,7 +265,18 @@ export const getCarById = async (id: string): Promise<Car | null> => {
 };
 
 export const createDriverCar = async (input: Partial<Car> & { userId: string; type: string; isActive: boolean }): Promise<Car> => {
-  const res: any = await client.graphql({ query: CREATE_CAR, variables: { input } });
+  const cleanInput = {
+    id: input.id || input.userId,
+    userId: input.userId,
+    type: input.type || 'UberX',
+    isActive: Boolean(input.isActive),
+    ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
+    ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
+    ...(typeof input.heading === 'number' ? { heading: input.heading } : {}),
+    ...(input.orderID ? { orderID: input.orderID } : {}),
+  };
+
+  const res: any = await authenticatedGraphQL({ query: CREATE_CAR, variables: { input: cleanInput } });
   return requireGraphQLField<Car>(res, 'createCar', 'No se pudo crear el vehículo del conductor.');
 };
 
@@ -213,7 +299,7 @@ export const updateDriverCar = async (
   }
 
   try {
-    const res: any = await client.graphql({ query: UPDATE_CAR, variables: { input } });
+    const res: any = await authenticatedGraphQL({ query: UPDATE_CAR, variables: { input } });
     return requireGraphQLField<Car>(res, 'updateCar', 'No se pudo actualizar el vehículo del conductor.');
   } catch (error: any) {
     const isNetworkError =
@@ -247,7 +333,7 @@ export const updateDriverLocation = async (
   heading?: number,
 ): Promise<void> => {
   try {
-    await client.graphql({
+    await authenticatedGraphQL({
       query: UPDATE_CAR,
       variables: { input: { id: carId, latitude, longitude, ...(heading != null ? { heading } : {}) } },
     });
@@ -349,7 +435,7 @@ export const updateOrderData = async (
   }
 
   try {
-    const res: any = await client.graphql({ query: UPDATE_ORDER, variables: { input, condition } });
+    const res: any = await authenticatedGraphQL({ query: UPDATE_ORDER, variables: { input, condition } });
     return requireGraphQLField<Order>(res, 'updateOrder', 'No se pudo actualizar la orden.');
   } catch (error: any) {
     const isNetworkError =
@@ -390,18 +476,73 @@ export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> =>
   return items.filter((o) => o.status !== 'COMPLETED' && o.status !== 'CANCELLED');
 };
 
+const fetchOrdersByCarPages = async (carId: string, query: string, pageLimit = 1000): Promise<Order[]> => {
+  const orders: Order[] = [];
+  let nextToken: string | null | undefined;
+
+  do {
+    const res: any = await client.graphql({
+      query,
+      variables: { carId, limit: pageLimit, nextToken },
+    });
+    const connection = res?.data?.ordersByCarId;
+    orders.push(...((connection?.items ?? []).map(normalizeOrder)));
+    nextToken = connection?.nextToken;
+  } while (nextToken);
+
+  return orders.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+};
+
+export interface CompletedOrdersPage {
+  items: Order[];
+  nextToken: string | null;
+  hasMore: boolean;
+}
+
+export const fetchCompletedOrdersPage = async ({
+  carId,
+  limit = 20,
+  nextToken,
+  fromDate,
+}: {
+  carId: string;
+  limit?: number;
+  nextToken?: string | null;
+  fromDate: string;
+}): Promise<CompletedOrdersPage> => {
+  const res: any = await client.graphql({
+    query: LIST_COMPLETED_ORDERS_BY_CAR,
+    variables: {
+      carId,
+      fromDate,
+      limit,
+      nextToken: nextToken ?? null,
+    },
+  });
+
+  const connection = res?.data?.ordersByCarCreatedAt;
+  const items: Order[] = (connection?.items ?? []).map(normalizeOrder);
+  const filtered = items.filter((o) => {
+    if (o.status !== 'COMPLETED') return false;
+    if (!o.createdAt) return true;
+    return Date.parse(o.createdAt) >= Date.parse(fromDate);
+  });
+
+  return {
+    items: filtered,
+    nextToken: connection?.nextToken ?? null,
+    hasMore: Boolean(connection?.nextToken),
+  };
+};
+
 /**
  * Historial de viajes completados del conductor (reemplaza getDriverTripHistory REST).
  */
 export const fetchCompletedOrders = async (carId: string): Promise<Order[]> => {
   console.log('[fetchCompletedOrders] Invocado con carId:', carId);
   try {
-    const res: any = await client.graphql({
-      query: LIST_COMPLETED_ORDERS_BY_CAR,
-      variables: { carId },
-    });
-    console.log('[fetchCompletedOrders] Resultado GraphQL exitoso para carId:', carId, 'Items:', res?.data?.ordersByCarId?.items?.length ?? 0);
-    const items: Order[] = (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
+    const items = await fetchOrdersByCarPages(carId, LIST_ORDERS_BY_CAR);
+    console.log('[fetchCompletedOrders] Resultado GraphQL exitoso para carId:', carId, 'Items:', items.length);
     const completed = items.filter((o) => o.status === 'COMPLETED');
     console.log('[fetchCompletedOrders] Total completados filtrados:', completed.length);
     return completed;
@@ -416,11 +557,7 @@ export const fetchCompletedOrders = async (carId: string): Promise<Order[]> => {
  * para calcular métricas reales de analítica en el dashboard de estrategia.
  */
 export const fetchAllOrdersByCar = async (carId: string): Promise<Order[]> => {
-  const res: any = await client.graphql({
-    query: LIST_ORDERS_BY_CAR,
-    variables: { carId, limit: 1000 },
-  });
-  return (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
+  return fetchOrdersByCarPages(carId, LIST_ORDERS_BY_CAR);
 };
 
 // ─── Subscriptions ────────────────────────────────────────────────────────────

@@ -14,16 +14,19 @@
         "authConfig": {
           "additionalAuthenticationProviders": [
             {
-              "apiKeyConfig": {
-                "apiKeyExpirationDate": "2026-06-28T18:34:24.680Z",
-                "apiKeyExpirationDays": 7,
-                "description": ""
-              },
-              "authenticationType": "API_KEY"
+              "authenticationType": "AMAZON_COGNITO_USER_POOLS",
+              "userPoolConfig": {
+                "userPoolId": "authauthgodeluxe"
+              }
             }
           ],
           "defaultAuthentication": {
-            "authenticationType": "AMAZON_COGNITO_USER_POOLS"
+            "apiKeyConfig": {
+              "apiKeyExpirationDate": "2027-06-24T20:28:07.655Z",
+              "apiKeyExpirationDays": 365,
+              "description": "driver-dev-key"
+            },
+            "authenticationType": "API_KEY"
           }
         }
       },
@@ -57,6 +60,64 @@
       },
       "providerPlugin": "awscloudformation",
       "service": "Cognito"
+    }
+  },
+  "parameters": {
+    "AMPLIFY_auth_authgodeluxe_allowUnauthenticatedIdentities": {
+      "usedBy": [
+        {
+          "category": "auth",
+          "resourceName": "authgodeluxe"
+        }
+      ]
+    },
+    "AMPLIFY_auth_authgodeluxe_identityPoolName": {
+      "usedBy": [
+        {
+          "category": "auth",
+          "resourceName": "authgodeluxe"
+        }
+      ]
+    },
+    "AMPLIFY_storage_driverdocs_authPolicyName": {
+      "usedBy": [
+        {
+          "category": "storage",
+          "resourceName": "driverdocs"
+        }
+      ]
+    },
+    "AMPLIFY_storage_driverdocs_authRoleName": {
+      "usedBy": [
+        {
+          "category": "storage",
+          "resourceName": "driverdocs"
+        }
+      ]
+    },
+    "AMPLIFY_storage_driverdocs_bucketName": {
+      "usedBy": [
+        {
+          "category": "storage",
+          "resourceName": "driverdocs"
+        }
+      ]
+    },
+    "AMPLIFY_storage_driverdocs_unauthPolicyName": {
+      "usedBy": [
+        {
+          "category": "storage",
+          "resourceName": "driverdocs"
+        }
+      ]
+    },
+    "AMPLIFY_storage_driverdocs_unauthRoleName": {
+      "usedBy": [
+        {
+          "category": "storage",
+          "resourceName": "driverdocs"
+        }
+      ]
     }
   },
   "storage": {

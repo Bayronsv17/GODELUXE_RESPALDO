@@ -32,7 +32,7 @@ function getWeekLabel(start: Date): string {
 }
 
 function getMonthLabel(d: Date): string {
-  return d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+  return d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }).replace(' de ', ' ');
 }
 
 // ─── Chart Data Builders ───────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   // ─── State Management ────────────────────────────────────────────────────────
   const [loading, setLoading] = useState(allOrdersCache.length === 0);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'day' | 'week' | 'month' | 'year'>('day');
+  const [activeTab, setActiveTab] = useState<'day' | 'week' | 'month'>('day');
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   
   const [allOrders, setAllOrders] = useState<Order[]>(() => {
@@ -270,9 +270,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         return d >= start && d <= end;
       } else if (activeTab === 'month') {
         return d.getMonth() === target.getMonth() && d.getFullYear() === target.getFullYear();
-      } else {
-        return d.getFullYear() === target.getFullYear();
       }
+      return false;
     }).sort((a, b) => new Date(b.createdAt!).getTime() - new Date(a.createdAt!).getTime());
   }, [allOrders, activeTab, currentDate]);
 
@@ -326,6 +325,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   }, [filteredData]);
 
   const periodTripsCount = filteredData.length;
+  const periodAverageFare = periodTripsCount > 0 ? periodEarnings / periodTripsCount : 0;
 
   const globalMetrics = useMemo(() => {
     const totalAssigned = allOrdersCache.length;
@@ -373,15 +373,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     };
   }, [allOrdersCache, allOrders, filteredData, periodEarnings]);
 
-  const chartStats = useMemo(() => {
-    if (activeTab === 'day' || activeTab === 'week') {
-      return buildWeekStats(allOrders, currentDate);
-    } else if (activeTab === 'month') {
-      return buildMonthStats(allOrders, currentDate);
-    } else {
-      return buildYearStats(allOrders, currentDate);
-    }
-  }, [allOrders, activeTab, currentDate]);
+  const chartStats: { label: string; count: number }[] = [];
 
   const chartTitle = useMemo(() => {
     if (activeTab === 'day' || activeTab === 'week') {
@@ -396,7 +388,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   const levelLabel = useMemo(() => {
     return globalMetrics.acceptanceRate >= 90 ? 'NIVEL DIAMANTE'
       : globalMetrics.acceptanceRate >= 80 ? 'NIVEL ORO'
-      : 'NIVEL ESTÁNDAR';
+      : 'NIVEL ESTANDAR';
   }, [globalMetrics.acceptanceRate]);
 
   // ─── Validación de Fechas Futuras ───────────────────────────────────────────
@@ -423,9 +415,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         currentDate.getFullYear() === today.getFullYear() &&
         currentDate.getMonth() >= today.getMonth()
       );
-    } else {
-      return currentDate.getFullYear() >= today.getFullYear();
     }
+    return false;
   }, [currentDate, activeTab]);
 
   // ─── Manejo de Fechas Seguro (Evita desbordamiento de meses/años) ───────────
@@ -440,7 +431,6 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
       next.setMonth(next.getMonth() - 1);
     } else {
       next.setDate(1); // Mover al primer día del año primero
-      next.setFullYear(next.getFullYear() - 1);
     }
     setCurrentDate(next);
   };
@@ -457,7 +447,6 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
       next.setMonth(next.getMonth() + 1);
     } else {
       next.setDate(1);
-      next.setFullYear(next.getFullYear() + 1);
     }
     setCurrentDate(next);
   };
@@ -471,49 +460,50 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
       const next = new Date(cur);
       next.setDate(cur.getDate() + 1);
       return {
-        prev: `< ${getDayLabel(prev)}`,
+        prev: getDayLabel(prev),
         cur: getDayLabel(cur),
-        next: `${getDayLabel(next)} >`,
+        next: getDayLabel(next),
       };
     } else if (activeTab === 'week') {
       const startCur = new Date(cur); startCur.setDate(cur.getDate() - cur.getDay());
       const startPrev = new Date(startCur); startPrev.setDate(startCur.getDate() - 7);
       const startNext = new Date(startCur); startNext.setDate(startCur.getDate() + 7);
       return {
-        prev: `< ${getDayLabel(startPrev)}`,
+        prev: getDayLabel(startPrev),
         cur: getWeekLabel(startCur),
-        next: `${getDayLabel(startNext)} >`,
+        next: getDayLabel(startNext),
       };
     } else if (activeTab === 'month') {
       const prev = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
       const next = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
       return {
-        prev: `< ${prev.toLocaleDateString('es-ES', { month: 'short' })}`,
+        prev: prev.toLocaleDateString('es-ES', { month: 'short' }),
         cur: getMonthLabel(cur),
-        next: `${next.toLocaleDateString('es-ES', { month: 'short' })} >`,
-      };
-    } else {
-      const prev = new Date(cur.getFullYear() - 1, 0, 1);
-      const next = new Date(cur.getFullYear() + 1, 0, 1);
-      return {
-        prev: `< ${prev.getFullYear()}`,
-        cur: `${cur.getFullYear()}`,
-        next: `${next.getFullYear()} >`,
+        next: next.toLocaleDateString('es-ES', { month: 'short' }),
       };
     }
+    return {
+      prev: '',
+      cur: getMonthLabel(cur),
+      next: '',
+    };
   }, [currentDate, activeTab]);
 
   const today = new Date().getDay();
+  const acceptanceIsHealthy = globalMetrics.acceptanceRate >= 80;
+  const cancellationIsHigh = globalMetrics.cancellationRate > 15;
+  const acceptanceWidth = `${Math.min(Math.max(globalMetrics.acceptanceRate, 0), 100)}%` as `${number}%`;
+  const cancellationWidth = `${Math.min(Math.max(globalMetrics.cancellationRate * 3.333, 0), 100)}%` as `${number}%`;
 
   return (
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={onClose} style={styles.backBtn}>
-          <Icon name="chevron-back" size={24} color={C.textPrimary} />
+          <Icon name="chevron-back" size={24} color="#071426" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Mi Rendimiento</Text>
-        <View style={{ width: 36 }} />
+        <View style={styles.headerGhost} />
       </View>
 
       {loading ? (
@@ -535,12 +525,11 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           }
         >
           
-          {/* Pestañas Segmentadas (Diario, Semana, Mes, Año) */}
           <View style={styles.tabsContainer}>
             <View style={styles.tabsWrapper}>
-              {(['day', 'week', 'month', 'year'] as const).map((tab) => {
+              {(['day', 'week', 'month'] as const).map((tab) => {
                 const isActive = activeTab === tab;
-                const label = tab === 'day' ? 'Diario' : tab === 'week' ? 'Semana' : tab === 'month' ? 'Mes' : 'Año';
+                const label = tab === 'day' ? 'Diario' : tab === 'week' ? 'Semana' : 'Mes';
                 return (
                   <TouchableOpacity
                     key={tab}
@@ -555,32 +544,49 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
             </View>
           </View>
 
-          {/* Navegación por fechas */}
           <View style={styles.dateNavRow}>
             <TouchableOpacity onPress={handlePrev} style={styles.dateNavBtn}>
+              <Icon name="chevron-back" size={16} color="#6B778C" />
               <Text style={styles.dateNavSideText}>{navLabels.prev}</Text>
             </TouchableOpacity>
-            <Text style={styles.dateNavCenterText}>{navLabels.cur}</Text>
-            <TouchableOpacity 
-              onPress={handleNext} 
-              style={[styles.dateNavBtn, isFuture && { opacity: 0.3 }]}
+            <View style={styles.dateCenterPill}>
+              <Icon name="calendar-clear-outline" size={15} color="#071426" />
+              <Text
+                style={styles.dateNavCenterText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
+                {navLabels.cur}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={handleNext}
+              style={styles.dateNavBtn}
               disabled={isFuture}
             >
-              <Text style={styles.dateNavSideText}>{navLabels.next}</Text>
+              <Text style={[styles.dateNavSideText, isFuture && styles.dateNavSideTextDisabled]}>{navLabels.next}</Text>
+              <Icon name="chevron-forward" size={16} color={isFuture ? '#C7C7CC' : '#6B778C'} />
             </TouchableOpacity>
           </View>
 
-          {/* Gran Display de Ganancias y Viajes del Período */}
           <View style={styles.earningsDisplay}>
-            <Text style={styles.earningsAmount}>${periodEarnings.toFixed(2)}</Text>
+            <View style={styles.earningsHalo} />
+            <Text style={styles.earningsKicker}>Ganancias del periodo</Text>
+            <Text
+              style={styles.earningsAmount}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.56}
+            >
+              ${periodEarnings.toFixed(2)}
+            </Text>
             <Text style={styles.earningsPeriodLabel}>
-              {periodTripsCount} {periodTripsCount === 1 ? 'viaje completado' : 'viajes completados'} en este período
+              {periodTripsCount} {periodTripsCount === 1 ? 'viaje completado' : 'viajes completados'} en este periodo
             </Text>
           </View>
 
-          {/* Tarjeta de Nivel y Tasas Reales */}
           <View style={styles.eliteCard}>
-            <View style={styles.eliteGlowBg} />
             <View style={styles.eliteHeader}>
               <View style={styles.eliteBadge}>
                 <Icon name="trophy" size={14} color="#FBBF24" />
@@ -592,44 +598,52 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
             </View>
 
             <View style={styles.eliteMetricsContainer}>
-              {/* Metric 1 */}
               <View style={styles.eliteMetricRow}>
                 <View style={styles.eliteMetricHeader}>
-                  <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
-                  <Text style={styles.eliteMetricValue}>{globalMetrics.acceptanceRate.toFixed(1)}%</Text>
+                  <View>
+                    <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
+                    <Text style={styles.eliteMetricHint}>Meta minima: 80%</Text>
+                  </View>
+                  <Text style={[styles.eliteMetricValue, !acceptanceIsHealthy && styles.eliteMetricValueWarning]}>
+                    {globalMetrics.acceptanceRate.toFixed(1)}%
+                  </Text>
                 </View>
-                <View style={styles.meterTrack}>
-                  <View style={[styles.meterFill, { width: `${globalMetrics.acceptanceRate}%`, backgroundColor: '#10B981' }]} />
+                <View style={styles.meterTrackOuter}>
+                  <View style={styles.meterTrack}>
+                    <View style={[styles.meterFill, styles.meterFillSuccess, { width: acceptanceWidth }]} />
+                  </View>
                   <View style={[styles.meterThreshold, { left: '80%' }]} />
                 </View>
                 <View style={styles.meterLabels}>
                   <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>Mín. Oro (80%)</Text>
+                  <Text style={styles.meterThresholdLabel}>Min. Oro (80%)</Text>
                   <Text style={styles.meterMinMaxText}>100%</Text>
                 </View>
               </View>
 
-              {/* Metric 2 */}
               <View style={styles.eliteMetricRow}>
                 <View style={styles.eliteMetricHeader}>
-                  <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
-                  <Text style={[styles.eliteMetricValue, { color: globalMetrics.cancellationRate > 15 ? '#EF4444' : '#F59E0B' }]}>
+                  <View>
+                    <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
+                    <Text style={styles.eliteMetricHint}>Limite maximo: 15%</Text>
+                  </View>
+                  <Text style={[styles.eliteMetricValue, cancellationIsHigh ? styles.eliteMetricValueDanger : styles.eliteMetricValueCaution]}>
                     {globalMetrics.cancellationRate.toFixed(1)}%
                   </Text>
                 </View>
-                <View style={styles.meterTrack}>
-                  <View style={[
-                    styles.meterFill, 
-                    { 
-                      width: `${Math.min(globalMetrics.cancellationRate * 3.3, 100)}%`, 
-                      backgroundColor: globalMetrics.cancellationRate > 15 ? '#EF4444' : '#F59E0B' 
-                    }
-                  ]} />
+                <View style={styles.meterTrackOuter}>
+                  <View style={styles.meterTrack}>
+                    <View style={[
+                      styles.meterFill,
+                      cancellationIsHigh ? styles.meterFillDanger : styles.meterFillCaution,
+                      { width: cancellationWidth },
+                    ]} />
+                  </View>
                   <View style={[styles.meterThreshold, { left: '50%' }]} />
                 </View>
                 <View style={styles.meterLabels}>
                   <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>Límite Max (15%)</Text>
+                  <Text style={styles.meterThresholdLabel}>Limite max (15%)</Text>
                   <Text style={styles.meterMinMaxText}>30%</Text>
                 </View>
               </View>
@@ -637,13 +651,34 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
             <TouchableOpacity style={styles.eliteFooterButton} activeOpacity={0.8}>
               <Text style={styles.eliteFooterButtonText}>Ver beneficios y recompensas de Nivel</Text>
-              <Icon name="arrow-forward-outline" size={14} color="#22D3EE" />
+              <Icon name="arrow-forward-outline" size={14} color="#1C1C1E" />
             </TouchableOpacity>
           </View>
 
           {/* Eficiencia de Manejo (Rebuild) */}
-          <Text style={styles.sectionTitle}>EFICIENCIA Y RENDIMIENTO</Text>
-          <View style={styles.performanceCard}>
+          <Text style={styles.sectionTitle}>RESUMEN DEL PERIODO</Text>
+          <View style={styles.periodSummaryCard}>
+            <View style={styles.periodSummaryItem}>
+              <Icon name="car-outline" size={19} color="#1C1C1E" />
+              <Text style={styles.periodSummaryValue}>{periodTripsCount}</Text>
+              <Text style={styles.periodSummaryLabel}>Viajes</Text>
+            </View>
+            <View style={styles.periodSummaryDivider} />
+            <View style={styles.periodSummaryItem}>
+              <Icon name="receipt-outline" size={19} color="#1C1C1E" />
+              <Text style={styles.periodSummaryValue}>${periodAverageFare.toFixed(2)}</Text>
+              <Text style={styles.periodSummaryLabel}>Promedio</Text>
+            </View>
+            <View style={styles.periodSummaryDivider} />
+            <View style={styles.periodSummaryItem}>
+              <Icon name="speedometer-outline" size={19} color="#1C1C1E" />
+              <Text style={styles.periodSummaryValue}>
+                {globalMetrics.avgPerKm > 0 ? `$${globalMetrics.avgPerKm.toFixed(2)}` : '--'}
+              </Text>
+              <Text style={styles.periodSummaryLabel}>Por km</Text>
+            </View>
+          </View>
+          {false && <View style={styles.performanceCard}>
             <View style={styles.perfHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.perfTitle}>Diagnóstico de Operación</Text>
@@ -658,8 +693,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
               {/* Avg Per KM Card */}
               <View style={styles.perfMetricBox}>
                 <View style={styles.perfIconRow}>
-                  <View style={[styles.perfMiniIconBg, { backgroundColor: '#ECFDF5' }]}>
-                    <Icon name="speedometer-outline" size={16} color="#10B981" />
+                  <View style={styles.perfMiniIconBg}>
+                    <Icon name="speedometer-outline" size={16} color="#1C1C1E" />
                   </View>
                   <Text style={styles.perfLabel}>Ganancia / KM</Text>
                 </View>
@@ -675,12 +710,12 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
               {/* Multiplier Card */}
               <View style={styles.perfMetricBox}>
                 <View style={styles.perfIconRow}>
-                  <View style={[styles.perfMiniIconBg, { backgroundColor: '#FFFBEB' }]}>
-                    <Icon name="trending-up-outline" size={16} color="#F59E0B" />
+                  <View style={styles.perfMiniIconBg}>
+                    <Icon name="trending-up-outline" size={16} color="#1C1C1E" />
                   </View>
                   <Text style={styles.perfLabel}>Multiplicador</Text>
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={styles.multiplierValueRow}>
                   <Text style={styles.perfValue}>×{multiplier.toFixed(2)}</Text>
                   {multiplier > 1.0 && (
                     <View style={styles.surgeBadge}>
@@ -693,9 +728,11 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                 </Text>
               </View>
             </View>
-          </View>
+          </View>}
 
           {/* Gráfico de Viajes por Período */}
+          {false && (
+          <>
           <Text style={styles.sectionTitle}>{chartTitle}</Text>
           <View style={styles.tripsCard}>
             <View style={styles.chartContainer}>
@@ -757,6 +794,10 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           {/* Detalle de viajes del período */}
           <Text style={styles.sectionTitle}>DETALLE DE VIAJES DEL PERÍODO</Text>
+          </>
+          )}
+
+          <Text style={styles.sectionTitle}>DETALLE DE VIAJES</Text>
           {filteredData.length === 0 ? (
             <View style={styles.emptyTripsBox}>
               <Icon name="car-outline" size={32} color="#9CA3AF" />
@@ -787,7 +828,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
             order={selectedTrip} 
             fareTotal={selectedTrip.fareTotal ?? 0}
             distanceKm={selectedTrip.distance ?? 0}
-            durationMin={selectedTrip.duration ?? 0}
+            durationMin={(selectedTrip as Order & { duration?: number; durationMin?: number }).durationMin ?? (selectedTrip as Order & { duration?: number }).duration ?? 0}
             onContinue={() => setSelectedTrip(null)}
           />
         )}
@@ -797,7 +838,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#FAF9F6' },
+  container: { flex: 1, backgroundColor: '#F7F8FA' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -805,61 +846,156 @@ const styles = StyleSheet.create({
     paddingTop: 56,
     paddingBottom: 20,
     paddingHorizontal: 20,
-    backgroundColor: '#FAF9F6',
+    backgroundColor: '#F7F8FA',
   },
-  backBtn: { padding: 8, backgroundColor: '#FFFFFF', borderRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
-  headerTitle: { color: '#0F172A', fontSize: 20, fontWeight: '800', letterSpacing: -0.5 },
+  backBtn: {
+    width: 46,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 23,
+    borderWidth: 1,
+    borderColor: '#EEF1F5',
+    shadowColor: '#071426',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 4,
+  },
+  headerGhost: { width: 46, height: 46 },
+  headerTitle: { color: '#071426', fontSize: 21, fontWeight: '900', letterSpacing: 0 },
   loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: C.textSecond, fontSize: 14 },
-  scroll: { padding: 20 },
+  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
 
   // Tabs
-  tabsContainer: { marginVertical: 4, marginBottom: 12 },
+  tabsContainer: { marginTop: 8, marginBottom: 18 },
   tabsWrapper: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 28,
-    padding: 6,
+    backgroundColor: '#EEF3F9',
+    borderRadius: 24,
+    padding: 5,
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+    shadowColor: '#B8C2D1',
+    shadowOffset: { width: 5, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 18,
+    elevation: 2,
   },
   tabButton: {
     flex: 1,
-    paddingVertical: 12,
+    minHeight: 48,
     alignItems: 'center',
-    borderRadius: 24,
+    justifyContent: 'center',
+    borderRadius: 20,
   },
   tabButtonActive: {
     backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
+    shadowColor: '#61728A',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    elevation: 5,
   },
-  tabText: { color: '#64748B', fontSize: 14, fontWeight: '600' },
-  tabTextActive: { color: '#0F172A', fontWeight: '800' },
+  tabText: { color: '#6B778C', fontSize: 14, fontWeight: '800' },
+  tabTextActive: { color: '#071426', fontWeight: '900' },
 
   // Date Nav
   dateNavRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    marginVertical: 10,
+    marginBottom: 20,
   },
-  dateNavBtn: { paddingVertical: 6, paddingHorizontal: 10 },
-  dateNavSideText: { color: '#78716C', fontSize: 13, fontWeight: '600' },
-  dateNavCenterText: { color: C.textPrimary, fontSize: 15, fontWeight: '700', textTransform: 'capitalize' },
+  dateNavBtn: {
+    width: 82,
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    borderRadius: 20,
+  },
+  dateNavSideText: { color: '#6B778C', fontSize: 13, fontWeight: '800', textTransform: 'capitalize' },
+  dateNavSideTextDisabled: { color: '#C7C7CC' },
+  dateCenterPill: {
+    flex: 1,
+    maxWidth: 176,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#EEF1F5',
+    paddingHorizontal: 10,
+    shadowColor: '#071426',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  dateNavCenterText: {
+    color: '#071426',
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '900',
+    textAlign: 'center',
+    textTransform: 'capitalize',
+  },
 
   // Earnings Display
-  earningsDisplay: { alignItems: 'center', marginVertical: 16, marginBottom: 32 },
-  earningsAmount: { color: '#0F172A', fontSize: 64, fontWeight: '900', letterSpacing: -2 },
-  earningsPeriodLabel: { color: '#64748B', fontSize: 14, fontWeight: '600', marginTop: 6 },
+  earningsDisplay: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 30,
+    paddingVertical: 14,
+    paddingHorizontal: 2,
+    position: 'relative',
+    width: '100%',
+  },
+  earningsHalo: {
+    position: 'absolute',
+    width: 210,
+    height: 110,
+    borderRadius: 60,
+    backgroundColor: '#F2F2F7',
+  },
+  earningsKicker: {
+    color: '#6B778C',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  earningsAmount: {
+    color: '#071426',
+    fontSize: 48,
+    fontWeight: '900',
+    letterSpacing: 0,
+    textAlign: 'center',
+    width: '100%',
+    includeFontPadding: false,
+  },
+  earningsPeriodLabel: {
+    color: '#6B778C',
+    fontSize: 14,
+    fontWeight: '800',
+    marginTop: 12,
+    textAlign: 'center',
+    width: '100%',
+  },
 
   sectionTitle: {
-    color: '#9CA3AF',
+    color: '#A2ABB8',
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 1,
     marginTop: 16,
     marginBottom: 12,
     marginLeft: 4,
@@ -867,69 +1003,78 @@ const styles = StyleSheet.create({
 
   // Elite Card
   eliteCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: 24,
-    padding: 24,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 20,
     marginBottom: 24,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 3,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#E5E5EA',
     position: 'relative',
     overflow: 'hidden',
   },
   eliteGlowBg: {
     position: 'absolute',
-    top: -80,
-    right: -80,
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    backgroundColor: 'rgba(56, 189, 248, 0.1)',
+    top: -78,
+    right: -86,
+    width: 210,
+    height: 210,
+    borderRadius: 105,
+    backgroundColor: '#F2F2F7',
+  },
+  eliteGlowAccent: {
+    position: 'absolute',
+    bottom: -100,
+    left: -70,
+    width: 190,
+    height: 190,
+    borderRadius: 95,
+    backgroundColor: '#F2F2F7',
   },
   eliteHeader: { 
     flexDirection: 'row', 
     justifyContent: 'space-between', 
     alignItems: 'center', 
-    marginBottom: 20 
+    marginBottom: 22,
   },
   eliteBadge: { 
     flexDirection: 'row', 
     alignItems: 'center', 
-    backgroundColor: 'rgba(212,175,55,0.15)', 
+    backgroundColor: '#FFF6D8',
     paddingHorizontal: 12, 
-    paddingVertical: 6, 
+    paddingVertical: 7, 
     borderRadius: 24, 
     gap: 6, 
     borderWidth: 1, 
-    borderColor: 'rgba(212,175,55,0.3)' 
+    borderColor: '#F5C04A' 
   },
   eliteBadgeText: { 
-    color: '#FCD34D', 
+    color: '#1C1C1E',
     fontSize: 11, 
     fontWeight: '800', 
-    letterSpacing: 0.5 
+    letterSpacing: 0.6,
   },
   eliteTripsBadge: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    backgroundColor: '#F2F2F7',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 18,
   },
   eliteTripsText: { 
-    color: '#E2E8F0', 
+    color: '#636366',
     fontSize: 12, 
-    fontWeight: '700' 
+    fontWeight: '800',
   },
   eliteMetricsContainer: {
-    gap: 20,
-    marginBottom: 16,
+    gap: 22,
+    marginBottom: 18,
   },
   eliteMetricRow: {
-    gap: 8,
+    gap: 9,
   },
   eliteMetricHeader: {
     flexDirection: 'row',
@@ -937,33 +1082,61 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   eliteMetricLabel: { 
-    color: '#94A3B8', 
+    color: '#1C1C1E',
     fontSize: 13, 
-    fontWeight: '600' 
+    fontWeight: '800',
+  },
+  eliteMetricHint: {
+    color: '#8E8E93',
+    fontSize: 10,
+    fontWeight: '800',
+    marginTop: 3,
   },
   eliteMetricValue: { 
-    color: '#FFFFFF', 
-    fontSize: 20, 
-    fontWeight: '900' 
+    color: '#1C1C1E',
+    fontSize: 26, 
+    fontWeight: '900',
+    letterSpacing: 0,
+  },
+  eliteMetricValueWarning: {
+    color: '#C28400',
+  },
+  eliteMetricValueDanger: {
+    color: '#FF3B30',
+  },
+  eliteMetricValueCaution: {
+    color: '#C28400',
+  },
+  meterTrackOuter: {
+    position: 'relative',
+    justifyContent: 'center',
   },
   meterTrack: {
-    height: 8,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 4,
-    position: 'relative',
+    height: 10,
+    backgroundColor: '#E5E5EA',
+    borderRadius: 999,
     overflow: 'hidden',
   },
   meterFill: {
     height: '100%',
-    borderRadius: 4,
+    borderRadius: 999,
+  },
+  meterFillSuccess: {
+    backgroundColor: '#1C1C1E',
+  },
+  meterFillDanger: {
+    backgroundColor: '#FF3B30',
+  },
+  meterFillCaution: {
+    backgroundColor: '#C28400',
   },
   meterThreshold: {
     position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 2,
-    backgroundColor: '#FFFFFF',
-    opacity: 0.5,
+    top: -3,
+    bottom: -3,
+    width: 3,
+    borderRadius: 3,
+    backgroundColor: '#8E8E93',
   },
   meterLabels: {
     flexDirection: 'row',
@@ -971,12 +1144,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   meterMinMaxText: {
-    color: '#475569',
+    color: '#8E8E93',
     fontSize: 10,
     fontWeight: '600',
   },
   meterThresholdLabel: {
-    color: '#64748B',
+    color: '#636366',
     fontSize: 10,
     fontWeight: '700',
   },
@@ -985,15 +1158,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingTop: 16,
+    minHeight: 48,
+    paddingTop: 15,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: '#E5E5EA',
     marginTop: 8,
   },
   eliteFooterButtonText: {
-    color: '#22D3EE',
+    color: '#1C1C1E',
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '900',
   },
 
   // Efficiency Row
@@ -1034,6 +1208,45 @@ const styles = StyleSheet.create({
   },
   infoCardVal: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginTop: 12, marginBottom: 4, letterSpacing: -0.5 },
   infoCardLabel: { color: '#64748B', fontSize: 13, fontWeight: '600' },
+
+  periodSummaryCard: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  periodSummaryItem: {
+    flex: 1,
+    alignItems: 'flex-start',
+    gap: 6,
+    minWidth: 0,
+  },
+  periodSummaryValue: {
+    color: '#1C1C1E',
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  periodSummaryLabel: {
+    color: '#8E8E93',
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  periodSummaryDivider: {
+    width: 1,
+    backgroundColor: '#E5E5EA',
+    marginHorizontal: 14,
+  },
 
   // Trips Vertical Bar Chart
   tripsCard: {
@@ -1086,7 +1299,7 @@ const styles = StyleSheet.create({
   },
   barFillDefault: { backgroundColor: '#CBD5E1' },
   barFillToday: { backgroundColor: '#0F172A' },
-  barFillSelected: { backgroundColor: '#38BDF8' },
+  barFillSelected: { backgroundColor: '#1C1C1E' },
   barLabel: {
     marginTop: 10,
     fontSize: 11,
@@ -1099,7 +1312,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   barLabelSelected: {
-    color: '#38BDF8',
+    color: '#1C1C1E',
     fontWeight: '900',
   },
 
@@ -1131,7 +1344,7 @@ const styles = StyleSheet.create({
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(34,197,94,0.1)',
+    backgroundColor: '#EAF8EF',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 6,
@@ -1173,16 +1386,16 @@ const styles = StyleSheet.create({
   // Premium Efficiency Card Styles
   performanceCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
+    borderRadius: 20,
     padding: 24,
     marginBottom: 24,
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
     shadowRadius: 12,
-    elevation: 4,
+    elevation: 3,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E5E5EA',
   },
   perfHeader: {
     flexDirection: 'row',
@@ -1191,27 +1404,27 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   perfTitle: {
-    color: '#0F172A',
+    color: '#1C1C1E',
     fontSize: 16,
     fontWeight: '900',
     letterSpacing: -0.3,
   },
   perfSubtitle: {
-    color: '#64748B',
+    color: '#636366',
     fontSize: 12,
     fontWeight: '500',
     marginTop: 2,
   },
   perfBadge: {
-    backgroundColor: '#ECFDF5',
+    backgroundColor: '#EAF8EF',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: '#BFE8CC',
   },
   perfBadgeText: {
-    color: '#047857',
+    color: '#168A42',
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1221,11 +1434,11 @@ const styles = StyleSheet.create({
   },
   perfMetricBox: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F9F9F9',
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E5E5EA',
   },
   perfIconRow: {
     flexDirection: 'row',
@@ -1237,51 +1450,57 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
+    backgroundColor: '#F2F2F7',
     alignItems: 'center',
     justifyContent: 'center',
   },
   perfLabel: {
-    color: '#64748B',
+    color: '#636366',
     fontSize: 12,
     fontWeight: '700',
   },
   perfValue: {
-    color: '#0F172A',
+    color: '#1C1C1E',
     fontSize: 22,
     fontWeight: '900',
     letterSpacing: -0.5,
   },
   progressTrack: {
     height: 6,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#E5E5EA',
     borderRadius: 3,
     marginTop: 12,
     overflow: 'hidden',
   },
   progressBar: {
     height: '100%',
-    backgroundColor: '#10B981',
+    backgroundColor: '#1C1C1E',
     borderRadius: 3,
   },
   progressHint: {
-    color: '#64748B',
+    color: '#636366',
     fontSize: 11,
     fontWeight: '600',
     marginTop: 6,
   },
+  multiplierValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   surgeBadge: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: '#FFF6D8',
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 8,
   },
   surgeBadgeText: {
-    color: '#D97706',
+    color: '#8A6200',
     fontSize: 10,
     fontWeight: '700',
   },
   multiplierHint: {
-    color: '#64748B',
+    color: '#636366',
     fontSize: 11,
     fontWeight: '600',
     marginTop: 18,

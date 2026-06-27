@@ -1047,6 +1047,23 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         phase={driverStatus === 'ARRIVED' ? 'atPickup' : 'beforePickup'}
       />
 
+      <Modal visible={Boolean(user?.isBlocked)} transparent animationType="fade">
+        <View style={styles.blockedOverlay}>
+          <View style={styles.blockedCard}>
+            <View style={styles.blockedIcon}>
+              <Icon name="lock-closed-outline" size={30} color="#FFFFFF" />
+            </View>
+            <Text style={styles.blockedTitle}>Cuenta restringida</Text>
+            <Text style={styles.blockedText}>
+              Tu balance de comisiones en efectivo superó el límite permitido. Regulariza tu cuenta para volver a recibir viajes.
+            </Text>
+            <TouchableOpacity style={styles.blockedButton} activeOpacity={0.85}>
+              <Text style={styles.blockedButtonText}>Regularizar balance</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal
         visible={chatOrderId !== null}
         animationType="slide"
@@ -1132,6 +1149,56 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
 }
 
 const styles = StyleSheet.create({
+  blockedOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  blockedCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+  blockedIcon: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#FF3B30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  blockedTitle: {
+    color: '#1C1C1E',
+    fontSize: 20,
+    fontWeight: '900',
+    marginBottom: 8,
+  },
+  blockedText: {
+    color: '#3C3C43',
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  blockedButton: {
+    width: '100%',
+    backgroundColor: '#1C1C1E',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  blockedButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
   disclosureOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.6)',

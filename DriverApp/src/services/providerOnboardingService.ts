@@ -1,4 +1,4 @@
-import { client } from './amplifyConfig';
+import { authClient, client } from './amplifyConfig';
 
 // ── Mutación específica para actualizar solo el FCM token (campo ligero) ───────
 const UPDATE_PROVIDER_FCM_TOKEN = /* GraphQL */ `
@@ -39,7 +39,7 @@ const getProviderByUserId = async (userId: string): Promise<any | null> => {
 
 const ensureUser = async (sessionUser: AuthSessionUser) => {
   try {
-    await client.graphql({
+    await authClient.graphql({
       query: createUser,
       variables: {
         input: {
@@ -91,7 +91,7 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
   let providerId = existing?.id;
 
   if (providerId) {
-    await client.graphql({
+    await authClient.graphql({
       query: updateProvider,
       variables: {
         input: {
@@ -101,7 +101,7 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
       },
     });
   } else {
-    const created: any = await client.graphql({
+    const created: any = await authClient.graphql({
       query: createProvider,
       variables: {
         input: {
@@ -114,7 +114,7 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     providerId = created?.data?.createProvider?.id || sessionUser.userId;
   }
 
-  await client.graphql({
+  await authClient.graphql({
     query: createAdminNotification,
     variables: {
       input: {
@@ -138,7 +138,7 @@ export const updateProviderStatus = async (userId: string, status: string) => {
   const existing = await getProviderByUserId(userId);
   if (!existing?.id) return null;
 
-  const res = await client.graphql({
+  const res = await authClient.graphql({
     query: updateProvider,
     variables: {
       input: {
@@ -179,6 +179,9 @@ export const fetchFullProviderAccount = async (userId: string, email?: string | 
     createdAt: p.createdAt || new Date().toISOString(),
     status: p.status,
     rejectionReason: p.rejectionReason,
+    isBlocked: p.isBlocked ?? false,
+    blockedReason: p.blockedReason ?? null,
+    blockedAt: p.blockedAt ?? null,
     documents: {
       profilePhotoUri: p.profilePhotoUri || '',
       licensePhotoUri: p.licensePhotoUri || '',
@@ -209,7 +212,7 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
       return;
     }
 
-    await client.graphql({
+    await authClient.graphql({
       query: UPDATE_PROVIDER_FCM_TOKEN,
       variables: {
         input: {
@@ -239,7 +242,7 @@ export const clearProviderFcmToken = async (userId: string): Promise<void> => {
       return;
     }
 
-    await client.graphql({
+    await authClient.graphql({
       query: UPDATE_PROVIDER_FCM_TOKEN,
       variables: {
         input: {

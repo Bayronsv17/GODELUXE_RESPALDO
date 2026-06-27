@@ -6,7 +6,7 @@ const awsmobile = {
     "aws_appsync_graphqlEndpoint": "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql",
     "aws_appsync_region": "us-east-1",
     "aws_appsync_authenticationType": "API_KEY",
-    "aws_appsync_apiKey": "da2-gfwxkt7pjbdwpjgtt4n4fwe6iq",
+    "aws_appsync_apiKey": "da2-xcyflutxtbczhohbo6fahyxoii",
     "aws_cognito_identity_pool_id": "us-east-1:8fe028e9-beb7-46c3-b492-757d3eed4d47",
     "aws_cognito_region": "us-east-1",
     "aws_user_pools_id": "us-east-1_AcM4iAdY4",

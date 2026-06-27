@@ -35,7 +35,7 @@ import { APP_CONFIG } from './config/appConfig';
 import { configureAmplify } from './services/amplifyConfig';
 import { restoreCurrentSession, closeSession, deleteCurrentUserAccount } from './services/authService';
 import { fetchFullProviderAccount, subscribeToProviderStatus, updateProviderMultiplier } from './services/providerOnboardingService';
-import { listUserCars, createDriverCar, fetchCompletedOrders } from './services/amplifyDataService';
+import { listUserCars, createDriverCar, fetchCompletedOrders, updateDriverCar } from './services/amplifyDataService';
 import { LAST_LOCATION_KEY } from './hooks/useDriverLocation';
 import { TIER_MOCK_DATA } from './constants/driverConstants';
 import { initializePushNotifications, registerForegroundMessageHandler, registerTokenRefreshListener, revokeFCMToken } from './services/pushNotificationService';
@@ -43,7 +43,6 @@ import { clearProviderFcmToken, updateProviderFcmToken } from './services/provid
 import { DriverAccount, VehicleTier } from './types';
 import './i18n';
 import { syncLanguageWithDevice } from './i18n';
-
 import { DrawerMenu } from './components/DrawerMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -66,6 +65,8 @@ import { useOrderStore } from './store/useOrderStore';
 import { restoreDailyEarnings } from './store/useOrderStore';
 import { useChatStore } from './store/useChatStore';
 import { saveSecureData, getSecureData, removeSecureData } from './utils/secureStorage';
+
+const DRAWER_STATS_CACHE_VERSION = 'v2';
 
 configureAmplify();
 const rnBiometrics = new ReactNativeBiometrics();
@@ -103,7 +104,7 @@ const prewarmDrawerCache = async (userId: string, carId: string): Promise<void> 
       totalHistory: orders.length,
       ratedTrips: rated.length,
     };
-    await AsyncStorage.setItem(`drawer_stats_${userId}`, JSON.stringify(stats));
+    await AsyncStorage.setItem(`drawer_stats_${DRAWER_STATS_CACHE_VERSION}_${userId}_${carId}`, JSON.stringify(stats));
   } catch (e) {
     console.warn('[prewarmDrawerCache] Error:', e);
   }
@@ -245,8 +246,12 @@ function AppContent() {
           const cars = await withTimeout(listUserCars(session.userId), STARTUP_HYDRATION_TIMEOUT_MS).catch(() => []);
           const existingCar = cars?.[0];
           if (existingCar) {
-            setCar(existingCar);
-            if (existingCar.isActive) setTotalEarnings(0, session.userId);
+            setCar({ ...existingCar, isActive: false });
+            if (existingCar.isActive) {
+              void updateDriverCar({ id: existingCar.id, isActive: false }, { allowOfflineQueue: false }).catch((err) => {
+                console.warn('[AppHydration] No se pudo cerrar disponibilidad previa:', err);
+              });
+            }
             // Pre-calentar caché del drawer en background — para que la primera apertura sea instantánea
             void prewarmDrawerCache(session.userId, existingCar.id);
           } else {
@@ -371,7 +376,12 @@ function AppContent() {
             const cars = await listUserCars(authUser.userId).catch(() => []);
             const existingCar = cars?.[0];
             if (existingCar) {
-              setCar(existingCar);
+              setCar({ ...existingCar, isActive: false });
+              if (existingCar.isActive) {
+                void updateDriverCar({ id: existingCar.id, isActive: false }, { allowOfflineQueue: false }).catch((err) => {
+                  console.warn('[App] No se pudo cerrar disponibilidad previa:', err);
+                });
+              }
             } else {
               const newCar = await createDriverCar({
                 userId: authUser.userId,
@@ -894,9 +904,7 @@ const styles = StyleSheet.create({
   },
   modalBtnCancel: {
     flex: 1,
-    backgroundColor: '#F9F9F9',
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
+    backgroundColor: '#F2F3F5',
   },
   modalBtnCancelText: {
     color: '#1C1C1E',
@@ -916,12 +924,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   modalBtnDestructive: {
-    backgroundColor: 'rgba(255,59,48,0.10)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,59,48,0.3)',
+    backgroundColor: '#FF3B30',
   },
   modalBtnDestructiveText: {
-    color: '#FF3B30',
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
   },

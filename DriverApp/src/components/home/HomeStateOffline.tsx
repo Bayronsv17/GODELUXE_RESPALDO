@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   darkStatusCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     borderRadius: 20,
     paddingHorizontal: 20,
     paddingVertical: 20,
@@ -240,8 +240,8 @@ const styles = StyleSheet.create({
     width: 140,
     height: 140,
     borderRadius: 70,
-    backgroundColor: '#1e293b',
-    opacity: 0.45,
+    backgroundColor: '#2C2C2E',
+    opacity: 0.55,
   },
   darkCardHeaderRow: {
     flexDirection: 'row',
@@ -252,7 +252,7 @@ const styles = StyleSheet.create({
   darkCardBrand: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#fbbf24',
+    color: '#FFFFFF',
     letterSpacing: 0.6,
   },
   darkCardTitle: {
@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   connectButton: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#111111',
     width: '100%',
     height: 48,
     borderRadius: 14,
@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 6,
-    shadowColor: '#0f172a',
+    shadowColor: '#111111',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,

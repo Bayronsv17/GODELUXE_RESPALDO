@@ -8,6 +8,12 @@
       "expirationTime": 60,
       "apiKeyExpirationDate": "2026-04-13T14:48:32.231Z",
       "keyDescription": ""
-    }
+    },
+    "additionalAuthTypes": [
+      {
+        "mode": "AMAZON_COGNITO_USER_POOLS",
+        "cognitoUserPoolId": "authauthgodeluxe"
+      }
+    ]
   }
 }

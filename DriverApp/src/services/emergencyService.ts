@@ -1,4 +1,4 @@
-import { client } from './amplifyConfig';
+import { authClient } from './amplifyConfig';
 import { createAdminNotification } from '../graphql/mutations';
 
 interface SOSParams {
@@ -19,7 +19,7 @@ export async function sendSOSAlert({
   lng,
 }: SOSParams) {
   try {
-    const response = await client.graphql({
+    const response = await authClient.graphql({
       query: createAdminNotification,
       variables: {
         input: {

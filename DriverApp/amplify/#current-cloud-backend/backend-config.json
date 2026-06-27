@@ -1,15 +1,30 @@
 {
   "api": {
     "godeluxe": {
-      "dependsOn": [],
+      "dependsOn": [
+        {
+          "attributes": [
+            "UserPoolId"
+          ],
+          "category": "auth",
+          "resourceName": "authgodeluxe"
+        }
+      ],
       "output": {
         "authConfig": {
-          "additionalAuthenticationProviders": [],
+          "additionalAuthenticationProviders": [
+            {
+              "authenticationType": "AMAZON_COGNITO_USER_POOLS",
+              "userPoolConfig": {
+                "userPoolId": "authauthgodeluxe"
+              }
+            }
+          ],
           "defaultAuthentication": {
             "apiKeyConfig": {
-              "apiKeyExpirationDate": "2026-04-13T14:48:32.231Z",
-              "apiKeyExpirationDays": 60,
-              "description": ""
+              "apiKeyExpirationDate": "2027-06-24T20:28:07.655Z",
+              "apiKeyExpirationDays": 365,
+              "description": "driver-dev-key"
             },
             "authenticationType": "API_KEY"
           }

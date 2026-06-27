@@ -18,4 +18,4 @@ export const configureAmplify = () => {
 configureAmplify();
 
 export const client = generateClient({ authMode: 'apiKey' }) as any;
-export const authClient = generateClient({ authMode: 'apiKey' }) as any;
+export const authClient = generateClient({ authMode: 'userPool' }) as any;

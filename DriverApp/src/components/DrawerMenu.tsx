@@ -25,6 +25,7 @@ import { S3Image } from './S3Image';
 
 const DRAWER_WIDTH = L.sidebar.width;
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = L.window;
+const DRAWER_STATS_CACHE_VERSION = 'v2';
 
 interface MenuItem {
     id: string;
@@ -149,12 +150,12 @@ export function DrawerMenu({
         }
     }, [visible, driverAccount?.userId, resolvedCarId]);
 
-    const CACHE_KEY = `drawer_stats_${driverAccount?.userId ?? 'unknown'}`;
+    const CACHE_KEY = `drawer_stats_${DRAWER_STATS_CACHE_VERSION}_${driverAccount?.userId ?? 'unknown'}_${resolvedCarId ?? 'no-car'}`;
 
     const loadStatsWithCache = async (userId: string) => {
         // 1. Leer caché y mostrar INMEDIATAMENTE — sin ningún estado de carga visible
         try {
-            const cached = await AsyncStorage.getItem(`drawer_stats_${userId}`);
+            const cached = await AsyncStorage.getItem(CACHE_KEY);
             if (cached) {
                 setStats(JSON.parse(cached));
             }
@@ -220,19 +221,6 @@ export function DrawerMenu({
             label: 'Inicio',
             onPress: () => { onClose(); setTimeout(onNavigateHome, 220); },
         },
-        {
-            id: 'inbox',
-            icon: 'mail-outline',
-            label: 'Inbox',
-            onPress: () => {
-                if (hasActiveOrder) {
-                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
-                    return;
-                }
-                onClose();
-                setTimeout(onNavigateInbox, 220);
-            },
-        },
     ];
 
     const driverItems: MenuItem[] = [
@@ -260,6 +248,19 @@ export function DrawerMenu({
                 }
                 onClose();
                 setTimeout(onNavigateAnalytics, 220);
+            },
+        },
+        {
+            id: 'inbox',
+            icon: 'mail-outline',
+            label: 'Inbox',
+            onPress: () => {
+                if (hasActiveOrder) {
+                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
+                    return;
+                }
+                onClose();
+                setTimeout(onNavigateInbox, 220);
             },
         },
         {
@@ -646,7 +647,7 @@ const styles = StyleSheet.create({
         marginRight: 14,
     },
     menuItemIconActive: {
-        backgroundColor: 'rgba(212, 175, 55, 0.1)',
+        backgroundColor: '#FFF2BF',
     },
     menuItemText: {
         flex: 1,
@@ -689,7 +690,7 @@ const styles = StyleSheet.create({
         width: 38,
         height: 38,
         borderRadius: 19,
-        backgroundColor: 'rgba(255, 59, 48, 0.08)',
+        backgroundColor: '#FFE9E8',
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 14,

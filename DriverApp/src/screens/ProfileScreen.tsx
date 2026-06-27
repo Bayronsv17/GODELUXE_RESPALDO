@@ -132,11 +132,11 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                 <View style={styles.vipCard}>
                     <View style={styles.vipCardLeft}>
                         <View style={styles.vipIconCircle}>
-                            <Icon name="sparkles" size={20} color="#F5C518" />
+                            <Icon name="trending-up-outline" size={19} color="#1C1C1E" />
                         </View>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.vipLabel}>MULTIPLICADOR DE GANANCIAS</Text>
-                            <Text style={styles.vipSubtitle}>Tarifa base aumentada para conductor VIP</Text>
+                            <Text style={styles.vipLabel}>MULTIPLICADOR</Text>
+                            <Text style={styles.vipSubtitle}>Factor aplicado a la tarifa base</Text>
                         </View>
                     </View>
                     <Text style={styles.vipValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
@@ -210,7 +210,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                         onPress={onDeleteAccount}
                         activeOpacity={0.7}
                     >
-                        <Icon name="trash-outline" size={18} color="#FF3B30" />
+                        <Icon name="trash-outline" size={18} color="#FFFFFF" />
                         <Text style={styles.deleteText}>Eliminar mi cuenta</Text>
                     </TouchableOpacity>
                 )}
@@ -327,12 +327,12 @@ const styles = StyleSheet.create({
         borderWidth: 1,
     },
     statusBadgeApproved: {
-        backgroundColor: 'rgba(52, 199, 89, 0.08)',
-        borderColor: 'rgba(52, 199, 89, 0.2)',
+        backgroundColor: '#EAF8EF',
+        borderColor: '#BFE8CC',
     },
     statusBadgePending: {
-        backgroundColor: 'rgba(255, 149, 0, 0.08)',
-        borderColor: 'rgba(255, 149, 0, 0.2)',
+        backgroundColor: '#FFF6D8',
+        borderColor: '#F5C04A',
     },
     statusDot: {
         width: 6,
@@ -361,15 +361,17 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        backgroundColor: '#1C1C1E',
+        backgroundColor: '#FFFFFF',
         borderRadius: 18,
-        padding: 18,
+        padding: 16,
         shadowColor: '#000',
-        shadowOpacity: 0.15,
+        shadowOpacity: 0.03,
         shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 4,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
         marginBottom: 24,
+        borderWidth: 1,
+        borderColor: '#E5E5EA',
     },
     vipCardLeft: {
         flexDirection: 'row',
@@ -381,25 +383,25 @@ const styles = StyleSheet.create({
         width: 36,
         height: 36,
         borderRadius: 18,
-        backgroundColor: 'rgba(245, 197, 24, 0.15)',
+        backgroundColor: '#F2F2F7',
         alignItems: 'center',
         justifyContent: 'center',
     },
     vipLabel: {
         fontSize: 11,
         fontWeight: '800',
-        color: '#F5C518',
+        color: '#8E8E93',
         letterSpacing: 0.8,
     },
     vipSubtitle: {
-        fontSize: 11,
-        color: '#AEAEB2',
+        fontSize: 12,
+        color: '#636366',
         marginTop: 2,
     },
     vipValue: {
-        fontSize: 26,
+        fontSize: 24,
         fontWeight: '800',
-        color: '#FFFFFF',
+        color: '#1C1C1E',
         letterSpacing: -0.5,
     },
 
@@ -483,10 +485,10 @@ const styles = StyleSheet.create({
         borderRadius: 6,
     },
     docBadgeOk: {
-        backgroundColor: 'rgba(52, 199, 89, 0.08)',
+        backgroundColor: '#EAF8EF',
     },
     docBadgeMissing: {
-        backgroundColor: 'rgba(255, 59, 48, 0.08)',
+        backgroundColor: '#FFE9E8',
     },
     docBadgeText: {
         fontSize: 11,
@@ -518,17 +520,15 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: 'rgba(255, 59, 48, 0.08)',
+        backgroundColor: '#FF3B30',
         borderRadius: 14,
         paddingVertical: 14,
         marginTop: 20,
         gap: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(255, 59, 48, 0.2)',
     },
     deleteText: {
-        color: '#FF3B30',
+        color: '#FFFFFF',
         fontSize: 14,
-        fontWeight: '700',
+        fontWeight: '800',
     },
 });

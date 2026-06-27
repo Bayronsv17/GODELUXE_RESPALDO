@@ -1,6 +1,6 @@
 input AMPLIFY { globalAuthRule: AuthRule = { allow: public } } # FOR TESTING ONLY!
 
-type User @model @auth(rules: [{allow: public}]) {
+type User @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   username: String!
   email: String
@@ -9,7 +9,7 @@ type User @model @auth(rules: [{allow: public}]) {
   orders: [Order] @hasMany(indexName: "byUser", fields: ["id"])
 }
 
-type Provider @model @auth(rules: [{allow: public}]) {
+type Provider @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   email: AWSEmail!
   username: String!
@@ -41,6 +41,9 @@ type Provider @model @auth(rules: [{allow: public}]) {
   stripeDetailsSubmitted: Boolean
   stripeExternalAccountLast4: String
   stripeOnboardingCompletedAt: AWSDateTime
+  isBlocked: Boolean
+  blockedReason: String
+  blockedAt: AWSDateTime
   pendingPayoutCents: Int
   totalEarningsCents: Int
   lastPayoutAt: AWSDateTime
@@ -50,7 +53,7 @@ type Provider @model @auth(rules: [{allow: public}]) {
   user: User @belongsTo(fields: ["userId"])
 }
 
-type Payout @model @auth(rules: [{allow: public}]) {
+type Payout @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   providerUserId: ID!
   orderId: ID
@@ -66,6 +69,37 @@ type Payout @model @auth(rules: [{allow: public}]) {
   paidAt: AWSDateTime
 }
 
+type DriverBalance @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
+  id: ID!
+  providerUserId: ID! @index(name: "byProviderUserWeek", sortKeyFields: ["weekStart"], queryField: "driverBalancesByProviderUserWeek")
+  weekStart: AWSDateTime!
+  saldoTarjetaCents: Int!
+  comisionEfectivoPendienteCents: Int!
+  balanceGeneralCents: Int!
+  isBlocked: Boolean
+  lastMovementAt: AWSDateTime
+}
+
+type DriverBalanceMovement @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
+  id: ID!
+  providerUserId: ID! @index(name: "byProviderUserOccurredAt", sortKeyFields: ["occurredAt"], queryField: "driverBalanceMovementsByProviderUserOccurredAt")
+  balanceId: ID!
+  weekStart: AWSDateTime
+  orderId: ID
+  movementType: String!
+  paymentMethod: String!
+  grossCents: Int!
+  platformFeeCents: Int!
+  netCents: Int!
+  saldoTarjetaDeltaCents: Int!
+  comisionEfectivoDeltaCents: Int!
+  balanceGeneralDeltaCents: Int!
+  idempotencyKey: String! @index(name: "byIdempotencyKey", queryField: "driverBalanceMovementByIdempotencyKey")
+  currency: String!
+  occurredAt: AWSDateTime!
+  createdAt: AWSDateTime
+}
+
 enum PayoutChannelStatus {
   NOT_REQUESTED
   PENDING
@@ -75,7 +109,7 @@ enum PayoutChannelStatus {
   CANCELED
 }
 
-type PaymentTransaction @model @auth(rules: [{allow: public}]) {
+type PaymentTransaction @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   orderId: ID
   providerName: String!
@@ -89,7 +123,7 @@ type PaymentTransaction @model @auth(rules: [{allow: public}]) {
   processedAt: AWSDateTime!
 }
 
-type AdminNotification @model @auth(rules: [{allow: public}]) {
+type AdminNotification @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   type: String!
   title: String!
@@ -105,7 +139,7 @@ type AdminNotification @model @auth(rules: [{allow: public}]) {
   createdAt: AWSDateTime
 }
 
-type Car @model @auth(rules: [{allow: public}]) {
+type Car @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   type: String!
   latitude: Float
@@ -118,7 +152,7 @@ type Car @model @auth(rules: [{allow: public}]) {
   activeOrder: Order @hasOne(fields: ["orderID"])
 }
 
-type Order @model @auth(rules: [{allow: public}]) {
+type Order @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   createdAt: String
   type: String!
@@ -129,7 +163,7 @@ type Order @model @auth(rules: [{allow: public}]) {
   destLongitude: Float!
   userId: ID! @index(name: "byUser")
   user: User @belongsTo(fields: ["userId"])
-  carId: ID @index(name: "byCar")
+  carId: ID @index(name: "byCar") @index(name: "byCarCreatedAt", sortKeyFields: ["createdAt"], queryField: "ordersByCarCreatedAt")
   car: Car @belongsTo(fields: ["carId"])
   fareTotal: Float
   distance: Float
@@ -155,7 +189,7 @@ type Order @model @auth(rules: [{allow: public}]) {
   tipAmount: Float
 }
 
-type Message @model @auth(rules: [{allow: public}]) {
+type Message @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {
   id: ID!
   orderId: ID! @index(name: "byOrder", sortKeyFields: ["createdAt"], queryField: "messagesByOrderId")
   senderId: String!

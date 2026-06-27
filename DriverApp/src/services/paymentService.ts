@@ -27,7 +27,8 @@ interface CaptureResponse {
  */
 export async function capturePaymentIntent(
     paymentIntentId: string,
-    amountToCaptureCents?: number
+    amountToCaptureCents?: number,
+    orderId?: string
 ): Promise<{
     success: boolean;
     status: string;
@@ -74,7 +75,8 @@ export async function capturePaymentIntent(
             body: JSON.stringify({
                 action: 'capture',
                 paymentIntentId: paymentIntentId,
-                amountToCaptureCents: amountToCaptureCents ? Math.round(amountToCaptureCents) : undefined
+                amountToCaptureCents: amountToCaptureCents ? Math.round(amountToCaptureCents) : undefined,
+                orderId
             })
         });
 

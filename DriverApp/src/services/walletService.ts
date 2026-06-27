@@ -32,6 +32,11 @@ export interface WalletBalance {
     pending: number;       // Pendientes de liquidar
     currency: string;      // 'MXN'
     lastUpdated: string;   // ISO timestamp
+    saldoTarjetaCents: number;
+    comisionEfectivoPendienteCents: number;
+    balanceGeneralCents: number;
+    isBlocked: boolean;
+    weekStart?: string | null;
 }
 
 export interface WalletTransaction {
@@ -71,6 +76,84 @@ export interface WalletOnboardingLink {
     url: string;
     expiresAt: string;
 }
+
+export interface DriverBalance {
+    id: string;
+    providerUserId: string;
+    weekStart: string;
+    saldoTarjetaCents: number;
+    comisionEfectivoPendienteCents: number;
+    balanceGeneralCents: number;
+    isBlocked: boolean;
+    lastMovementAt?: string | null;
+}
+
+export interface DriverBalanceMovement {
+    id: string;
+    providerUserId: string;
+    balanceId: string;
+    orderId?: string | null;
+    movementType: string;
+    paymentMethod: 'CARD' | 'CASH' | 'PAYOUT' | 'ADJUSTMENT';
+    grossCents: number;
+    platformFeeCents: number;
+    netCents: number;
+    saldoTarjetaDeltaCents: number;
+    comisionEfectivoDeltaCents: number;
+    balanceGeneralDeltaCents: number;
+    idempotencyKey: string;
+    currency: string;
+    occurredAt: string;
+}
+
+export interface WalletTripOrder {
+    id: string;
+    fareTotal?: number | null;
+    createdAt?: string | null;
+    originAddress?: string | null;
+    destAddress?: string | null;
+    status?: string | null;
+    paymentIntentId?: string | null;
+    paymentStatus?: string | null;
+    paymentProvider?: string | null;
+}
+
+export interface WalletTripPage {
+    items: WalletTripOrder[];
+    nextToken: string | null;
+    hasMore: boolean;
+}
+
+export interface WalletSettleResponse {
+    balance: DriverBalance;
+    movement: DriverBalanceMovement;
+    isBlocked: boolean;
+}
+
+const parseApiResponse = async (response: Response): Promise<any> => {
+    const text = await response.text();
+    if (!text) return {};
+
+    try {
+        return JSON.parse(text);
+    } catch {
+        return { message: text };
+    }
+};
+
+const buildApiErrorMessage = (data: any, status: number, fallback: string): string => {
+    const rawMessage = data?.error || data?.message || data?.details;
+    if (typeof rawMessage === 'string' && rawMessage.trim()) {
+        if (rawMessage.trim().toLowerCase() === 'internal server error') {
+            return 'No se pudo iniciar la vinculación bancaria. Intenta de nuevo en unos minutos.';
+        }
+        return rawMessage.trim();
+    }
+
+    return status >= 500
+        ? 'El servidor de pagos no pudo procesar la solicitud. Intenta de nuevo en unos minutos.'
+        : fallback;
+};
 
 // â”€â”€â”€ Helper de DecodificaciÃ³n de JWT (React Native Safe) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -141,7 +224,7 @@ export async function fetchStripeAccount(driverToken: string): Promise<StripeCon
         if (response.ok) {
             const stripeAccountStatus = (data.status || 'NOT_CONNECTED') as AccountStatus;
             const stripeExternalAccountLast4 = data.bankLast4 || undefined;
-            const stripeExternalAccountBank = data.bankName || (stripeExternalAccountLast4 ? 'Cuenta de dÃ©bito' : undefined);
+            const stripeExternalAccountBank = data.bankName || (stripeExternalAccountLast4 ? 'Cuenta de débito' : undefined);
 
             return {
                 status: stripeAccountStatus,
@@ -178,22 +261,25 @@ export async function generateOnboardingLink(
     const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
+            'Content-Type': 'application/json',
             'Authorization': `Bearer ${driverToken}`
-        }
+        },
+        body: JSON.stringify({ returnUrl, refreshUrl })
     });
 
-    let data: any = {};
-    try {
-        data = await response.json();
-    } catch (e) {}
+    const data = await parseApiResponse(response);
 
     if (!response.ok) {
-        throw new Error(data.error || data.message || `Error del servidor (HTTP ${response.status}). Posible timeout de AWS Lambda.`);
+        throw new Error(buildApiErrorMessage(
+            data,
+            response.status,
+            `No se pudo generar el enlace de vinculación (HTTP ${response.status}).`,
+        ));
     }
 
     const url = data.url;
     if (!url) {
-        throw new Error('El servidor de pagos no devolviÃ³ una URL de vinculaciÃ³n.');
+        throw new Error('El servidor de pagos no devolvió una URL de vinculación.');
     }
 
     return {
@@ -224,7 +310,67 @@ export async function fetchWalletBalance(driverToken: string): Promise<WalletBal
         available: data.available ?? 0,
         pending: data.pending ?? 0,
         currency: (data.currency || 'MXN').toUpperCase(),
-        lastUpdated: new Date().toISOString()
+        lastUpdated: new Date().toISOString(),
+        saldoTarjetaCents: data.saldoTarjetaCents ?? 0,
+        comisionEfectivoPendienteCents: data.comisionEfectivoPendienteCents ?? 0,
+        balanceGeneralCents: data.balanceGeneralCents ?? 0,
+        isBlocked: Boolean(data.isBlocked),
+        weekStart: data.weekStart ?? null,
+    };
+}
+
+export async function settleWalletTrip(
+    driverToken: string,
+    orderId: string
+): Promise<WalletSettleResponse> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/trips/settle`;
+    const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${driverToken}`
+        },
+        body: JSON.stringify({ orderId })
+    });
+
+    const data = await parseApiResponse(response);
+    if (!response.ok) {
+        throw new Error(buildApiErrorMessage(
+            data,
+            response.status,
+            'No se pudo cerrar el movimiento financiero del viaje.',
+        ));
+    }
+
+    return data as WalletSettleResponse;
+}
+
+export async function fetchWalletTripsPage(
+    driverToken: string,
+    opts: { limit?: number; nextToken?: string | null; fromDate?: string | null } = {}
+): Promise<WalletTripPage> {
+    const params = new URLSearchParams();
+    if (opts.limit) params.append('limit', String(opts.limit));
+    if (opts.nextToken) params.append('nextToken', opts.nextToken);
+    if (opts.fromDate) params.append('fromDate', opts.fromDate);
+
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/trips${params.toString() ? `?${params.toString()}` : ''}`;
+    const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+            'Authorization': `Bearer ${driverToken}`
+        }
+    });
+
+    const data = await parseApiResponse(response);
+    if (!response.ok) {
+        throw new Error(data.error || data.message || 'No se pudo consultar el historial de viajes.');
+    }
+
+    return {
+        items: Array.isArray(data.items) ? data.items : [],
+        nextToken: data.nextToken ?? null,
+        hasMore: Boolean(data.hasMore),
     };
 }
 
@@ -236,7 +382,11 @@ export async function fetchStripeTransactions(
     driverToken: string,
     opts: { limit?: number; startingAfter?: string } = {}
 ): Promise<WalletTransaction[]> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transactions`;
+    const params: string[] = [];
+    if (opts.limit) params.push(`limit=${encodeURIComponent(String(opts.limit))}`);
+    if (opts.startingAfter) params.push(`startingAfter=${encodeURIComponent(opts.startingAfter)}`);
+    const qs = params.join('&');
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transactions${qs ? `?${qs}` : ''}`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
@@ -275,38 +425,13 @@ export async function fetchStripeTransactions(
 }
 
 /**
- * Solicita un payout al banco vinculado (si es admitido manualmente).
+ * Los payouts manuales no estan disponibles para conductores.
+ * El backend ejecuta depositos semanales automaticos.
  */
 export async function requestPayout(driverToken: string, amountCents = 0): Promise<WalletPayout> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/payout`;
-    const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${driverToken}`
-        },
-        body: JSON.stringify({
-            amountCents
-        })
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-        throw new Error(data.error || data.message || 'No se pudo solicitar el retiro.');
-    }
-
-    if (!data.id || !data.amount || !data.arrivalDate) {
-        throw new Error('El servidor de pagos devolvio una respuesta incompleta.');
-    }
-
-    return {
-        id: data.id,
-        amount: data.amount,
-        status: (String(data.status || 'PENDING').toUpperCase() as PayoutStatus),
-        arrivalDate: data.arrivalDate,
-        bankLast4: data.bankLast4,
-        createdAt: data.createdAt || new Date().toISOString()
-    };
+    void driverToken;
+    void amountCents;
+    throw new Error('Los retiros manuales estan deshabilitados. Los depositos se ejecutan automaticamente cada semana.');
 }
 
 // â”€â”€â”€ Suscripciones en Tiempo Real (GraphQL) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -355,7 +480,7 @@ export function subscribeToProviderStripeUpdates(
 
 // â”€â”€â”€ Conversor de Viajes a Transacciones â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-const PLATFORM_FEE_RATE = 0.20;
+export const PLATFORM_FEE_RATE = 0.12;
 
 const CARD_PAYMENT_STATUSES = new Set([
     'AUTHORIZED',
@@ -367,28 +492,39 @@ const CARD_PAYMENT_STATUSES = new Set([
 ]);
 
 const CASH_PAYMENT_STATUSES = new Set([
-    'NO_PAYMENT_INTENT',
     'CASH',
     'CASH_CAPTURED',
 ]);
 
 const normalizePaymentStatus = (status?: string | null) => (status ?? '').trim().toUpperCase();
+const normalizePaymentProvider = (provider?: string | null) => (provider ?? '').trim().toUpperCase();
 
 export function resolveWalletPaymentMethod(order: {
     paymentIntentId?: string | null;
     paymentStatus?: string | null;
+    paymentProvider?: string | null;
+    status?: string | null;
 }): NonNullable<WalletTransaction['paymentMethod']> {
     if (order.paymentIntentId?.trim()) {
         return 'CARD';
     }
 
+    const paymentProvider = normalizePaymentProvider(order.paymentProvider);
+    if (paymentProvider === 'CASH') {
+        return 'CASH';
+    }
+
     const paymentStatus = normalizePaymentStatus(order.paymentStatus);
-    if (CARD_PAYMENT_STATUSES.has(paymentStatus)) {
+    if (CASH_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CASH';
+    }
+
+    if (paymentProvider === 'STRIPE' && CARD_PAYMENT_STATUSES.has(paymentStatus)) {
         return 'CARD';
     }
 
-    if (CASH_PAYMENT_STATUSES.has(paymentStatus)) {
-        return 'CASH';
+    if (CARD_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CARD';
     }
 
     return 'PENDING';
@@ -403,6 +539,7 @@ export function orderToWalletTransaction(order: {
     status: string;
     paymentIntentId?: string | null;
     paymentStatus?: string | null;
+    paymentProvider?: string | null;
 }): WalletTransaction {
     const fareTotal = order.fareTotal ?? 0;
     const amountCents = Math.round(fareTotal * 100);
@@ -412,10 +549,10 @@ export function orderToWalletTransaction(order: {
     const origin = order.originAddress ?? 'Origen';
     const dest = order.destAddress ?? 'Destino';
     const descLabel = origin !== 'Origen' || dest !== 'Destino'
-        ? `${origin} â†’ ${dest}`
+        ? `${origin} -> ${dest}`
         : 'Viaje completado';
 
-    // Un viaje solo es de tarjeta si tiene un ID de Stripe vÃ¡lido
+    // Un viaje solo es de tarjeta si tiene un ID de Stripe valido
     const paymentMethod = resolveWalletPaymentMethod(order);
 
     return {
@@ -425,44 +562,10 @@ export function orderToWalletTransaction(order: {
         amount: amountCents,
         net: netCents,
         fee: feeCents,
-        description: `Viaje Â· ${descLabel}`,
+        description: `Viaje · ${descLabel}`,
         orderId: order.id,
         createdAt: order.createdAt ?? new Date().toISOString(),
         paymentMethod,
     };
 }
 
-// â”€â”€â”€ Transfer de Ganancias al Conductor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-/**
- * Transfiere el 80% del monto capturado de un viaje a la cuenta Stripe Connect del conductor.
- * Debe llamarse despuÃ©s de que capturePaymentIntent() devuelva success = true.
- */
-export async function transferTripEarnings(
-    driverToken: string,
-    paymentIntentId: string,
-    orderId: string
-): Promise<{ transferId: string; amountCents: number; currency: string }> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transfer`;
-
-    const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${driverToken}`,
-        },
-        body: JSON.stringify({ paymentIntentId, orderId }),
-    });
-
-    const data = await response.json().catch(() => ({})) as any;
-
-    if (!response.ok) {
-        throw new Error(data.error || `Transfer fallÃ³ (HTTP ${response.status})`);
-    }
-
-    return {
-        transferId: data.transferId,
-        amountCents: data.amountCents,
-        currency: data.currency,
-    };
-}

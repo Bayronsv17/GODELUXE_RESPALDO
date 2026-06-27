@@ -10,6 +10,8 @@ export const C = {
     bgCard: '#FFFFFF',              // Card clara general
     bgCardLight: '#F3F4F6',         // Card con ligero lift
     bgOverlay: 'rgba(0,0,0,0.4)',   // Modal backdrop
+    surface: '#FFFFFF',
+    surfaceMuted: '#F2F2F7',
 
     // ─── Acentos (Client app usa negro/gris oscuro como acento) ────────────────────────────────────
     gold: '#1C1C1E',                // Acento principal (gris muy oscuro/negro)
@@ -33,6 +35,11 @@ export const C = {
     success: '#34C759',             // Completado / OK (iOS green)
     error: '#FF3B30',               // Error / cancelado (iOS red)
     warning: '#FF9500',             // Advertencia (iOS orange)
+    primary: '#1C1C1E',
+    primaryPressed: '#000000',
+    danger: '#FF3B30',
+    dangerPressed: '#D70015',
+    textOnDanger: '#FFFFFF',
 } as const;
 
 export type ColorKey = keyof typeof C;
