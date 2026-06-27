@@ -37,6 +37,7 @@ export interface WalletBalance {
     balanceGeneralCents: number;
     isBlocked: boolean;
     weekStart?: string | null;
+    lastMovementAt?: string | null;
 }
 
 export interface WalletTransaction {
@@ -186,7 +187,7 @@ export function getUserIdFromToken(token: string): string | null {
         const payload = JSON.parse(decoded);
         return payload.sub || null;
     } catch (e) {
-        console.error('[walletService] Error parsing token JWT:', e);
+        void 0;
         return null;
     }
 }
@@ -235,10 +236,10 @@ export async function fetchStripeAccount(driverToken: string): Promise<StripeCon
                 bankName: stripeExternalAccountBank,
             };
         } else {
-            console.warn('[walletService] REST fetch returned non-ok status:', data);
+            void 0;
         }
     } catch (err) {
-        console.warn('[walletService] Error fetching status from REST API:', err);
+        void 0;
     }
 
     return {
@@ -316,6 +317,7 @@ export async function fetchWalletBalance(driverToken: string): Promise<WalletBal
         balanceGeneralCents: data.balanceGeneralCents ?? 0,
         isBlocked: Boolean(data.isBlocked),
         weekStart: data.weekStart ?? null,
+        lastMovementAt: data.lastMovementAt ?? null,
     };
 }
 
@@ -450,7 +452,7 @@ export function subscribeToPayoutUpdates(
             if (raw) onNext(raw);
         },
         error: (err: any) => {
-            console.warn('[walletService] subscribeToPayoutUpdates error:', err);
+            void 0;
             if (onError) onError(err);
         }
     });
@@ -471,7 +473,7 @@ export function subscribeToProviderStripeUpdates(
             if (raw) onNext(raw);
         },
         error: (err: any) => {
-            console.warn('[walletService] subscribeToProviderStripeUpdates error:', err);
+            void 0;
             if (onError) onError(err);
         }
     });

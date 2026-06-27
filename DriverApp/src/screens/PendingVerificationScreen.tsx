@@ -57,7 +57,7 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
             const status = await fetchProviderStatus(authUser.userId);
 
             if (status && status !== driverAccount.status) {
-                console.log(`[PendingVerification] ¡Cambio detectado! Descargando perfil completo...`);
+                void 0;
                 
                 // Descargar TODO el perfil, no solo el status
                 const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
@@ -71,7 +71,7 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                 }
             }
         } catch (err) {
-            console.warn('[PendingVerification] Error:', err);
+            void 0;
         } finally {
             if (manual) setChecking(false);
         }

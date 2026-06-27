@@ -1,35 +1,31 @@
 import { create } from 'zustand';
-import { StripeConnectAccount, WalletBalance, WalletTransaction } from '../services/walletService';
+import { StripeConnectAccount, WalletTransaction } from '../services/walletService';
 
 interface WalletState {
   stripeAccount: StripeConnectAccount | null;
-  stripeBalance: WalletBalance | null;
   stripeTransactions: WalletTransaction[];
   lastStripeFetchTime: number | null;
   setStripeData: (
     account: StripeConnectAccount | null,
-    balance: WalletBalance | null,
-    transactions: WalletTransaction[]
+    transactions: WalletTransaction[],
+    fetchedAt?: number
   ) => void;
   clearStripeData: () => void;
 }
 
 export const useWalletStore = create<WalletState>((set) => ({
   stripeAccount: null,
-  stripeBalance: null,
   stripeTransactions: [],
   lastStripeFetchTime: null,
-  setStripeData: (account, balance, transactions) =>
+  setStripeData: (account, transactions, fetchedAt = Date.now()) =>
     set({
       stripeAccount: account,
-      stripeBalance: balance,
       stripeTransactions: transactions,
-      lastStripeFetchTime: Date.now(),
+      lastStripeFetchTime: fetchedAt,
     }),
   clearStripeData: () =>
     set({
       stripeAccount: null,
-      stripeBalance: null,
       stripeTransactions: [],
       lastStripeFetchTime: null,
     }),

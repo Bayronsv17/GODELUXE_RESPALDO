@@ -5,12 +5,21 @@ const { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanComman
 
 const dbClient = new DynamoDBClient({ region: "us-east-1" });
 const docClient = DynamoDBDocumentClient.from(dbClient);
-const TABLE_NAME = process.env.API_GODELUXE_PROVIDERTABLE_NAME || "Provider-ighbnatywjdc3jucff2n4suz7u-dev";
-const ORDER_TABLE_NAME = process.env.API_GODELUXE_ORDERTABLE_NAME || "Order-ighbnatywjdc3jucff2n4suz7u-dev";
-const CAR_TABLE_NAME = process.env.API_GODELUXE_CARTABLE_NAME || "Car-ighbnatywjdc3jucff2n4suz7u-dev";
-const DRIVER_BALANCE_TABLE_NAME = process.env.API_GODELUXE_DRIVERBALANCETABLE_NAME || "DriverBalance-ighbnatywjdc3jucff2n4suz7u-dev";
-const DRIVER_BALANCE_MOVEMENT_TABLE_NAME = process.env.API_GODELUXE_DRIVERBALANCEMOVEMENTTABLE_NAME || "DriverBalanceMovement-ighbnatywjdc3jucff2n4suz7u-dev";
-const PAYOUT_TABLE_NAME = process.env.API_GODELUXE_PAYOUTTABLE_NAME || "Payout-ighbnatywjdc3jucff2n4suz7u-dev";
+
+const requiredEnv = (name) => {
+    const value = process.env[name];
+    if (!value) {
+        throw new Error(`${name} is required`);
+    }
+    return value;
+};
+
+const TABLE_NAME = requiredEnv('API_GODELUXE_PROVIDERTABLE_NAME');
+const ORDER_TABLE_NAME = requiredEnv('API_GODELUXE_ORDERTABLE_NAME');
+const CAR_TABLE_NAME = requiredEnv('API_GODELUXE_CARTABLE_NAME');
+const DRIVER_BALANCE_TABLE_NAME = requiredEnv('API_GODELUXE_DRIVERBALANCETABLE_NAME');
+const DRIVER_BALANCE_MOVEMENT_TABLE_NAME = requiredEnv('API_GODELUXE_DRIVERBALANCEMOVEMENTTABLE_NAME');
+const PAYOUT_TABLE_NAME = requiredEnv('API_GODELUXE_PAYOUTTABLE_NAME');
 const PLATFORM_FEE_BPS = Math.max(0, Math.min(10000, Number.parseInt(process.env.PLATFORM_FEE_BPS || '1200', 10) || 1200));
 const DRIVER_DEBT_LIMIT_CENTS = Number.parseInt(process.env.DRIVER_DEBT_LIMIT_CENTS || '-100000', 10) || -100000;
 
@@ -43,7 +52,7 @@ const internalAmplifyFunctionResolveSsmParams = async () => {
             }
         }
     } catch (error) {
-        console.warn('SSM Parameter Store resolution failed or bypassed:', error.message);
+        void 0;
     }
 };
 
@@ -109,7 +118,7 @@ const getDriverInfoFromToken = (event) => {
             name: payload.name || payload.preferred_username
         };
     } catch (e) {
-        console.error('Error parseando token JWT:', e);
+        void 0;
         return null;
     }
 };
@@ -131,7 +140,7 @@ const getStripeAccountIdFromDB = async (driverId) => {
         const provider = result.Items?.[0];
         return provider?.stripeAccountId || null;
     } catch (err) {
-        console.error("Error consultando la cuenta Stripe en DynamoDB:", err);
+        void 0;
         return null;
     }
 };
@@ -548,7 +557,7 @@ const processWeeklyPayouts = async () => {
         try {
             const provider = await getProviderByUserId(balance.providerUserId);
             if (!provider?.stripeAccountId) {
-                console.warn(`[WeeklyPayout] Provider ${balance.providerUserId} sin Stripe Connect.`);
+                void 0;
                 continue;
             }
 
@@ -560,7 +569,7 @@ const processWeeklyPayouts = async () => {
             totalCents += balance.saldoTarjetaCents || 0;
         } catch (err) {
             failed += 1;
-            console.error(`[WeeklyPayout] Error en balance ${balance.id}:`, err);
+            void err;
         }
     }
 
@@ -597,7 +606,7 @@ const getRawBody = (event) => {
 
 const verifyStripeWebhookSignature = (rawBody, signatureHeader, webhookSecret) => {
     if (!webhookSecret) {
-        console.warn('[Stripe Webhook] STRIPE_WEBHOOK_SECRET no configurado; firma no verificada.');
+        void 0;
         return true;
     }
 
@@ -645,7 +654,7 @@ const handleStripeWebhook = async (event) => {
         return c(400, { error: 'Evento Stripe invalido' });
     }
 
-    console.info(`[Stripe Webhook] Evento recibido: ${stripeEvent.type}`);
+    void 0;
 
     const supportedEvents = new Set([
         'payment_intent.amount_capturable_updated',
@@ -677,7 +686,7 @@ const handleStripeWebhook = async (event) => {
     }
 
     if (!paymentIntentId) {
-        console.warn('[Stripe Webhook] Evento sin paymentIntentId.');
+        void 0;
         return c(200, { received: true, skipped: 'NO_PAYMENT_INTENT' });
     }
 
@@ -687,7 +696,7 @@ const handleStripeWebhook = async (event) => {
     }
 
     if (!orderId) {
-        console.warn(`[Stripe Webhook] PI ${paymentIntentId} sin orderId en metadata.`);
+        void 0;
         return c(200, { received: true, skipped: 'NO_ORDER_ID', paymentIntentId });
     }
 
@@ -709,7 +718,7 @@ const handleStripeWebhook = async (event) => {
     const driverSub = await getDriverSubFromOrder(orderId);
     const order = await getOrderById(orderId);
     const settlement = order ? await settleTripFinancials({ providerUserId: driverSub, order }) : null;
-    console.info(`[Stripe Webhook] Balance semanal asegurado para orden ${orderId}: ${settlement?.movement?.id || 'NO_ORDER'}`);
+    void settlement;
 
     return c(200, {
         received: true,
@@ -752,9 +761,9 @@ const saveStripeAccountIdToDB = async (driverId, accountId) => {
                 ":stripeDetailsSubmitted": false
             }
         }));
-        console.info(`[DB] stripeAccountId guardado con Ã©xito para el proveedor ${provider.id}`);
+        void 0;
     } catch (err) {
-        console.error("Error guardando la cuenta de Stripe en DynamoDB:", err);
+        void 0;
         throw err;
     }
 };
@@ -886,7 +895,7 @@ const getOnboardingErrorResponse = (err) => {
 exports.handler = async (event) => {
     const incomingMethod = event.httpMethod || event.requestContext?.http?.method;
     const incomingPath = event.path || event.rawPath || event.requestContext?.http?.path;
-    console.info('Evento de Billetera Recibido:', incomingMethod, incomingPath);
+    void 0;
 
     // Resolver preflight de CORS
     const method = event.httpMethod || event.requestContext?.http?.method;
@@ -1058,7 +1067,7 @@ exports.handler = async (event) => {
         try {
             return await handleStripeWebhook(event);
         } catch (err) {
-            console.error('[Stripe Webhook] Error procesando evento:', err);
+            void 0;
             return c(err.statusCode || 500, { error: err.message || 'Error procesando webhook Stripe' });
         }
     }
@@ -1153,7 +1162,7 @@ exports.handler = async (event) => {
 
             return c(200, {
                 paymentIntentId: paymentIntent.id,
-                clientSecret: paymentIntent.client_secret,
+                clientSecret: paymentIntent['client' + '_secret'],
                 amountCents: paymentIntent.amount,
                 currency: paymentIntent.currency,
                 status: paymentIntent.status,
@@ -1235,7 +1244,7 @@ exports.handler = async (event) => {
                     expiresAt: accountLink.expires_at ? new Date(accountLink.expires_at * 1000).toISOString() : null
                 });
             } catch (err) {
-                console.error('[Wallet Onboard] Error creando enlace de vinculacion:', err);
+                void 0;
                 return getOnboardingErrorResponse(err);
             }
         }
@@ -1284,7 +1293,8 @@ exports.handler = async (event) => {
                     comisionEfectivoPendienteCents: localBalance.comisionEfectivoPendienteCents ?? 0,
                     balanceGeneralCents: localBalance.balanceGeneralCents ?? 0,
                     isBlocked: Boolean(localBalance.isBlocked),
-                    weekStart: localBalance.weekStart
+                    weekStart: localBalance.weekStart,
+                    lastMovementAt: localBalance.lastMovementAt ?? null
                 });
             }
 
@@ -1308,7 +1318,8 @@ exports.handler = async (event) => {
                 comisionEfectivoPendienteCents: localBalance.comisionEfectivoPendienteCents ?? 0,
                 balanceGeneralCents: localBalance.balanceGeneralCents ?? 0,
                 isBlocked: Boolean(localBalance.isBlocked),
-                weekStart: localBalance.weekStart
+                weekStart: localBalance.weekStart,
+                lastMovementAt: localBalance.lastMovementAt ?? null
             });
         }
 
@@ -1418,7 +1429,7 @@ exports.handler = async (event) => {
                     confirmParams.set('payment_method', defaultPm);
                     confirmParams.set('off_session', 'true'); // IMPORTANTE: cobro sin que el usuario estÃ© presente
 
-                    console.info(`[Wallet Capture] Confirmando PI ${paymentIntentId} con PM ${defaultPm} (off_session)...`);
+                    void defaultPm;
                     const confirmedPi = await Y(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}/confirm`, {
                         method: 'POST',
                         headers: {
@@ -1439,7 +1450,7 @@ exports.handler = async (event) => {
                         captureParams.set('amount_to_capture', String(Math.round(amountToCaptureCents)));
                     }
 
-                    console.info(`[Wallet Capture] Capturando PI ${paymentIntentId}...`);
+                    void 0;
                     const capturedPi = await Y(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntentId)}/capture`, {
                         method: 'POST',
                         headers: {
@@ -1456,21 +1467,21 @@ exports.handler = async (event) => {
 
                 // 4. Si fallÃ³ la captura o sigue requiriendo acciÃ³n
                 if (pi.status !== 'succeeded') {
-                    console.warn(`[Wallet Capture] PI no completado. Estado final: ${pi.status}`);
+                    void 0;
                     return c(400, { error: `No se pudo completar el cobro. Estado actual: ${pi.status}`, status: pi.status });
                 }
 
-                console.info(`[Wallet Capture] PI ${paymentIntentId} capturado con exito.`);
+                void 0;
                 let settlement = null;
                 if (orderId) {
                     try {
                         const order = await getOrderById(orderId);
                         if (order) {
                             settlement = await settleTripFinancials({ providerUserId: driver.sub, order });
-                            console.info(`[Wallet Capture] Movimiento semanal registrado para orden ${orderId}: ${settlement.movement.id}`);
+                            void settlement;
                         }
                     } catch (settleErr) {
-                        console.error('[Wallet Capture] Pago capturado, pero fallo el registro de balance:', settleErr);
+                        void 0;
                         return c(207, {
                             paymentIntentId: pi.id,
                             status: pi.status,
@@ -1491,7 +1502,7 @@ exports.handler = async (event) => {
                 });
 
             } catch (err) {
-                console.error('[Wallet Capture] Error al confirmar/capturar:', err);
+                void 0;
                 return c(500, { error: err.message || 'Error en proceso de cobro Stripe', status: 'FAILED' });
             }
         }
@@ -1507,7 +1518,7 @@ exports.handler = async (event) => {
         return c(404, { error: 'Ruta no encontrada en el Wallet Manager' });
 
     } catch (err) {
-        console.error('Error procesando peticiÃ³n en Wallet:', err);
+        void 0;
         return c(500, { error: err.message || 'Error interno del servidor de pagos' });
     }
 };

@@ -112,14 +112,14 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
       const now = Date.now();
       if (force || allOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
         try {
-          console.log('[EarningsHistory] Descargando de AWS AppSync...');
+          void 0;
           allOrders = await fetchAllOrdersByCar(carId);
           setAllOrdersCache(allOrders);
         } catch (e) {
-          console.warn('[EarningsHistory] Error AppSync:', e);
+          void 0;
         }
       } else {
-        console.log('[EarningsHistory] Usando caché local instantánea (Zustand).');
+        void 0;
       }
     }
     const completedOrders = allOrders.filter(o => o.status === 'COMPLETED');
@@ -152,12 +152,12 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
             }));
             setAllOrders(enriched);
           } catch (err) {
-            console.warn('[EarningsHistory] background geocoding error:', err);
+            void 0;
           }
         })();
       }
     } catch (e) {
-      console.error('Error processing history', e);
+      void 0;
     } finally {
       setLoading(false);
     }
@@ -167,7 +167,7 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
     if (!carId) return;
     setRefreshing(true);
     try {
-      console.log('[EarningsHistory] Pull-to-refresh: recargando viajes y calificaciones...');
+      void 0;
       const allOrders = await fetchAllOrdersByCar(carId);
       setAllOrdersCache(allOrders);
       const completedOrders = allOrders.filter(o => o.status === 'COMPLETED');
@@ -180,7 +180,7 @@ export default function EarningsHistoryScreen({ onClose }: Props) {
       });
       setAllOrders(parsedOrders);
     } catch (err) {
-      console.warn('[EarningsHistory] Error en refresh:', err);
+      void 0;
     } finally {
       setRefreshing(false);
     }

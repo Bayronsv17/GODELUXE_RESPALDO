@@ -43,7 +43,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
     try {
       await onAccept();
     } catch (err) {
-      console.warn('Error accepting order:', err);
+      void 0;
     } finally {
       setIsAccepting(false);
     }

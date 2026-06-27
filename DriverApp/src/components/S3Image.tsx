@@ -27,8 +27,8 @@ const loadDiskCache = async () => {
         }
       }
     }
-  } catch (e) {
-    console.warn('[S3Image] Error loading disk cache:', e);
+  } catch {
+    // Cache hydration is best effort.
   } finally {
     diskCacheLoaded = true;
   }
@@ -44,8 +44,8 @@ const saveDiskCache = async () => {
       }
     }
     await AsyncStorage.setItem(CACHE_KEY_S3, JSON.stringify(obj));
-  } catch (e) {
-    console.warn('[S3Image] Error saving disk cache:', e);
+  } catch {
+    // Disk cache persistence is best effort.
   }
 };
 
@@ -118,7 +118,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
       // 4. Si no está en caché o expiró, pedir una nueva firma a AWS usando la API nativa de path de Amplify v6
       try {
         if (isMounted) setLoading(true);
-        console.log('[S3Image] Intentando getUrl con path:', path);
+        void 0;
 
         // En Amplify v6 con configuración Gen 1 (amplifyconfiguration.json),
         // se debe usar "key" con "accessLevel: 'guest'" en lugar de "path".
@@ -133,7 +133,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
           },
         } as any);
 
-        console.log('[S3Image] getUrl ÉXITO:', result.url.toString());
+        void 0;
         const newUrl = result.url.toString();
 
         // Guardar en el caché global de memoria
@@ -148,8 +148,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         if (isMounted) {
           setUri(newUrl);
         }
-      } catch (error) {
-        console.error(`[S3Image] ERROR crítico al obtener imagen: ${path}`, error);
+      } catch {
         if (isMounted) setUri(null);
         
         // Cachear el fallo durante 5 minutos para evitar llamadas repetidas
@@ -194,8 +193,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         uri,
       }}
       style={style}
-      onError={(e) => {
-        console.warn('[S3Image] Error al cargar imagen en Image nativo:', e.nativeEvent.error);
+      onError={() => {
         setUri(null);
         // También marcar como fallido en la caché para evitar reintento inmediato
         urlCache.set(path, {

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, RefObject } from 'react';
+import { useState, useRef, useEffect, useCallback, RefObject } from 'react';
 import { Platform, PermissionsAndroid, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Geolocation from '@react-native-community/geolocation';
@@ -70,14 +70,41 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
     const lastSyncRef = useRef<number>(0);
     const lastSyncedLocationRef = useRef<DriverLocation | null>(null);
 
-    
+    const applyCurrentLocation = useCallback((loc: DriverLocation) => {
+        setCurrentLocation(loc);
+        saveLastLocation(loc);
+        return loc;
+    }, []);
+
+    const refreshCurrentLocation = useCallback((): Promise<DriverLocation | null> => {
+        if (!hasLocationPermission) {
+            return Promise.resolve(null);
+        }
+
+        return new Promise((resolve) => {
+            Geolocation.getCurrentPosition(
+                (position) => {
+                    const { latitude, longitude, heading } = position.coords;
+                    resolve(applyCurrentLocation({ latitude, longitude, heading }));
+                },
+                () => resolve(null),
+                {
+                    enableHighAccuracy: true,
+                    timeout: 12000,
+                    maximumAge: 10000,
+                },
+            );
+        });
+    }, [applyCurrentLocation, hasLocationPermission]);
+
+     
     // ── Al montar: carga la última ubicación cacheada (técnica Uber/DiDi) ──
     // Esto permite que el mapa arranque instantáneamente en la posición correcta
     // mientras el GPS en vivo converge, evitando el salto desde DEFAULT_REGION.
     useEffect(() => {
         loadLastLocation().then((cached) => {
             if (cached && !hasCenteredOnGpsRef.current) {
-                setCurrentLocation(cached);
+                applyCurrentLocation(cached);
                 // Pre-centra el mapa en la última posición conocida SIN animación
                 // (ya estamos en la posición correcta desde el primer frame)
                 mapRef.current?.animateToRegion(
@@ -91,7 +118,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
                 );
             }
         });
-    }, []);
+    }, [applyCurrentLocation, mapRef]);
 
     const [showLocationDisclosure, setShowLocationDisclosure] = useState(false);
 
@@ -113,7 +140,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
 
         const timer = setTimeout(() => {
             checkExistingPermission().catch((err) => {
-                console.warn('[useDriverLocation] Error checking location permission on startup:', err);
+                void 0;
             });
         }, 500);
 
@@ -132,7 +159,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
                 await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_BACKGROUND_LOCATION);
             }
         } catch (err) {
-            console.warn('[useDriverLocation] Error requesting location permission:', err);
+            void 0;
         }
     };
 
@@ -165,8 +192,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
                     return;
                 }
 
-                const nextLocation = { latitude, longitude, heading };
-                setCurrentLocation(nextLocation);
+                const nextLocation = applyCurrentLocation({ latitude, longitude, heading });
 
                 // Persiste la ubicación actual para el próximo arranque (técnica Uber/DiDi)
                 saveLastLocation(nextLocation);
@@ -212,11 +238,11 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
                         lastSyncedLocationRef.current = nextLocation;
                     }
                 } catch (error) {
-                    console.warn('Error updating car location (AppSync)', error);
+                    void 0;
                 }
             },
             (error) => {
-                console.warn('Geolocation Error:', error);
+                void 0;
             },
             {
                 enableHighAccuracy: true,
@@ -229,7 +255,7 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
         return () => {
             Geolocation.clearWatch(watchId);
         };
-    }, [hasLocationPermission]); // Depende solo de los permisos, usa Refs para lo demás
+    }, [applyCurrentLocation, hasLocationPermission, mapRef, setCar]); // Depende solo de los permisos, usa Refs para lo demás
 
     return {
         currentLocation,
@@ -238,5 +264,6 @@ export function useDriverLocation(car: Car | null, setCar: (car: Car | null) => 
         showLocationDisclosure,
         handleAcceptLocationDisclosure,
         handleDeclineLocationDisclosure,
+        refreshCurrentLocation,
     };
 }

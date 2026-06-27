@@ -22,6 +22,7 @@ const getParameters = async () => {
 getParameters()
   .then((event) => hookHandler(event.data, event.error))
   .catch((err) => {
-    console.error(err);
+    logger.error(err);
     process.exitCode = 1;
   });
+

@@ -5,7 +5,7 @@ export const saveSecureData = async (key: string, value: string): Promise<void> 
   try {
     await Keychain.setGenericPassword(key, value, { service: key });
   } catch (error) {
-    console.warn('[SecureStorage] Fallback to AsyncStorage for save', error);
+    void 0;
     await AsyncStorage.setItem(key, value);
   }
 };
@@ -26,7 +26,7 @@ export const getSecureData = async (key: string): Promise<string | null> => {
     }
     return null;
   } catch (error) {
-    console.warn('[SecureStorage] Fallback to AsyncStorage for get', error);
+    void 0;
     return await AsyncStorage.getItem(key);
   }
 };

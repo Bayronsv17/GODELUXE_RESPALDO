@@ -1,709 +1,258 @@
-import React, { useCallback, useEffect, useState, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
-    View,
-    Text,
-    StyleSheet,
-    TouchableOpacity,
-    ScrollView,
-    Animated,
-    Dimensions,
-    Image,
-    Alert,
+  ActivityIndicator,
+  Alert,
+  Animated,
+  ScrollView,
+  Text,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import Icon from 'react-native-vector-icons/Ionicons';
-import { T } from '../theme/typography';
-import { C } from '../theme/colors';
-import { DriverAccount } from '../types';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fetchCompletedOrders } from '../services/amplifyDataService';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { DriverRouteId } from '../hooks/useDriverNavigationState';
+import { useDrawerStats } from '../hooks/useDrawerStats';
 import { useDriverStore } from '../store/useDriverStore';
-
-import { L } from '../theme/layout';
-
+import { DriverAccount } from '../types';
 import { S3Image } from './S3Image';
-
-const DRAWER_WIDTH = L.sidebar.width;
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = L.window;
-const DRAWER_STATS_CACHE_VERSION = 'v2';
+import styles, { DRAWER_WIDTH } from './DrawerMenu/styles';
 
 interface MenuItem {
-    id: string;
-    icon: string;
-    label: string;
-    onPress: () => void;
-    danger?: boolean;
-    badge?: number;
-    iconBg?: string;
-    iconColor?: string;
+  id: DriverRouteId;
+  iconName: string;
+  label: string;
+  guarded?: boolean;
 }
 
 interface Props {
-    visible: boolean;
-    slideAnim: Animated.Value;
-    driverAccount: DriverAccount;
-    activeRouteId?: string;
-    email?: string;
-    onClose: () => void;
-    onNavigateHome: () => void;
-    onNavigateInbox: () => void;
-    onNavigateAccount: () => void;
-    onNavigateEarnings: () => void;
-    onNavigateAnalytics: () => void;
-    onNavigateSupport: () => void;
-    onNavigateWallet: () => void;
-    onSignOut: () => void;
-    hasActiveOrder?: boolean;
+  isOpen: boolean;
+  activeRouteId: DriverRouteId;
+  driverAccount: DriverAccount;
+  email?: string;
+  hasActiveOrder?: boolean;
+  onClose: () => void;
+  onNavigate: (route: DriverRouteId) => void;
+  onSignOut: () => void;
 }
 
-const getTierBadgeConfig = (tier?: string) => {
-    const t = tier || 'LITE';
-    switch (t) {
-        case 'BLACK':
-        case 'DELUXE_BLACK':
-            return { label: 'GO LUX', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
-        case 'COMFORT':
-            return { label: 'GO COMFORT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
-        case 'XL':
-        case 'DELUXE_SUV':
-            return { label: 'GO CREW', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
-        case 'MOTO':
-            return { label: 'GO TAXI', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
-        case 'GREEN':
-            return { label: 'GO GREEN', bg: '#059669', text: '#FFFFFF', border: '#A7F3D0', icon: 'leaf' };
-        case 'DELUXE':
-            return { label: 'GO DELUXE', bg: '#DC2626', text: '#FFFFFF', border: '#FECACA', icon: 'flame' };
-        default: // LITE
-            return { label: 'GO LITE', bg: '#D4AF37', text: '#000000', border: '#FFFFFF', icon: 'shield-checkmark' };
-    }
-};
+const RATING_STARS = [1, 2, 3, 4, 5] as const;
 
 const getInitials = (account: DriverAccount) => {
-    const first = account.firstName?.[0]?.toUpperCase() ?? '';
-    const last = account.lastName?.[0]?.toUpperCase() ?? '';
-    return `${first}${last}` || 'D';
+  const first = account.firstName?.[0]?.toUpperCase() ?? '';
+  const last = account.lastName?.[0]?.toUpperCase() ?? '';
+  return `${first}${last}` || 'D';
 };
 
-/** Deduplicates driver names — fixes "Juan Manuel Juan Manuel" → "Juan Manuel" */
 const cleanDriverName = (account: DriverAccount): string => {
-    const clean = (s?: string) => {
-        if (!s) return '';
-        const t = s.replace(/\s+/g, ' ').trim();
-        const ws = t.split(/\s+/);
-        // Remove intra-field duplicates: "Juan Manuel Juan Manuel" → "Juan Manuel"
-        if (ws.length > 1 && ws.length % 2 === 0) {
-            const h = ws.length / 2;
-            if (ws.slice(0, h).join(' ').toLowerCase() === ws.slice(h).join(' ').toLowerCase()) {
-                return ws.slice(0, h).join(' ');
-            }
-        }
-        return t;
-    };
-    const fn = clean(account.firstName);
-    const ln = clean(account.lastName);
-    // Only skip lastName if it is EXACTLY equal to firstName (full duplicate)
-    if (!ln || fn.toLowerCase() === ln.toLowerCase()) return fn;
-    const full = `${fn} ${ln}`.trim();
-    // Check if the concatenation itself is a repeated half (e.g. fn="Juan Manuel", ln="Juan Manuel")
-    const ws = full.split(/\s+/);
-    if (ws.length > 1 && ws.length % 2 === 0) {
-        const h = ws.length / 2;
-        if (ws.slice(0, h).join(' ').toLowerCase() === ws.slice(h).join(' ').toLowerCase()) {
-            return ws.slice(0, h).join(' ');
-        }
-    }
-    return full;
+  const clean = (value?: string) => (value ?? '').replace(/\s+/g, ' ').trim();
+  const firstName = clean(account.firstName);
+  const lastName = clean(account.lastName);
+  if (!lastName || firstName.toLowerCase() === lastName.toLowerCase()) return firstName;
+  return `${firstName} ${lastName}`.trim();
 };
 
-export function DrawerMenu({
-    visible,
-    slideAnim,
-    driverAccount,
-    activeRouteId = 'home',
-    email = '',
-    onClose,
-    onNavigateHome,
-    onNavigateInbox,
-    onNavigateAccount,
-    onNavigateEarnings,
-    onNavigateAnalytics,
-    onNavigateSupport,
-    onNavigateWallet,
-    onSignOut,
-    hasActiveOrder = false,
+const getTierBadgeConfig = (tier?: string) => {
+  switch (tier) {
+    case 'BLACK':
+      return { label: 'GO LUX', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
+    case 'COMFORT':
+      return { label: 'GO COMFORT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
+    case 'XL':
+      return { label: 'GO CREW', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
+    case 'MOTO':
+      return { label: 'GO TAXI', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
+    case 'GREEN':
+      return { label: 'GO GREEN', bg: '#059669', text: '#FFFFFF', border: '#A7F3D0', icon: 'leaf' };
+    default:
+      return { label: 'GO LITE', bg: '#D4AF37', text: '#000000', border: '#FFFFFF', icon: 'shield-checkmark' };
+  }
+};
+
+const resolveStarIcon = (rating: string | undefined, star: number): string => {
+  const value = Number(rating);
+  if (!Number.isFinite(value)) return 'star-outline';
+  if (value >= star) return 'star';
+  if (value >= star - 0.5) return 'star-half';
+  return 'star-outline';
+};
+
+function DrawerMenuComponent({
+  isOpen,
+  activeRouteId,
+  driverAccount,
+  email = '',
+  hasActiveOrder = false,
+  onClose,
+  onNavigate,
+  onSignOut,
 }: Props) {
-    const insets = useSafeAreaInsets();
-    const [stats, setStats] = useState<{ rating: string; completed: number; ratedTrips: number; totalHistory: number } | null>(null);
-    const [statsError, setStatsError] = useState(false);
-    const carId = useDriverStore((s) => s.carId);
-    const car = useDriverStore((s) => s.car);
-    
-    // Evita consultas repetitivas de red al abrir/cerrar el drawer o al recibir updates de GPS
-    const lastRefreshRef = useRef<number>(0);
+  const insets = useSafeAreaInsets();
+  const carId = useDriverStore((s) => s.carId ?? s.car?.id ?? null);
+  const translateX = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
+  const overlayOpacity = useRef(new Animated.Value(0)).current;
+  const { stats, hasError } = useDrawerStats(isOpen, driverAccount.userId, carId);
+  const tierConfig = getTierBadgeConfig(driverAccount.vehicleTier);
 
-    // Usar carId del store, con car?.id como fallback por si el store tardó en sincronizar
-    const resolvedCarId = carId ?? car?.id ?? null;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(translateX, {
+        toValue: isOpen ? 0 : -DRAWER_WIDTH,
+        damping: 22,
+        stiffness: 180,
+        useNativeDriver: true,
+      }),
+      Animated.timing(overlayOpacity, {
+        toValue: isOpen ? 1 : 0,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isOpen, overlayOpacity, translateX]);
 
-    useEffect(() => {
-        if (visible && driverAccount?.userId) {
-            void loadStatsWithCache(driverAccount.userId);
-        }
-    }, [visible, driverAccount?.userId, resolvedCarId]);
+  const menuItems: MenuItem[] = [
+    { id: 'home', iconName: 'home-outline', label: 'Inicio' },
+    { id: 'wallet', iconName: 'wallet-outline', label: 'Mi Billetera', guarded: true },
+    { id: 'analytics', iconName: 'stats-chart-outline', label: 'Mi Rendimiento', guarded: true },
+    { id: 'inbox', iconName: 'mail-outline', label: 'Inbox', guarded: true },
+    { id: 'account', iconName: 'person-outline', label: 'Mi Perfil', guarded: true },
+    { id: 'earnings', iconName: 'car-outline', label: 'Historial', guarded: true },
+    { id: 'support', iconName: 'headset-outline', label: 'Soporte' },
+  ];
 
-    const CACHE_KEY = `drawer_stats_${DRAWER_STATS_CACHE_VERSION}_${driverAccount?.userId ?? 'unknown'}_${resolvedCarId ?? 'no-car'}`;
+  const handleNavigate = (item: MenuItem) => {
+    if (item.guarded && hasActiveOrder) {
+      Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estas en un viaje.');
+      return;
+    }
+    onNavigate(item.id);
+  };
 
-    const loadStatsWithCache = async (userId: string) => {
-        // 1. Leer caché y mostrar INMEDIATAMENTE — sin ningún estado de carga visible
-        try {
-            const cached = await AsyncStorage.getItem(CACHE_KEY);
-            if (cached) {
-                setStats(JSON.parse(cached));
-            }
-        } catch { /* ignorar */ }
-        // 2. Refrescar SOLO el caché en background — nunca toca la UI mientras el drawer está abierto
-        //    La próxima vez que se abra el drawer verá los datos frescos de forma instantánea
-        void refreshCacheInBackground();
-    };
+  return (
+    <>
+      <TouchableWithoutFeedback onPress={onClose}>
+        <Animated.View
+          pointerEvents={isOpen ? 'auto' : 'none'}
+          style={[
+            styles.overlay,
+            { opacity: overlayOpacity },
+            !isOpen && { pointerEvents: 'none' } as object,
+          ]}
+        />
+      </TouchableWithoutFeedback>
 
-    const refreshCacheInBackground = async () => {
-        const now = Date.now();
-        if (now - lastRefreshRef.current < 120000) {
-            // Si hace menos de 2 minutos que actualizamos, no volvemos a golpear el servidor
-            return;
-        }
-
-        try {
-            const storeState = useDriverStore.getState();
-            const currentCarId = storeState.carId ?? storeState.car?.id ?? null;
-            if (!currentCarId) return;
-
-            const completedOrders = await fetchCompletedOrders(currentCarId);
-            const ratedOrders = completedOrders.filter(o => o.providerRating != null && o.providerRating > 0);
-            const avgRating = ratedOrders.length > 0
-                ? ratedOrders.reduce((acc, curr) => acc + (curr.providerRating || 0), 0) / ratedOrders.length
-                : null;
-
-            const freshStats = {
-                rating: avgRating !== null ? avgRating.toFixed(1) : '--',
-                completed: completedOrders.length,
-                totalHistory: completedOrders.length,
-                ratedTrips: ratedOrders.length,
-            };
-            // Actualizar el caché y la UI de inmediato
-            await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(freshStats));
-            setStats(freshStats);
-            setStatsError(false);
-            lastRefreshRef.current = Date.now();
-        } catch (e: any) {
-            console.warn('[DrawerMenu] Background cache refresh error:', e);
-            setStatsError(true);
-        }
-    };
-
-    if (!visible) return null;
-
-    const tierConfig = getTierBadgeConfig(driverAccount?.vehicleTier);
-
-    const translateX = slideAnim.interpolate({
-        inputRange: [0, 1],
-        outputRange: [-DRAWER_WIDTH, 0],
-    });
-
-    const backdropOpacity = slideAnim.interpolate({
-        inputRange: [0, 1],
-        outputRange: [0, 1],
-    });
-
-    const navItems: MenuItem[] = [
-        {
-            id: 'home',
-            icon: 'home-outline',
-            label: 'Inicio',
-            onPress: () => { onClose(); setTimeout(onNavigateHome, 220); },
-        },
-    ];
-
-    const driverItems: MenuItem[] = [
-        {
-            id: 'wallet',
-            icon: 'wallet-outline',
-            label: 'Mi Billetera',
-            onPress: () => {
-                if (hasActiveOrder) {
-                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
-                    return;
-                }
-                onClose();
-                setTimeout(onNavigateWallet, 220);
-            },
-        },
-        {
-            id: 'analytics',
-            icon: 'stats-chart-outline',
-            label: 'Mi Rendimiento',
-            onPress: () => {
-                if (hasActiveOrder) {
-                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
-                    return;
-                }
-                onClose();
-                setTimeout(onNavigateAnalytics, 220);
-            },
-        },
-        {
-            id: 'inbox',
-            icon: 'mail-outline',
-            label: 'Inbox',
-            onPress: () => {
-                if (hasActiveOrder) {
-                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
-                    return;
-                }
-                onClose();
-                setTimeout(onNavigateInbox, 220);
-            },
-        },
-        {
-            id: 'account',
-            icon: 'person-outline',
-            label: 'Mi Perfil',
-            onPress: () => {
-                if (hasActiveOrder) {
-                    Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estás en un viaje.');
-                    return;
-                }
-                onClose();
-                setTimeout(onNavigateAccount, 220);
-            },
-        },
-        {
-            id: 'support',
-            icon: 'headset-outline',
-            label: 'Soporte',
-            onPress: () => {
-                onClose();
-                setTimeout(onNavigateSupport, 220);
-            },
-        },
-    ];
-
-    const renderItem = (item: MenuItem) => {
-        return (
-            <TouchableOpacity
-                key={item.id}
-                style={styles.menuItem}
-                onPress={item.onPress}
-                activeOpacity={0.7}
-                accessibilityRole="menuitem"
-                accessibilityLabel={
-                    item.badge && item.badge > 0
-                        ? `${item.label}, ${item.badge} notificaciones sin leer`
-                        : item.label
-                }
-                accessibilityHint={`Navegar a ${item.label}`}
-            >
-                <View style={styles.menuItemIcon} accessible={false}>
-                    <Icon
-                        name={item.icon}
-                        size={20}
-                        color="#3C3C43"
-                        accessible={false}
-                    />
-                </View>
-                <Text style={styles.menuItemText} accessible={false}>
-                    {item.label}
-                </Text>
-                {item.badge != null && item.badge > 0 && (
-                    <View style={styles.menuBadge} accessible={false}>
-                        <Text style={styles.menuBadgeText} accessible={false}>{item.badge}</Text>
-                    </View>
+      <Animated.View style={[styles.drawer, { transform: [{ translateX }] }]}>
+        <ScrollView
+          style={styles.scrollArea}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+          showsVerticalScrollIndicator={false}
+          bounces={false}
+        >
+          <View style={[styles.header, { paddingTop: insets.top + 20 }]}>
+            <View style={styles.avatarRow}>
+              <View style={styles.avatar}>
+                {driverAccount.documents?.profilePhotoUri ? (
+                  <S3Image
+                    path={driverAccount.documents.profilePhotoUri}
+                    style={styles.avatarImage}
+                    resizeMode="cover"
+                    fallbackInitials={getInitials(driverAccount)}
+                  />
+                ) : (
+                  <Text style={styles.avatarLetter}>{getInitials(driverAccount)}</Text>
                 )}
+              </View>
+              <View style={[styles.tierBadge, { backgroundColor: tierConfig.bg, borderColor: tierConfig.border }]}>
+                <Icon name={tierConfig.icon} size={12} color={tierConfig.text} style={styles.tierIcon} />
+                <Text style={[styles.tierText, { color: tierConfig.text }]}>{tierConfig.label}</Text>
+              </View>
+            </View>
+
+            <Text style={styles.username} numberOfLines={2}>{cleanDriverName(driverAccount)}</Text>
+            <Text style={styles.email} numberOfLines={1}>{email}</Text>
+
+            <View style={styles.experienceCard}>
+              <View style={styles.experienceHeaderRow}>
+                <Text style={styles.experienceEyebrow}>Tu experiencia</Text>
+                {!stats && !hasError ? (
+                  <ActivityIndicator size="small" color="#1C1C1E" />
+                ) : (
+                  <Text style={styles.experienceRatingValue}>{hasError ? '--' : stats?.rating ?? '--'}</Text>
+                )}
+              </View>
+              <View style={styles.ratingStarsRow}>
+                {RATING_STARS.map((star) => (
+                  <Icon
+                    key={star}
+                    name={resolveStarIcon(stats?.rating, star)}
+                    size={16}
+                    color={hasError || !stats || stats.rating === '--' ? '#C7C7CC' : '#A15C00'}
+                    style={styles.ratingStarIcon}
+                  />
+                ))}
+              </View>
+              <Text style={[styles.experienceSubtitle, hasError && styles.errorText]}>
+                {hasError ? 'Sin datos disponibles' : `Basado en ${stats?.ratedTrips ?? '--'} viajes calificados`}
+              </Text>
+              <View style={styles.experienceStatsRow}>
+                <View style={styles.experienceStatChip}>
+                  <Text style={styles.experienceStatValue}>{stats?.completed ?? '--'}</Text>
+                  <Text style={styles.experienceStatLabel}>finalizados</Text>
+                </View>
+                <View style={styles.experienceStatChip}>
+                  <Text style={styles.experienceStatValue}>{stats?.totalHistory ?? '--'}</Text>
+                  <Text style={styles.experienceStatLabel}>en historial</Text>
+                </View>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.menuList}>
+            {menuItems.map((item, index) => {
+              const isActive = item.id === activeRouteId;
+              return (
+                <View key={item.id}>
+                  <TouchableOpacity
+                    style={[styles.menuItem, isActive && styles.menuItemActive]}
+                    onPress={() => handleNavigate(item)}
+                    activeOpacity={0.7}
+                    accessibilityRole="menuitem"
+                  >
+                    {isActive && <View style={styles.activeBar} />}
+                    <View style={[styles.menuItemIcon, isActive && styles.menuItemIconActive]}>
+                      <Icon name={item.iconName} size={22} color={isActive ? '#1C1C1E' : '#333333'} />
+                    </View>
+                    <Text style={[styles.menuItemLabel, isActive && styles.menuItemLabelActive]}>{item.label}</Text>
+                  </TouchableOpacity>
+                  {index < menuItems.length - 1 && <View style={styles.separator} />}
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={styles.footer}>
+            <TouchableOpacity
+              style={styles.logoutButton}
+              onPress={() => {
+                if (hasActiveOrder) {
+                  Alert.alert('Viaje activo', 'No puedes cerrar sesion mientras estas en un viaje activo.');
+                  return;
+                }
+                onSignOut();
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={styles.logoutIcon}>
+                <Icon name="log-out-outline" size={22} color="#FF3B30" />
+              </View>
+              <Text style={styles.logoutLabel}>Cerrar sesion</Text>
             </TouchableOpacity>
-        );
-    };
-
-    return (
-        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-            <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
-                <TouchableOpacity
-                    style={StyleSheet.absoluteFill}
-                    onPress={onClose}
-                    activeOpacity={1}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cerrar menú"
-                    accessibilityHint="Toca para cerrar el menú lateral"
-                />
-            </Animated.View>
-
-            <Animated.View style={[styles.drawer, { transform: [{ translateX }] }]}>
-                <ScrollView showsVerticalScrollIndicator={false} bounces={false} contentContainerStyle={{ flexGrow: 1 }}>
-                    {/* Header estilo vertical según referencia */}
-                    <View style={[styles.drawerHeader, { paddingTop: insets.top + 10 }]}>
-                        <View
-                            style={[styles.avatarContainer]}
-                            accessible={true}
-                            accessibilityRole="image"
-                            accessibilityLabel={`Foto de perfil de ${cleanDriverName(driverAccount)}`}
-                        >
-                            <View style={styles.avatar} accessible={false}>
-                                {driverAccount.documents?.profilePhotoUri ? (
-                                    <S3Image path={driverAccount.documents.profilePhotoUri} style={styles.avatarImage} resizeMode="cover" fallbackInitials={getInitials(driverAccount)} />
-                                ) : (
-                                    <Text style={styles.avatarText}>{getInitials(driverAccount)}</Text>
-                                )}
-                            </View>
-
-                            {/* Premium Service Tier Badge en la posición original (esquina superior derecha) */}
-                            <View style={[styles.premiumTierBadge, { backgroundColor: tierConfig.bg, borderColor: tierConfig.border }]}>
-                                <Icon name={tierConfig.icon} size={12} color={tierConfig.text} style={{ marginRight: 4 }} />
-                                <Text style={[styles.premiumTierText, { color: tierConfig.text }]}>
-                                    {tierConfig.label}
-                                </Text>
-                            </View>
-                        </View>
-                        
-                        <View style={styles.headerInfoVertical}>
-                            <Text style={styles.drawerName} numberOfLines={2}>
-                                {cleanDriverName(driverAccount)}
-                            </Text>
-                            <Text style={styles.drawerEmail} numberOfLines={1} ellipsizeMode="tail">
-                                {email || 'conductor@godeluxe.mx'}
-                            </Text>
-                        </View>
-
-                        {/* Tarjeta de Experiencia Driver */}
-                        <View style={styles.experienceCard}>
-                            <View style={styles.experienceTop}>
-                                <View style={{ flex: 1 }}>
-                                    <Text style={styles.experienceTitle}>TU EXPERIENCIA</Text>
-                                    <View style={styles.starsContainer}>
-                                        {[1, 2, 3, 4, 5].map((s) => (
-                                            <Icon
-                                                key={s}
-                                                name={!stats || stats.rating === '--' ? 'star-outline' : (s <= Math.floor(Number(stats.rating)) ? 'star' : (s - 0.5 <= Number(stats.rating) ? 'star-half' : 'star-outline'))}
-                                                size={12}
-                                                color={statsError ? '#C7C7CC' : (!stats || stats.rating === '--' ? '#C7C7CC' : C.gold)}
-                                                style={{ marginRight: 2 }}
-                                                accessible={false}
-                                            />
-                                        ))}
-                                    </View>
-                                </View>
-                                <Text style={styles.largeRating}>
-                                    {statsError ? '--' : (stats?.rating ?? '--')}
-                                </Text>
-                            </View>
-
-                            {statsError
-                                ? <Text style={[styles.experienceSubtext, { color: '#EF4444' }]}>Sin datos disponibles</Text>
-                                : <Text style={styles.experienceSubtext}>Basado en {stats?.ratedTrips ?? '--'} viajes calificados</Text>
-                            }
-
-                            <View style={styles.experienceStats}>
-                                <View style={styles.statColumn}>
-                                    <Text style={styles.statNumber}>{stats?.completed ?? '--'}</Text>
-                                    <Text style={styles.statLabel}>finalizados</Text>
-                                </View>
-                                <View style={styles.statDivider} />
-                                <View style={styles.statColumn}>
-                                    <Text style={styles.statNumber}>{stats?.totalHistory ?? '--'}</Text>
-                                    <Text style={styles.statLabel}>en historial</Text>
-                                </View>
-                            </View>
-                        </View>
-                    </View>
-
-                    <View style={styles.menuContent}>
-                        <View style={styles.section}>
-                            {navItems.map(renderItem)}
-                        </View>
-
-                        <View style={styles.section}>
-                            {driverItems.map(renderItem)}
-                        </View>
-
-                        {/* Cerrar sesión: inline en la lista, igual que app cliente */}
-                        <View style={styles.signOutSection}>
-                            <TouchableOpacity
-                                style={styles.signOutButton}
-                                onPress={() => {
-                                    if (hasActiveOrder) {
-                                        Alert.alert('Viaje activo', 'No puedes cerrar sesión mientras estás en un viaje activo.');
-                                        return;
-                                    }
-                                    onSignOut();
-                                }}
-                                activeOpacity={0.7}
-                                accessibilityRole="button"
-                                accessibilityLabel="Cerrar sesión"
-                                accessibilityHint="Cierra tu sesión actual y regresa a la pantalla de inicio de sesión"
-                            >
-                                <View style={styles.signOutIcon}>
-                                    <Icon name="log-out-outline" size={20} color={C.error} accessible={false} />
-                                </View>
-                                <Text style={styles.signOutText} accessible={false}>Cerrar sesión</Text>
-                            </TouchableOpacity>
-                        </View>
-                    </View>
-                </ScrollView>
-            </Animated.View>
-        </View>
-    );
+          </View>
+        </ScrollView>
+      </Animated.View>
+    </>
+  );
 }
 
-const styles = StyleSheet.create({
-    backdrop: {
-        ...StyleSheet.absoluteFillObject,
-        backgroundColor: 'rgba(0,0,0,0.5)',
-    },
-    drawer: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        bottom: 0,
-        width: DRAWER_WIDTH,
-        backgroundColor: '#FFFFFF',
-        zIndex: L.layer.sidebar,
-    },
-    // ── Header: fondo oscuro, igual que app cliente ──
-    drawerHeader: {
-        backgroundColor: '#1C1C1E',
-        paddingBottom: 20,
-        paddingHorizontal: 20,
-        borderBottomWidth: 0,
-    },
-    avatarContainer: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 14,
-    },
-    avatar: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        backgroundColor: '#2C2C2E',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 2,
-        borderColor: 'rgba(255,255,255,0.15)',
-        overflow: 'hidden',
-    },
-    avatarImage: {
-        width: '100%',
-        height: '100%',
-    },
-    avatarText: {
-        color: '#FFFFFF',
-        fontSize: 26,
-        fontWeight: '700',
-    },
-    headerInfoVertical: {
-        marginBottom: 16,
-        marginTop: 2,
-    },
-    drawerName: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '700',
-        marginBottom: 3,
-    },
-    drawerEmail: {
-        color: 'rgba(255,255,255,0.55)',
-        fontSize: 13,
-    },
-    premiumTierBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 12,
-        borderWidth: 1,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
-        shadowRadius: 4,
-        elevation: 3,
-    },
-    premiumTierText: {
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 0.5,
-    },
-    // ── Tarjeta de Experiencia (original) ──
-    experienceCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
-        padding: 12,
-        shadowColor: '#000',
-        shadowOpacity: 0.15,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 6,
-        borderWidth: 1,
-        borderColor: 'rgba(212, 175, 55, 0.3)',
-    },
-    experienceTop: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-    },
-    experienceTitle: {
-        color: '#8E8E93',
-        fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 0.5,
-        marginBottom: 4,
-    },
-    starsContainer: {
-        flexDirection: 'row',
-    },
-    largeRating: {
-        color: '#1C1C1E',
-        fontSize: 24,
-        fontWeight: '800',
-    },
-    experienceSubtext: {
-        color: '#8E8E93',
-        fontSize: 11,
-        marginTop: 4,
-        marginBottom: 12,
-    },
-    experienceStats: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderTopWidth: 1,
-        borderTopColor: '#F2F2F7',
-        paddingTop: 12,
-    },
-    statColumn: {
-        flex: 1,
-    },
-    statNumber: {
-        color: '#1C1C1E',
-        fontSize: 16,
-        fontWeight: '800',
-        marginBottom: 2,
-    },
-    statLabel: {
-        color: '#8E8E93',
-        fontSize: 11,
-    },
-    statDivider: {
-        width: 1,
-        height: 24,
-        backgroundColor: '#F2F2F7',
-        marginHorizontal: 16,
-    },
-    menuContent: {
-        flex: 1,
-        paddingTop: 8,
-    },
-    section: {
-        paddingHorizontal: 0,
-    },
-    sectionDivider: {
-        paddingHorizontal: 20,
-        paddingTop: 18,
-        paddingBottom: 6,
-    },
-    sectionTitle: {
-        color: '#AEAEB2',
-        fontSize: 10,
-        fontWeight: '700',
-        letterSpacing: 1.2,
-    },
-    // ── Items: igual que app cliente — sin borderRadius, con separador ──
-    menuItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 14,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#E5E5EA',
-        marginVertical: 0,
-    },
-    menuItemActive: {
-        backgroundColor: '#FAFAF5',
-    },
-    activeBar: {
-        position: 'absolute',
-        left: 0,
-        top: 10,
-        bottom: 10,
-        width: 3,
-        borderTopRightRadius: 4,
-        borderBottomRightRadius: 4,
-        backgroundColor: C.gold,
-    },
-    // ── Iconos circulares, igual que app cliente (gris uniforme, sin colores) ──
-    menuItemIcon: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
-        backgroundColor: '#F0F0F3',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 14,
-    },
-    menuItemIconActive: {
-        backgroundColor: '#FFF2BF',
-    },
-    menuItemText: {
-        flex: 1,
-        color: '#1C1C1E',
-        fontSize: 16,
-        fontWeight: '500',
-    },
-    menuItemTextActive: {
-        color: C.gold,
-        fontWeight: '700',
-    },
-    menuBadge: {
-        backgroundColor: C.error,
-        borderRadius: 10,
-        minWidth: 18,
-        height: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 4,
-    },
-    menuBadgeText: {
-        color: '#fff',
-        fontSize: 10,
-        fontWeight: '800',
-    },
-    // ── Cerrar sesión: inline en la lista, separador arriba, igual que cliente ──
-    signOutSection: {
-        marginTop: 8,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderTopColor: '#E5E5EA',
-        paddingBottom: 12,
-    },
-    signOutButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingVertical: 16,
-    },
-    signOutIcon: {
-        width: 38,
-        height: 38,
-        borderRadius: 19,
-        backgroundColor: '#FFE9E8',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 14,
-    },
-    signOutText: {
-        color: C.error,
-        fontSize: 16,
-        fontWeight: '600',
-        flex: 1,
-    },
-    versionText: {
-        display: 'none', // eliminado por diseño
-    },
-});
-
+export const DrawerMenu = memo(DrawerMenuComponent);
 export default DrawerMenu;

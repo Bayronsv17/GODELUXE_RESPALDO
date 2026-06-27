@@ -54,6 +54,9 @@ yarn-error.log
 .env
 .env.local
 .env.*.local
+src/aws-exports.js
+src/amplifyconfiguration.json
+amplify_outputs.json
 
 # Android debug logs & crash files
 crash.txt

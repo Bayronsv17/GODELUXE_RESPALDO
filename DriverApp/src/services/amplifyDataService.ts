@@ -246,7 +246,7 @@ export const listUserCars = async (userId: string): Promise<Car[]> => {
     const indexedItems = byIndex?.data?.carsByUserId?.items?.filter(Boolean) ?? [];
     if (indexedItems.length > 0) return indexedItems;
   } catch (err) {
-    console.warn('[amplifyDataService] carsByUserId failed, falling back to listCars:', err);
+    void 0;
   }
 
   const byFilter: any = await authenticatedGraphQL({ query: LIST_CARS_BY_USER, variables });
@@ -291,7 +291,7 @@ export const updateDriverCar = async (
     if (!allowOfflineQueue) {
       throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_CAR');
     }
-    console.log('[amplifyDataService] Dispositivo offline, encolando updateDriverCar:', input);
+    void 0;
     void enqueue('UPDATE_CAR', input);
     return {
       ...input,
@@ -311,7 +311,7 @@ export const updateDriverCar = async (
       if (!allowOfflineQueue) {
         throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_CAR');
       }
-      console.log('[amplifyDataService] Error de red en updateDriverCar, encolando:', input);
+      void 0;
       void enqueue('UPDATE_CAR', input);
       return {
         ...input,
@@ -339,7 +339,7 @@ export const updateDriverLocation = async (
     });
   } catch (err) {
     // Non-blocking — nunca interrumpir el flujo del conductor
-    console.warn('[amplifyDataService] updateDriverLocation error:', err);
+    void 0;
   }
 };
 
@@ -383,7 +383,7 @@ const normalizeOrder = (o: any): Order => {
   else if (vehicleType.includes('xl')) multiplier = 1.5;
 
   const fareTotal = calculateFare(distKm, multiplier);
-  console.warn('[normalizeOrder] fareTotal ausente del servidor, usando cálculo local de emergencia:', fareTotal);
+  void 0;
 
   return {
     ...o,
@@ -427,7 +427,7 @@ export const updateOrderData = async (
     if (!allowOfflineQueue) {
       throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER');
     }
-    console.log('[amplifyDataService] Dispositivo offline, encolando updateOrderData:', input);
+    void 0;
     void enqueue('UPDATE_ORDER', input, condition);
     return {
       ...input,
@@ -447,7 +447,7 @@ export const updateOrderData = async (
       if (!allowOfflineQueue) {
         throw new Error('OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER');
       }
-      console.log('[amplifyDataService] Error de red en updateOrderData, encolando:', input);
+      void 0;
       void enqueue('UPDATE_ORDER', input, condition);
       return {
         ...input,
@@ -539,15 +539,15 @@ export const fetchCompletedOrdersPage = async ({
  * Historial de viajes completados del conductor (reemplaza getDriverTripHistory REST).
  */
 export const fetchCompletedOrders = async (carId: string): Promise<Order[]> => {
-  console.log('[fetchCompletedOrders] Invocado con carId:', carId);
+  void 0;
   try {
     const items = await fetchOrdersByCarPages(carId, LIST_ORDERS_BY_CAR);
-    console.log('[fetchCompletedOrders] Resultado GraphQL exitoso para carId:', carId, 'Items:', items.length);
+    void 0;
     const completed = items.filter((o) => o.status === 'COMPLETED');
-    console.log('[fetchCompletedOrders] Total completados filtrados:', completed.length);
+    void 0;
     return completed;
   } catch (error: any) {
-    console.error('[fetchCompletedOrders] Error en query GraphQL:', error);
+    void 0;
     throw error;
   }
 };
@@ -569,7 +569,7 @@ export const subscribeToNewOrders = (onNext: (order: Order) => void, onError?: (
       if (raw) onNext(normalizeOrder(raw));
     },
     error: (err: any) => {
-      console.warn('[amplifyDataService] subscribeToNewOrders error:', err);
+      void 0;
       if (onError) onError(err);
     },
   });
@@ -590,7 +590,7 @@ export const subscribeToOrderUpdates = (
       if (raw) onNext(normalizeOrder(raw));
     },
     error: (err: any) => {
-      console.warn('[amplifyDataService] subscribeToOrderUpdates error:', err);
+      void 0;
       if (onError) onError(err);
     },
   });
@@ -604,7 +604,7 @@ export const subscribeToAllOrderUpdates = (onNext: (order: Order) => void, onErr
       if (raw) onNext(normalizeOrder(raw));
     },
     error: (err: any) => {
-      console.warn('[amplifyDataService] subscribeToAllOrderUpdates error:', err);
+      void 0;
       if (onError) onError(err);
     },
   });
@@ -625,7 +625,7 @@ export const subscribeToCarUpdates = (
       if (car) onNext(car);
     },
     error: (err: any) => {
-      console.warn('[amplifyDataService] subscribeToCarUpdates error:', err);
+      void 0;
       if (onError) onError(err);
     },
   });

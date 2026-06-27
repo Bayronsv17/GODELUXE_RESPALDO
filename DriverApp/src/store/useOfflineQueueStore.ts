@@ -37,7 +37,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
         set({ queue: JSON.parse(raw) });
       }
     } catch (e) {
-      console.warn('[OfflineQueueStore] Failed to load queue:', e);
+      void 0;
     }
 
     // Subscribe to NetInfo changes
@@ -46,10 +46,10 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
       const prevConnected = get().isConnected;
       set({ isConnected: connected });
 
-      console.log(`[OfflineQueueStore] NetInfo state updated. Connected: ${connected}`);
+      void 0;
 
       if (connected && !prevConnected) {
-        console.log('[OfflineQueueStore] Network restored! Processing queue...');
+        void 0;
         void get().processQueue();
       }
     });
@@ -70,10 +70,10 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
     try {
       await AsyncStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(updatedQueue));
     } catch (e) {
-      console.warn('[OfflineQueueStore] Failed to persist queue:', e);
+      void 0;
     }
 
-    console.log(`[OfflineQueueStore] Enqueued offline mutation: ${type}`, payload);
+    void 0;
 
     if (get().isConnected) {
       void get().processQueue();
@@ -85,7 +85,7 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
     if (isProcessing || queue.length === 0 || !isConnected) return;
 
     set({ isProcessing: true });
-    console.log(`[OfflineQueueStore] Starting to process offline queue (${queue.length} items)...`);
+    void 0;
 
     const currentQueue = [...queue];
     const failedItems: QueueItem[] = [];
@@ -95,22 +95,22 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
 
     for (const item of currentQueue) {
       if (!get().isConnected) {
-        console.log('[OfflineQueueStore] Connection lost during processing, pausing.');
+        void 0;
         failedItems.push(item);
         continue;
       }
 
       try {
         if (item.type === 'UPDATE_ORDER') {
-          console.log(`[OfflineQueueStore] Processing UPDATE_ORDER for ID: ${item.payload.id}`);
+          void 0;
           await updateOrderData(item.payload, item.condition);
         } else if (item.type === 'UPDATE_CAR') {
-          console.log(`[OfflineQueueStore] Processing UPDATE_CAR for ID: ${item.payload.id}`);
+          void 0;
           await updateDriverCar(item.payload);
         }
-        console.log(`[OfflineQueueStore] Successfully processed queue item: ${item.id}`);
+        void 0;
       } catch (error: any) {
-        console.warn(`[OfflineQueueStore] Error processing item ${item.id}:`, error);
+        void 0;
 
         // Check if it is a transient network error
         const isNetworkError = 
@@ -120,12 +120,12 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
           error.name === 'TypeError';
 
         if (isNetworkError) {
-          console.log(`[OfflineQueueStore] Retaining item ${item.id} due to network error.`);
+          void 0;
           failedItems.push(item);
           // Stop processing sequence to preserve order of operations
           break;
         } else {
-          console.warn(`[OfflineQueueStore] Discarding item ${item.id} due to logical backend error.`);
+          void 0;
         }
       }
     }
@@ -135,10 +135,10 @@ export const useOfflineQueueStore = create<OfflineQueueState>((set, get) => ({
     try {
       await AsyncStorage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(failedItems));
     } catch (e) {
-      console.warn('[OfflineQueueStore] Failed to save updated queue:', e);
+      void 0;
     }
 
-    console.log(`[OfflineQueueStore] Finished processing. Remaining queue items: ${failedItems.length}`);
+    void 0;
   },
 
   setConnected: (connected) => {

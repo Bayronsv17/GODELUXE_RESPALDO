@@ -87,7 +87,7 @@ let isProcessingQueue = false;
 export async function enqueueDriverMessage({ orderId, senderId, text, messageId }: SendMessageParams & { messageId: string }): Promise<void> {
     offlineQueue.push({ orderId, senderId, text, messageId, retryCount: 0 });
     if (__DEV__) {
-        console.log(`[chatMessagingService] Mensaje encolado en offlineQueue (Total: ${offlineQueue.length}). ID: ${messageId}`);
+        void 0;
     }
     processQueue();
 }
@@ -108,12 +108,12 @@ async function processQueue() {
             useChatStore.getState().updateMessageId(current.orderId, current.messageId, newMsg.id, 'SENT');
             offlineQueue.shift();
             if (__DEV__) {
-                console.log(`[chatMessagingService] Mensaje encolado enviado. ID original: ${current.messageId} -> Nuevo ID: ${newMsg.id}`);
+                void 0;
             }
         } catch (error: unknown) {
             const errMsg = error instanceof Error ? error.message : JSON.stringify(error);
             if (__DEV__) {
-                console.warn(`[chatMessagingService] Fallo al enviar mensaje encolado (${current.messageId}):`, errMsg);
+                void 0;
             }
 
             if (errMsg.includes('FORBIDDEN') || errMsg.includes('No tienes permisos')) {
@@ -127,14 +127,14 @@ async function processQueue() {
 
             if (current.retryCount > maxRetries) {
                 if (__DEV__) {
-                    console.error(`[chatMessagingService] Maximo de reintentos alcanzado para ID: ${current.messageId}. Marcando FAILED.`);
+                    void 0;
                 }
                 useChatStore.getState().updateMessageStatus(current.orderId, current.messageId, 'FAILED', current.retryCount);
                 offlineQueue.shift();
             } else {
                 const backoffDelay = Math.min(1000 * Math.pow(2, current.retryCount), 15000);
                 if (__DEV__) {
-                    console.log(`[chatMessagingService] Reintento #${current.retryCount} en ${backoffDelay}ms para ID: ${current.messageId}`);
+                    void 0;
                 }
                 useChatStore.getState().updateMessageStatus(current.orderId, current.messageId, 'PENDING', current.retryCount);
 
@@ -200,7 +200,7 @@ export async function sendDriverMessage({ orderId, senderId, text }: SendMessage
     } catch (error: unknown) {
         const errMsg = error instanceof Error ? error.message : JSON.stringify(error);
         if (__DEV__) {
-            console.warn('[chatMessagingService] Fallo en mutacion segura:', errMsg);
+            void 0;
         }
 
         if (errMsg.includes('No tienes permisos') || errMsg.includes('Not Authorized to access order') || errMsg.includes('ajeno al viaje') || errMsg.includes('FORBIDDEN')) {
@@ -242,7 +242,7 @@ export async function sendDriverMessage({ orderId, senderId, text }: SendMessage
         } catch (fallbackError: unknown) {
             const fallbackErrMsg = fallbackError instanceof Error ? fallbackError.message : JSON.stringify(fallbackError);
             if (__DEV__) {
-                console.warn('[chatMessagingService] Fallo en createMessage con Cognito:', fallbackErrMsg);
+                void 0;
             }
             if (fallbackErrMsg.includes('Unauthorized') || fallbackErrMsg.includes('Not Authorized') || fallbackErrMsg.includes('FORBIDDEN')) {
                 throw new Error('FORBIDDEN: No tienes permisos para enviar mensajes en este viaje.');
@@ -280,7 +280,7 @@ export async function fetchOrderMessages({ orderId }: FetchMessagesParams): Prom
         return items.map(decryptAndMap);
     } catch (error: unknown) {
         if (__DEV__) {
-            console.warn('[chatMessagingService] Fallo al cargar historial con authClient:', error);
+            void 0;
         }
         throw new Error('NETWORK_ERROR: No pudimos cargar el historial de mensajes.');
     }
@@ -295,7 +295,7 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
         if (isUnsubscribed) return;
 
         if (__DEV__) {
-            console.log(`[chatMessagingService] Iniciando suscripcion realtime para orderId: ${orderId} via userPool`);
+            void 0;
         }
 
         try {
@@ -312,7 +312,7 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
 
                     if (raw.orderId !== orderId) {
                         if (__DEV__) {
-                            console.warn(`[chatMessagingService] Ignorando mensaje de canal ajeno. Esperado: ${orderId}, Recibido: ${raw.orderId}`);
+                            void 0;
                         }
                         return;
                     }
@@ -334,14 +334,14 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
                 },
                 error: (err: unknown) => {
                     if (__DEV__) {
-                        console.warn('[chatMessagingService] Error en suscripcion realtime (userPool):', err);
+                        void 0;
                     }
                     onError?.(err);
                 },
             });
         } catch (e: unknown) {
             if (__DEV__) {
-                console.warn('[chatMessagingService] Excepcion al iniciar suscripcion (userPool):', e);
+                void 0;
             }
             onError?.(e);
         }
@@ -357,7 +357,7 @@ export function subscribeToOrderMessages({ orderId, onMessage, onError }: Subscr
                 currentSub = null;
             }
             if (__DEV__) {
-                console.log(`[chatMessagingService] Suscripcion realtime cancelada para orderId: ${orderId}`);
+                void 0;
             }
         },
     };

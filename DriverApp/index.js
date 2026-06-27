@@ -48,14 +48,14 @@ import 'react-native-url-polyfill/auto';
       try {
         return Original(input, init).catch((error) => {
           if (error && error.message && error.message.includes("Failed to construct 'Response'")) {
-            console.warn('[Fetch Patch] Intercepted Response status 0 crash, fallback to 500');
+            void 0;
             return new global.Response(null, { status: 500, statusText: 'Network Error (Status 0)' });
           }
           throw error;
         });
       } catch (error) {
         if (error && error.message && error.message.includes("Failed to construct 'Response'")) {
-          console.warn('[Fetch Patch] Intercepted sync Response status 0 crash, fallback to 500');
+          void 0;
           return Promise.resolve(new global.Response(null, { status: 500, statusText: 'Network Error (Status 0)' }));
         }
         throw error;

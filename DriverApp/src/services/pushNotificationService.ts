@@ -44,7 +44,7 @@ function notifyOrderPushListeners(): void {
     try {
       listener();
     } catch (e) {
-      console.warn('[PushNotification] order push listener error:', e);
+      void 0;
     }
   });
 }
@@ -56,7 +56,7 @@ const getMessaging = (): any | null => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     return require('@react-native-firebase/messaging').default();
   } catch (err) {
-    console.warn('[PushNotification] getMessaging error:', err);
+    void 0;
     return null;
   }
 };
@@ -66,7 +66,7 @@ const getNotifee = (): any | null => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     return require('@notifee/react-native').default;
   } catch (err) {
-    console.warn('[PushNotification] getNotifee error:', err);
+    void 0;
     return null;
   }
 };
@@ -81,7 +81,7 @@ const getNotifeeEnums = (): { AndroidImportance: any; AndroidVisibility: any; Ev
       EventType: mod.EventType,
     };
   } catch (err) {
-    console.warn('[PushNotification] getNotifeeEnums error:', err);
+    void 0;
     return null;
   }
 };
@@ -106,7 +106,7 @@ export async function ensureAndroidChannel(): Promise<void> {
       vibrationPattern: [300, 500, 300, 500],
     });
   } catch (e) {
-    console.warn('[PushNotification] ensureAndroidChannel error:', e);
+    void 0;
   }
 }
 
@@ -115,16 +115,16 @@ export async function ensureAndroidChannel(): Promise<void> {
 export async function requestNotificationPermission(): Promise<boolean> {
   const messaging = getMessaging();
   if (!messaging) {
-    console.log('[PushNotification] Firebase no disponible — permisos omitidos');
+    void 0;
     return false;
   }
   try {
     const status = await messaging.requestPermission();
     const granted = status === 1 || status === 2 || status === 3;
-    console.log('[PushNotification] Permission status:', status, 'granted:', granted);
+    void 0;
     return granted;
   } catch (e) {
-    console.warn('[PushNotification] requestPermission error:', e);
+    void 0;
     return false;
   }
 }
@@ -138,11 +138,11 @@ export async function getFCMToken(): Promise<string | null> {
     const token = await messaging.getToken();
     if (token) {
       await AsyncStorage.setItem(FCM_TOKEN_KEY, token);
-      console.log('[PushNotification] FCM Token obtenido:', token.substring(0, 20) + '...');
+      void 0;
     }
     return token || null;
   } catch (e) {
-    console.warn('[PushNotification] getFCMToken error:', e);
+    void 0;
     return null;
   }
 }
@@ -164,7 +164,7 @@ export async function revokeFCMToken(): Promise<void> {
       await messaging.deleteToken();
     }
   } catch (e) {
-    console.warn('[PushNotification] revokeFCMToken deleteToken error:', e);
+    void 0;
   } finally {
     await clearCachedFCMToken();
   }
@@ -176,7 +176,7 @@ export async function showLocalNotification(payload: PushNotificationPayload): P
   const notifee = getNotifee();
   const enums = getNotifeeEnums();
   if (!notifee || !enums) {
-    console.log('[PushNotification] showLocalNotification (notifee no disponible):', payload.title);
+    void 0;
     return;
   }
   try {
@@ -198,7 +198,7 @@ export async function showLocalNotification(payload: PushNotificationPayload): P
       ios: { sound: 'default', badgeCount: 1 },
     });
   } catch (e) {
-    console.warn('[PushNotification] showLocalNotification error:', e);
+    void 0;
   }
 }
 
@@ -207,17 +207,13 @@ export async function showLocalNotification(payload: PushNotificationPayload): P
 export function registerForegroundMessageHandler(): () => void {
   const messaging = getMessaging();
   if (!messaging) {
-    console.warn('[PushNotification] Foreground handler no registrado: messaging no disponible');
+    void 0;
     return () => {};
   }
   try {
-    console.log('[PushNotification] Foreground handler registrado');
+    void 0;
     return messaging.onMessage(async (msg: any) => {
-      console.log('[PushNotification] Mensaje FCM en foreground:', {
-        messageId: msg.messageId,
-        title: msg.notification?.title ?? msg.data?.title,
-        data: msg.data,
-      });
+      void 0;
       await showLocalNotification({
         title: msg.notification?.title ?? 'Nuevo viaje disponible',
         body: msg.notification?.body ?? 'Hay un viaje cerca de ti',
@@ -233,23 +229,18 @@ export function registerForegroundMessageHandler(): () => void {
 export function registerBackgroundMessageHandler(): void {
   const messaging = getMessaging();
   if (!messaging) {
-    console.log('[PushNotification] Firebase no disponible — background handler omitido');
+    void 0;
     return;
   }
   try {
-    console.log('[PushNotification] Background handler registrado');
+    void 0;
     messaging.setBackgroundMessageHandler(async (msg: any) => {
-      console.log('[PushNotification] Mensaje FCM en background:', {
-        messageId: msg.messageId,
-        title: msg.notification?.title ?? msg.data?.title,
-        data: msg.data,
-        hasNotification: Boolean(msg.notification),
-      });
+      void 0;
       // Si el mensaje contiene un objeto 'notification', el SDK de Firebase ya muestra
       // la notificación automáticamente en el sistema cuando la app está en background.
       // Evitamos duplicarla aquí.
       if (msg.notification) {
-        console.log('[PushNotification] Mensaje con notification recibido en background; omitiendo duplicación.');
+        void 0;
         return;
       }
 
@@ -265,12 +256,12 @@ export function registerBackgroundMessageHandler(): void {
     if (notifee && enums) {
       notifee.onBackgroundEvent(async ({ type, detail }: any) => {
         if (type === enums.EventType?.PRESS || type === enums.EventType?.ACTION_PRESS) {
-          console.log('[PushNotification] Notifee event:', detail.notification?.id);
+          void 0;
         }
       });
     }
   } catch (e) {
-    console.warn('[PushNotification] registerBackgroundMessageHandler error:', e);
+    void 0;
   }
 }
 
@@ -296,7 +287,7 @@ export async function initializePushNotifications(): Promise<string | null> {
     if (!hasPermission) return null;
     return await getFCMToken();
   } catch (e) {
-    console.warn('[PushNotification] initializePushNotifications error:', e);
+    void 0;
     return null;
   }
 }

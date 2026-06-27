@@ -65,7 +65,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
                 }
             } catch (error: unknown) {
                 if (__DEV__) {
-                    console.warn('[useChatScreen] Error cargando historial:', error);
+                    void 0;
                 }
             } finally {
                 if (active && isMounted.current) setIsLoading(false);
@@ -81,7 +81,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
     // Suscripción en tiempo real activa mientras la pantalla de chat esté montada
     useEffect(() => {
         if (__DEV__) {
-            console.log('[useChatScreen] Activando suscripción realtime para canal:', orderId);
+            void 0;
         }
 
         const sub = subscribeToOrderMessages({
@@ -94,14 +94,14 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
             },
             onError: (err: any) => {
                 if (__DEV__) {
-                    console.warn('[useChatScreen] Error en suscripción:', err);
+                    void 0;
                 }
             }
         });
 
         return () => {
             if (__DEV__) {
-                console.log('[useChatScreen] Cancelando suscripción realtime para canal:', orderId);
+                void 0;
             }
             sub.unsubscribe();
         };
@@ -145,7 +145,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
                 }
             } catch (e) {
                 if (__DEV__) {
-                    console.warn('[useChatScreen] Error en traducción en lote:', e);
+                    void 0;
                 }
             }
         };
@@ -191,7 +191,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
             });
         } catch (error: unknown) {
             if (__DEV__) {
-                console.warn('[useChatScreen] Error al encolar mensaje:', error);
+                void 0;
             }
         }
     }, [inputText, isSending, orderId, driver.userId, addMessage]);
@@ -202,7 +202,7 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
             await retryFailedMessage(orderId, msg.id, driver.userId, msg.plainText);
         } catch (error: unknown) {
             if (__DEV__) {
-                console.warn('[useChatScreen] Error al reintentar mensaje:', error);
+                void 0;
             }
         }
     }, [orderId, driver.userId]);

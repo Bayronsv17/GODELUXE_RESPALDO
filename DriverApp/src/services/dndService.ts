@@ -56,7 +56,7 @@ export async function enterDrivingMode(): Promise<void> {
     //   NativeModules.DndModule.enableDnd();
     // }
 
-    console.log('[DND] Modo conducción ACTIVADO — notificaciones externas suprimidas.');
+    void 0;
 }
 
 /**
@@ -74,7 +74,7 @@ export async function exitDrivingMode(): Promise<void> {
     //   NativeModules.DndModule.disableDnd();
     // }
 
-    console.log('[DND] Modo conducción DESACTIVADO — notificaciones restauradas.');
+    void 0;
 }
 
 /**
@@ -85,6 +85,6 @@ export async function restoreDrivingModeState(): Promise<void> {
     const stored = await AsyncStorage.getItem(DND_KEY);
     _isDriving = stored === '1';
     if (_isDriving) {
-        console.log('[DND] Estado restaurado: modo conducción activo.');
+        void 0;
     }
 }

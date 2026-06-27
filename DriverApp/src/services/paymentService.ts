@@ -50,7 +50,7 @@ export async function capturePaymentIntent(
         const token = session.tokens?.idToken?.toString() || session.tokens?.accessToken?.toString();
 
         if (!token) {
-            console.error('[paymentService] No Cognito token found. Conductor no autenticado.');
+            void 0;
             return {
                 success: false,
                 status: 'AUTH_FAILED',
@@ -85,7 +85,7 @@ export async function capturePaymentIntent(
         const data = await response.json().catch(() => ({})) as CaptureResponse;
 
         if (!response.ok) {
-            console.error('[paymentService] Stripe capture failed:', response.status, data);
+            void 0;
             return {
                 success: false,
                 status: data.status || 'FAILED_CAPTURE',
@@ -102,7 +102,7 @@ export async function capturePaymentIntent(
 
     } catch (err: any) {
         const isAbort = err.name === 'AbortError';
-        console.error('[paymentService] Capture connection error:', err);
+        void 0;
         return {
             success: false,
             status: 'NETWORK_TIMEOUT',

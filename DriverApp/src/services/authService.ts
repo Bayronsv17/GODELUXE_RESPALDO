@@ -60,7 +60,7 @@ export const getAuthBearerToken = async (): Promise<string | null> => {
     const session = await fetchAuthSession();
     return session.tokens?.idToken?.toString() ?? session.tokens?.accessToken?.toString() ?? null;
   } catch (err) {
-    console.error('[authService] Error retrieving session token:', err);
+    void 0;
     return null;
   }
 };

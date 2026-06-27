@@ -74,7 +74,7 @@ export async function translateMessage(
     translationCache.set(key, translatedText);
     return { translated: translatedText, wasTranslated: true };
   } catch (err) {
-    console.warn('[translateService] Falló la traducción, mostrando original:', err);
+    void 0;
     return { translated: text, wasTranslated: false };
   }
 }

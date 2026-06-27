@@ -1,4 +1,4 @@
-import { STRIPE_PAYMENTS_API_URL, STRIPE_PUBLISHABLE_KEY } from '@env';
+import { config } from './env';
 
 export const APP_CONFIG = {
     /**
@@ -8,13 +8,13 @@ export const APP_CONFIG = {
      */
     REST_API: {
         /** Endpoint para reportar/actualizar posición del conductor → Redis */
-        GEO_BASE_URL: 'https://fpnzev698k.execute-api.us-east-2.amazonaws.com',
+        GEO_BASE_URL: config.REST_GEO_BASE_URL,
         /** Endpoint principal para viajes, conductores cercanos, estimaciones → RDS */
-        MAIN_BASE_URL: 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com',
+        MAIN_BASE_URL: config.REST_MAIN_BASE_URL,
         /** Endpoint para el proxy de pagos (Stripe create/capture) */
-        PAYMENTS_API_URL: STRIPE_PAYMENTS_API_URL || 'https://nzx17tqoaf.execute-api.us-east-2.amazonaws.com/payments',
+        PAYMENTS_API_URL: config.STRIPE_PAYMENTS_API_URL,
         /** Clave pública de Stripe */
-        STRIPE_PUBLISHABLE_KEY: STRIPE_PUBLISHABLE_KEY || 'pk_test_51TZgVfEzGjlNGMlKDkT7CaRGpUnLz66Uyv2qfI6yBpNQhrT0UEfvrY6JCh7PhJXXH2YWfRsQeLfuzdezgPy9imNb00virJLPsE',
+        STRIPE_PUBLISHABLE_KEY: config.STRIPE_PUBLISHABLE_KEY,
 
 
         /** Tiempo máximo de espera por petición (ms) */

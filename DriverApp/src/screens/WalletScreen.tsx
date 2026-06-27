@@ -617,17 +617,20 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     const { setAllOrdersCache } = useOrderStore();
     const {
         stripeAccount,
-        stripeBalance,
         setStripeData,
     } = useWalletStore();
 
+    const [walletBalance, setWalletBalance] = useState<WalletBalance | null>(null);
     const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
     const [tripNextToken, setTripNextToken] = useState<string | null>(null);
     const [tripHasMore, setTripHasMore] = useState(false);
     const [loadingMore, setLoadingMore] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [balanceLoading, setBalanceLoading] = useState(true);
+    const [stripeAccountLoading, setStripeAccountLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [balanceError, setBalanceError] = useState<string | null>(null);
 
     const [activeTab, setActiveTab] = useState<TabType>('TRIPS');
     const [dateFilter, setDateFilter] = useState<DateFilter>('ALL');
@@ -664,110 +667,138 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     const load = useCallback(async (forceRefresh = false) => {
         const walletStoreSnap = useWalletStore.getState();
         const cachedStripeAccount = walletStoreSnap.stripeAccount;
-        const cachedStripeBalance = walletStoreSnap.stripeBalance;
         const cachedStripeTx = walletStoreSnap.stripeTransactions;
         const cachedStripeTime = walletStoreSnap.lastStripeFetchTime;
+        const hasStripeCache = !forceRefresh && cachedStripeTime && (Date.now() - cachedStripeTime < WALLET_STRIPE_CACHE_MS);
 
-        const now = Date.now();
-        const hasStripeCache = !forceRefresh && cachedStripeTime && (now - cachedStripeTime < WALLET_STRIPE_CACHE_MS);
-
-        if (!forceRefresh) setLoading(true);
+        if (!forceRefresh) {
+            setLoading(true);
+        }
+        setRefreshing(forceRefresh);
         setError(null);
-        let primaryDataRendered = false;
-        try {
-            let localTx: WalletTransaction[] = [];
-            let currentStripeAccount: StripeConnectAccount | null = cachedStripeAccount;
-            let currentStripeBalance: WalletBalance | null = cachedStripeBalance;
-            let currentStripeTx: WalletTransaction[] = cachedStripeTx;
+        setBalanceError(null);
+        setBalanceLoading(true);
 
-            // 2. Obtener estado de Stripe Connect si hay token (tolerante a fallos si no estÃ¡ configurado)
-            const token = (await getAuthBearerToken()) || driverToken;
-            const stripeRefreshPromise = token && !hasStripeCache
-                ? (async () => {
-                    try {
-                        const [account, balance] = await Promise.all([
-                            withTimeout(fetchStripeAccount(token), WALLET_REQUEST_TIMEOUT_MS, 'Cuenta Stripe'),
-                            withTimeout(fetchWalletBalance(token), WALLET_REQUEST_TIMEOUT_MS, 'Saldo de billetera'),
-                        ]);
-                        const stripeTx = account.status === 'ACTIVE'
-                            ? await withTimeout(fetchStripeTransactions(token, { limit: 20 }), WALLET_REQUEST_TIMEOUT_MS, 'Depositos')
-                            : [];
-                        return { account, balance, stripeTx };
-                    } catch (stripeErr) {
-                        console.warn('[WalletScreen] Error cargando Stripe en background:', stripeErr);
-                        return {
-                            account: {
-                                status: 'NOT_CONNECTED',
-                                chargesEnabled: false,
-                                payoutsEnabled: false,
-                            } as StripeConnectAccount,
-                            balance: null,
-                            stripeTx: [],
-                        };
-                    }
-                })()
-                : null;
+        const token = (await getAuthBearerToken()) || driverToken;
+        let tripTransactions: WalletTransaction[] = [];
+        let payoutTransactions: WalletTransaction[] = hasStripeCache ? cachedStripeTx : [];
 
+        const commitTransactions = () => {
+            setTransactions(mergeTransactions([...tripTransactions, ...payoutTransactions]));
+        };
+
+        const balanceTask = (async () => {
+            if (!token) {
+                setWalletBalance(null);
+                setBalanceError('No se encontro una sesion activa para consultar el balance.');
+                setBalanceLoading(false);
+                return;
+            }
+
+            try {
+                const balance = await withTimeout(
+                    fetchWalletBalance(token),
+                    WALLET_REQUEST_TIMEOUT_MS,
+                    'Saldo de billetera',
+                );
+                setWalletBalance(balance);
+            } catch {
+                setWalletBalance(null);
+                setBalanceError('No se pudo actualizar el balance.');
+            } finally {
+                setBalanceLoading(false);
+            }
+        })();
+
+        const stripeTask = (async () => {
+            if (!token) {
+                setStripeData(null, []);
+                setStripeAccountLoading(false);
+                return;
+            }
+
+            if (hasStripeCache) {
+                setStripeData(cachedStripeAccount, cachedStripeTx, cachedStripeTime ?? Date.now());
+                setStripeAccountLoading(false);
+                commitTransactions();
+                return;
+            }
+
+            setStripeAccountLoading(true);
+            try {
+                const account = await withTimeout(
+                    fetchStripeAccount(token),
+                    WALLET_REQUEST_TIMEOUT_MS,
+                    'Cuenta Stripe',
+                );
+                payoutTransactions = account.status === 'ACTIVE'
+                    ? await withTimeout(fetchStripeTransactions(token, { limit: 20 }), WALLET_REQUEST_TIMEOUT_MS, 'Depositos')
+                    : [];
+                setStripeData(account, payoutTransactions);
+                commitTransactions();
+            } catch {
+                if (!cachedStripeAccount) {
+                    setStripeData({
+                        status: 'NOT_CONNECTED',
+                        chargesEnabled: false,
+                        payoutsEnabled: false,
+                    } as StripeConnectAccount, []);
+                }
+            } finally {
+                setStripeAccountLoading(false);
+            }
+        })();
+
+        const tripsTask = (async () => {
             let walletTripsLoaded = false;
-            if (token) {
-                try {
+            try {
+                if (token) {
+                    try {
+                        const page = await withTimeout(
+                            fetchWalletTripsPage(token, {
+                                limit: WALLET_PAGE_SIZE,
+                                fromDate: historyFromDate,
+                                nextToken: null,
+                            }),
+                            WALLET_REQUEST_TIMEOUT_MS,
+                            'Historial de viajes',
+                        );
+                        walletTripsLoaded = true;
+                        setTripNextToken(page.nextToken);
+                        setTripHasMore(page.hasMore);
+                        tripTransactions = page.items.map(orderToTransaction);
+                    } catch {
+                        walletTripsLoaded = false;
+                    }
+                }
+
+                if (!walletTripsLoaded && resolvedCarId) {
                     const page = await withTimeout(
-                        fetchWalletTripsPage(token, {
+                        fetchCompletedOrdersPage({
+                            carId: resolvedCarId,
                             limit: WALLET_PAGE_SIZE,
                             fromDate: historyFromDate,
                             nextToken: null,
                         }),
                         WALLET_REQUEST_TIMEOUT_MS,
-                        'Historial de viajes',
+                        'Historial GraphQL',
                     );
-                    walletTripsLoaded = true;
                     setTripNextToken(page.nextToken);
                     setTripHasMore(page.hasMore);
-                    localTx = page.items.map(orderToTransaction);
-                } catch (tripErr) {
-                    console.warn('[WalletScreen] Error cargando viajes desde Wallet API, usando GraphQL:', tripErr);
+                    setAllOrdersCache(page.items);
+                    tripTransactions = page.items.map(orderToTransaction);
                 }
-            }
 
-            if (!walletTripsLoaded && resolvedCarId) {
-                const page = await withTimeout(
-                    fetchCompletedOrdersPage({
-                        carId: resolvedCarId,
-                        limit: WALLET_PAGE_SIZE,
-                        fromDate: historyFromDate,
-                        nextToken: null,
-                    }),
-                    WALLET_REQUEST_TIMEOUT_MS,
-                    'Historial GraphQL',
-                );
-                setTripNextToken(page.nextToken);
-                setTripHasMore(page.hasMore);
-                setAllOrdersCache(page.items);
-                localTx = page.items.map(orderToTransaction);
-            }
-
-            setTransactions(mergeTransactions([...localTx, ...currentStripeTx]));
-            primaryDataRendered = true;
-            setLoading(false);
-            setRefreshing(false);
-
-            if (stripeRefreshPromise) {
-                const stripeData = await stripeRefreshPromise;
-                currentStripeAccount = stripeData.account;
-                currentStripeBalance = stripeData.balance;
-                currentStripeTx = stripeData.stripeTx;
-                setStripeData(currentStripeAccount, currentStripeBalance, currentStripeTx);
-                setTransactions(mergeTransactions([...localTx, ...currentStripeTx]));
-            }
-        } catch (e) {
-            console.warn('[WalletScreen] Error cargando viajes:', e);
-            setError('No se pudieron cargar tus movimientos. Tira hacia abajo para reintentar.');
-        } finally {
-            if (!primaryDataRendered) {
+                commitTransactions();
+            } catch {
+                setError('No se pudieron cargar tus movimientos. Tira hacia abajo para reintentar.');
+            } finally {
                 setLoading(false);
                 setRefreshing(false);
             }
-        }
+        })();
+
+        await Promise.all([balanceTask, stripeTask, tripsTask]);
     }, [resolvedCarId, driverToken, historyFromDate, mergeTransactions, orderToTransaction, setAllOrdersCache, setStripeData]);
 
     const loadMoreTrips = useCallback(async () => {
@@ -811,7 +842,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
             setTransactions(prev => mergeTransactions([...prev, ...nextTx]));
         } catch (e) {
-            console.warn('[WalletScreen] Error cargando más viajes:', e);
+            void 0;
         } finally {
             setLoadingMore(false);
         }
@@ -886,16 +917,10 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     }, [load]);
 
     // â”€â”€â”€ MÃ©tricas calculadas desde datos reales â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    const totalEarnedCents = useMemo(
-        () => transactions.filter(t => t.type === 'TRIP_EARNING').reduce((s, t) => s + t.net, 0),
-        [transactions],
-    );
-    const totalFeeCents = useMemo(
-        () => transactions.filter(t => t.type === 'TRIP_EARNING' && t.paymentMethod === 'CASH').reduce((s, t) => s + t.fee, 0),
-        [transactions],
-    );
-    const displayBalanceCents = stripeBalance?.balanceGeneralCents ?? totalEarnedCents;
-    const cashCommissionCents = stripeBalance?.comisionEfectivoPendienteCents ?? totalFeeCents;
+    const displayBalanceCents = walletBalance?.balanceGeneralCents ?? null;
+    const cashCommissionCents = walletBalance?.comisionEfectivoPendienteCents ?? 0;
+    const hasOfficialBalance = Boolean(walletBalance);
+    const hasTransactionData = !loading || transactions.length > 0;
 
     // â”€â”€â”€ Handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -980,6 +1005,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
     // Resolviendo el estado visual de Stripe
     const getStripeStatusText = () => {
+        if (stripeAccountLoading && !stripeAccount) return 'Stripe Connect · Consultando...';
         if (!stripeAccount) return 'Stripe Connect · Cargando...';
         switch (stripeAccount.status) {
             case 'ACTIVE':
@@ -1046,44 +1072,41 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 <View style={styles.balanceTopRow}>
                     <View style={styles.balanceTextBlock}>
                         <Text style={styles.balanceLabel}>Balance total</Text>
-                        <View style={styles.amountContainer}>
-                            <Text style={styles.balanceAmount}>
-                                {formatMXN(displayBalanceCents)}
-                            </Text>
-                            <Text style={styles.balanceCurrency}>MXN</Text>
-                        </View>
-                        <View style={styles.stripeStatusRow}>
-                            <Icon name="shield-checkmark-outline" size={13} color="#8E8E93" />
-                            <Text style={styles.stripeStatusText} numberOfLines={1}>
-                                {getStripeStatusText()}
-                            </Text>
-                        </View>
+                        {balanceLoading && !hasOfficialBalance ? (
+                            <View style={styles.balanceSkeletonWrap}>
+                                <View style={styles.balanceSkeletonAmount} />
+                                <View style={styles.balanceSkeletonStatus} />
+                            </View>
+                        ) : (
+                            <>
+                                <View style={styles.amountContainer}>
+                                    <Text style={styles.balanceAmount}>
+                                        {hasOfficialBalance ? formatMXN(displayBalanceCents ?? 0) : 'Sin datos'}
+                                    </Text>
+                                    {hasOfficialBalance && <Text style={styles.balanceCurrency}>MXN</Text>}
+                                </View>
+                                <View style={styles.stripeStatusRow}>
+                                    <Icon name="shield-checkmark-outline" size={13} color="#8E8E93" />
+                                    <Text style={styles.stripeStatusText} numberOfLines={1}>
+                                        {getStripeStatusText()}
+                                    </Text>
+                                </View>
+                            </>
+                        )}
                     </View>
                     <View style={styles.balanceIcon}>
                         <Icon name="wallet-outline" size={20} color="#111111" />
                     </View>
                 </View>
 
-                {stripeAccount?.status === 'ACTIVE' || stripeAccount?.status === 'VERIFIED' ? (
-                    <View style={styles.balanceBreakdown}>
-                        <View style={styles.pendingRow}>
-                            <Icon name="checkmark-circle-outline" size={14} color="#34C759" />
-                            <Text style={styles.pendingLabel}>
-                                Disponible: {formatMXN(stripeBalance?.available ?? 0)}
-                            </Text>
-                        </View>
-                        {(stripeBalance?.pending ?? 0) > 0 && (
-                            <View style={styles.pendingRow}>
-                                <Icon name="time-outline" size={14} color="#6E6E73" />
-                                <Text style={styles.pendingLabel}>
-                                    En liquidación: {formatMXN(stripeBalance!.pending)}
-                                </Text>
-                            </View>
-                        )}
+                {balanceError && !balanceLoading && (
+                    <View style={styles.pendingRow}>
+                        <Icon name="alert-circle-outline" size={14} color="#EF4444" />
+                        <Text style={styles.pendingLabel}>{balanceError}</Text>
                     </View>
-                ) : null}
+                )}
 
-                {!loading && cashCommissionCents > 0 && (
+                {!balanceLoading && !balanceError && cashCommissionCents > 0 && (
                     <View style={styles.pendingRow}>
                         <Icon name="pie-chart-outline" size={14} color="#EF4444" />
                         <Text style={styles.pendingLabel}>
@@ -1115,23 +1138,29 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                     <>
                         <View style={styles.statCard}>
                             <Icon name="trending-up-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {formatMXN(periodNet)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{formatMXN(periodNet)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Ganancias netas</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="car-sport-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {String(filteredTransactions.length)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{String(filteredTransactions.length)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Viajes</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="receipt-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {formatMXN(periodFee)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{formatMXN(periodFee)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Comisiones</Text>
                         </View>
                     </>
@@ -1139,23 +1168,29 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                     <>
                         <View style={styles.statCard}>
                             <Icon name="arrow-up-circle-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {formatMXN(periodPayouts)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{formatMXN(periodPayouts)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Total depositado</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="swap-horizontal-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {String(periodPayoutCount)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{String(periodPayoutCount)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Depositos</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="wallet-outline" size={20} color="#111111" />
-                            <Text style={styles.statValue}>
-                                {formatMXN(averagePayout)}
-                            </Text>
+                            {hasTransactionData ? (
+                                <Text style={styles.statValue}>{formatMXN(averagePayout)}</Text>
+                            ) : (
+                                <View style={styles.statValueSkeleton} />
+                            )}
                             <Text style={styles.statLabel}>Promedio</Text>
                         </View>
                     </>
@@ -1171,7 +1206,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
     return (
         <View style={[styles.container, { paddingTop: insets.top }]}>
-            <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" translucent={false} />
+            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
             {/* Header */}
             <View style={styles.header}>
@@ -1188,72 +1223,68 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 </TouchableOpacity>
             </View>
 
-            {error && !loading && transactions.length === 0 ? (
-                <View style={styles.errorWrap}>
-                    <Icon name="wifi-outline" size={40} color="#C7C7CC" />
-                    <Text style={styles.errorText}>{error}</Text>
-                    <TouchableOpacity style={styles.retryBtn} onPress={() => void load()} activeOpacity={0.8}>
-                        <Text style={styles.retryText}>Reintentar</Text>
-                    </TouchableOpacity>
-                </View>
-            ) : (
-                <FlatList
-                    data={flatGrouped}
-                    keyExtractor={(item, idx) => item.type === 'header' ? `hdr-${item.date}` : item.data.id + idx}
-                    renderItem={({ item }) => {
-                        if (item.type === 'header') {
-                            return (
-                                <View style={styles.groupHeader}>
-                                    <Text style={styles.groupHeaderText}>{item.date}</Text>
-                                </View>
-                            );
-                        }
-                        return <TransactionRow item={item.data} />;
-                    }}
-                    ListHeaderComponent={<ListHeader />}
-                    ListEmptyComponent={
-                        <View style={styles.emptyWrap}>
-                            <Icon
-                                name={activeTab === 'TRIPS' ? 'car-outline' : 'arrow-up-circle-outline'}
-                                size={40}
-                                color="#C7C7CC"
-                            />
-                            <Text style={styles.emptyText}>
-                                {activeTab === 'TRIPS' ? 'Sin viajes en este periodo' : 'Sin depositos en este periodo'}
-                            </Text>
-                            <Text style={styles.emptySubtext}>
-                                {activeTab === 'TRIPS'
-                                    ? 'Cambia el filtro de fecha o completa tu primer viaje.'
-                                    : 'Tus depositos automaticos apareceran aqui cada semana.'}
-                            </Text>
-                            {loading && (
-                                <View style={styles.inlineLoadingRow}>
-                                    <ActivityIndicator color="#1C1C1E" size="small" />
-                                    <Text style={styles.inlineLoadingText}>Actualizando...</Text>
-                                </View>
-                            )}
-                        </View>
-                    }
-                    refreshControl={
-                        <RefreshControl
-                            refreshing={refreshing}
-                            onRefresh={() => { setRefreshing(true); void load(true); }}
-                            tintColor="#635BFF"
-                        />
-                    }
-                    onEndReached={activeTab === 'TRIPS' ? loadMoreTrips : undefined}
-                    onEndReachedThreshold={0.35}
-                    ListFooterComponent={
-                        loadingMore ? (
-                            <View style={styles.footerLoading}>
-                                <ActivityIndicator color="#1C1C1E" size="small" />
+            <FlatList
+                data={flatGrouped}
+                keyExtractor={(item, idx) => item.type === 'header' ? `hdr-${item.date}` : item.data.id + idx}
+                renderItem={({ item }) => {
+                    if (item.type === 'header') {
+                        return (
+                            <View style={styles.groupHeader}>
+                                <Text style={styles.groupHeaderText}>{item.date}</Text>
                             </View>
-                        ) : null
+                        );
                     }
-                    contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
-                    showsVerticalScrollIndicator={false}
-                />
-            )}
+                    return <TransactionRow item={item.data} />;
+                }}
+                ListHeaderComponent={<ListHeader />}
+                ListEmptyComponent={
+                    <View style={styles.emptyWrap}>
+                        <Icon
+                            name={error ? 'wifi-outline' : activeTab === 'TRIPS' ? 'car-outline' : 'arrow-up-circle-outline'}
+                            size={40}
+                            color="#C7C7CC"
+                        />
+                        <Text style={styles.emptyText}>
+                            {error
+                                ? 'No se pudo cargar el historial'
+                                : activeTab === 'TRIPS'
+                                    ? 'Sin viajes en este periodo'
+                                    : 'Sin depositos en este periodo'}
+                        </Text>
+                        <Text style={styles.emptySubtext}>
+                            {error || (activeTab === 'TRIPS'
+                                ? 'Cambia el filtro de fecha o completa tu primer viaje.'
+                                : 'Tus depositos automaticos apareceran aqui cada semana.')}
+                        </Text>
+                        {(loading || error) && (
+                            <View style={styles.inlineLoadingRow}>
+                                {loading && <ActivityIndicator color="#1C1C1E" size="small" />}
+                                <Text style={styles.inlineLoadingText}>
+                                    {loading ? 'Actualizando...' : 'Tira hacia abajo o toca refresh.'}
+                                </Text>
+                            </View>
+                        )}
+                    </View>
+                }
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => { setRefreshing(true); void load(true); }}
+                        tintColor="#635BFF"
+                    />
+                }
+                onEndReached={activeTab === 'TRIPS' ? loadMoreTrips : undefined}
+                onEndReachedThreshold={0.35}
+                ListFooterComponent={
+                    loadingMore ? (
+                        <View style={styles.footerLoading}>
+                            <ActivityIndicator color="#1C1C1E" size="small" />
+                        </View>
+                    ) : null
+                }
+                contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+                showsVerticalScrollIndicator={false}
+            />
             <Modal
                 visible={Boolean(onboardingUrl)}
                 animationType="slide"
@@ -1350,6 +1381,23 @@ const styles = StyleSheet.create({
         letterSpacing: -1.2,
     },
     balanceCurrency: { color: '#8E8E93', fontSize: 13, fontWeight: '800' },
+    balanceSkeletonWrap: {
+        gap: 10,
+        paddingTop: 8,
+        paddingBottom: 2,
+    },
+    balanceSkeletonAmount: {
+        width: 168,
+        height: 42,
+        borderRadius: 12,
+        backgroundColor: '#F1F2F6',
+    },
+    balanceSkeletonStatus: {
+        width: '78%',
+        height: 14,
+        borderRadius: 999,
+        backgroundColor: '#F1F2F6',
+    },
     stripeBadge: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1362,13 +1410,6 @@ const styles = StyleSheet.create({
     },
     stripeBadgeText: { color: '#111111', fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
 
-    balanceBreakdown: {
-        marginTop: 16,
-        paddingTop: 14,
-        borderTopWidth: 1,
-        borderTopColor: '#F2F2F7',
-        gap: 8,
-    },
     pendingRow: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -1438,6 +1479,12 @@ const styles = StyleSheet.create({
         borderColor: '#E5E5EA',
     },
     statValue: { color: '#1C1C1E', fontSize: 15, fontWeight: '900' },
+    statValueSkeleton: {
+        width: '70%',
+        height: 18,
+        borderRadius: 8,
+        backgroundColor: '#F1F2F6',
+    },
     statLabel: { color: '#8E8E93', fontSize: 10, fontWeight: '800', letterSpacing: 0 },
 
     sectionTitle: {

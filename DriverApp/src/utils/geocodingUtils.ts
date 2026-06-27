@@ -1,4 +1,4 @@
-import { GOOGLE_MAPS_API_KEY } from '@env';
+import { GOOGLE_MAPS_API_KEY } from '../config/env';
 
 const geocodeCache: Record<string, string> = {};
 
@@ -12,7 +12,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
   }
 
   if (!GOOGLE_MAPS_API_KEY) {
-    console.warn('[geocodingUtils] No Google Maps API Key found');
+    void 0;
     return 'Ubicación desconocida';
   }
 
@@ -48,8 +48,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
     geocodeCache[key] = fallback;
     return fallback;
   } catch (error) {
-    console.warn('[geocodingUtils] Error:', error);
+    void 0;
     return 'Error al obtener dirección';
   }
 }
-

@@ -222,17 +222,17 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
       
       // Si forzamos (ej: al montar o refrescar) o la caché venció, descargar
       if (force || currentOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
-        console.log('[Analytics] Descargando de AWS AppSync para carId:', resolvedCarId);
+        void 0;
         currentOrders = await fetchAllOrdersByCar(resolvedCarId);
         setAllOrdersCache(currentOrders);
       } else {
-        console.log('[Analytics] Usando caché local instantánea (Zustand).');
+        void 0;
       }
 
       processOrders(currentOrders);
       setLoading(false);
     } catch (e) {
-      console.warn('[Analytics] Error cargando órdenes:', e);
+      void 0;
       setLoading(false);
     }
   };
@@ -241,12 +241,12 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     if (!resolvedCarId) return;
     setRefreshing(true);
     try {
-      console.log('[Analytics] Pull-to-refresh: recargando viajes y calificaciones...');
+      void 0;
       const currentOrders = await fetchAllOrdersByCar(resolvedCarId);
       setAllOrdersCache(currentOrders);
       processOrders(currentOrders);
     } catch (err) {
-      console.warn('[Analytics] Error en refresh:', err);
+      void 0;
     } finally {
       setRefreshing(false);
     }
@@ -311,7 +311,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
             });
           });
         } catch (err) {
-          console.warn('[Analytics] Background geocoding error:', err);
+          void 0;
         }
       };
       void runGeocoding();

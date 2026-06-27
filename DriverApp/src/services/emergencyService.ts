@@ -37,10 +37,10 @@ export async function sendSOSAlert({
         },
       },
     });
-    console.log('[EmergencyService] SOS Alert sent successfully:', response);
+    void 0;
     return response.data?.createAdminNotification;
   } catch (error) {
-    console.error('[EmergencyService] Failed to send SOS Alert:', error);
+    void 0;
     throw error;
   }
 }

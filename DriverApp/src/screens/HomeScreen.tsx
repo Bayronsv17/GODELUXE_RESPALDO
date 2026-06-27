@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
-import { GOOGLE_MAPS_API_KEY } from '@env';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import {
   View,
   Text,
@@ -20,7 +20,6 @@ import MapView, { Marker, Polygon, Polyline, PROVIDER_GOOGLE, Region, Circle } f
 import MapViewDirections from 'react-native-maps-directions';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
-import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
@@ -29,6 +28,7 @@ import { listUserCars, createDriverCar, updateOrderData } from '../services/ampl
 import CancelTripModal from '../components/CancelTripModal';
 import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
 import { HomeMenuSheet } from '../components/HomeMenuSheet';
+import { UserLocationMarker } from '../components/HomeMap/UserLocationMarker';
 import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
 import ChatScreen from './ChatScreen';
@@ -121,113 +121,6 @@ const getInstructionIconName = (maneuver?: string) => {
   return 'arrow-up-outline';
 };
 
-/**
- * Driver Marker memoizado para evitar ghosting en Android.
- * tracksViewChanges={false} es clave para el rendimiento.
- */
-const DriverCarMarker = memo(({ latitude, longitude, heading }: { latitude: number, longitude: number, heading?: number }) => (
-  <Marker
-    coordinate={{ latitude, longitude }}
-    anchor={{ x: 0.5, y: 0.67 }}
-    tracksViewChanges={true}
-  >
-    <View style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'flex-start', backgroundColor: 'transparent', paddingTop: 2 }}>
-      {/* Contenedor del pin unificado con elevación y amplios márgenes laterales para evitar recortes de sombra */}
-      <View style={{ alignItems: 'center', justifyContent: 'flex-start', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 3, shadowOffset: { width: 0, height: 1.5 }, elevation: 4 }}>
-        {/* Círculo */}
-        <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: '#0f172a', borderWidth: 1.5, borderColor: '#fbbf24', justifyContent: 'center', alignItems: 'center' }}>
-          <Text style={{ fontSize: 8, fontWeight: '900', color: '#fbbf24', letterSpacing: 0.2, lineHeight: 9 }}>GO</Text>
-          <MaterialCommunityIcon name="crown" size={7} color="#fbbf24" style={{ marginTop: -1 }} />
-        </View>
-        {/* Puntero */}
-        <View style={{ width: 0, height: 0, backgroundColor: 'transparent', borderStyle: 'solid', borderLeftWidth: 3, borderRightWidth: 3, borderTopWidth: 4.5, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: '#fbbf24', alignSelf: 'center', marginTop: -0.5 }} />
-      </View>
-    </View>
-  </Marker>
-), (prev, next) => (
-  prev.latitude === next.latitude &&
-  prev.longitude === next.longitude &&
-  prev.heading === next.heading
-));
-
-
-const localStyles = StyleSheet.create({
-  markerContainer: {
-    width: 64,
-    height: 64,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-    overflow: 'visible',
-  },
-  haloPulse: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: 'rgba(251, 191, 36, 0.12)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(251, 191, 36, 0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'visible',
-  },
-  pinWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  pinCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#0f172a',
-    borderWidth: 2,
-    borderColor: '#fbbf24',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
-  },
-  pinText: {
-    fontSize: 10,
-    fontWeight: '900',
-    color: '#fbbf24',
-    letterSpacing: 0.5,
-    lineHeight: 11,
-  },
-  crownIcon: {
-    marginTop: 0,
-  },
-  pinPointer: {
-    width: 0,
-    height: 0,
-    backgroundColor: 'transparent',
-    borderStyle: 'solid',
-    borderLeftWidth: 4,
-    borderRightWidth: 4,
-    borderTopWidth: 5,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: '#fbbf24',
-    alignSelf: 'center',
-    marginTop: -1,
-  },
-  driverCarMarker: {
-    backgroundColor: '#1C1C1E',
-    padding: 6,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 8,
-  },
-});
 
 import { useDriverStore } from '../store/useDriverStore';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
@@ -256,6 +149,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     showLocationDisclosure,
     handleAcceptLocationDisclosure,
     handleDeclineLocationDisclosure,
+    refreshCurrentLocation,
   } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
   const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
@@ -310,7 +204,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const handleTriggerSOS = useCallback(async () => {
     if (!user) return;
     try {
-      console.log('[HomeScreen] Dispatching E2E SOS Alert...');
+      void 0;
       await sendSOSAlert({
         driverUserId: user.userId,
         driverName: `${user.firstName} ${user.lastName}`.trim() || 'Conductor',
@@ -324,7 +218,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         "Se ha enviado tu ubicación y datos de emergencia en tiempo real al equipo de seguridad de GO DELUXE. Te contactaremos de inmediato."
       );
     } catch (e) {
-      console.error("[HomeScreen] Failed to send SOS alert:", e);
+      void 0;
       Alert.alert(
         "Error de red",
         "No se pudo enviar la alerta digital a soporte, pero por favor continúa con tu llamada telefónica al 911."
@@ -335,7 +229,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
   const previewOrder = nextOrder;
-  const effectiveCurrentLocation = currentLocation ?? (APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION : null);
+  const effectiveCurrentLocation = currentLocation ?? lastLocation ?? (APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION : null);
   const shouldShowPreview = showPopup;
   const mapDirectionsLanguage = useMemo(() => {
     const lang = (i18n.resolvedLanguage || i18n.language || 'en').toLowerCase().replace('_', '-');
@@ -661,7 +555,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     try {
       await onSwitchAccount();
     } catch (error) {
-      console.warn('Error switching account', error);
+      void 0;
     }
   }, [closeMainMenu, onSwitchAccount]);
   const goFabBackground = goPowerAnim.interpolate({
@@ -714,16 +608,57 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     await handleCancelTrip(reason);
   }, [handleCancelTrip]);
 
-  const handleCenterMap = useCallback(() => {
-    if (currentLocation && mapRef.current) {
-      mapRef.current.animateToRegion({
-        latitude: currentLocation.latitude,
-        longitude: currentLocation.longitude,
-        latitudeDelta: 0.01,
-        longitudeDelta: 0.01,
-      }, 500);
+  const centerMapOnLocation = useCallback((location: DriverLocation | { latitude: number; longitude: number }, duration = 500) => {
+    mapRef.current?.animateToRegion({
+      latitude: location.latitude,
+      longitude: location.longitude,
+      latitudeDelta: 0.01,
+      longitudeDelta: 0.01,
+    }, duration);
+  }, []);
+
+  const handleCenterMap = useCallback(async () => {
+    const immediateLocation = currentLocation ?? lastLocation ?? effectiveCurrentLocation;
+
+    if (immediateLocation) {
+      centerMapOnLocation(immediateLocation, 300);
     }
-  }, [currentLocation]);
+
+    if (!hasLocationPermission) {
+      await handleAcceptLocationDisclosure();
+      return;
+    }
+
+    const freshLocation = await refreshCurrentLocation();
+    if (freshLocation) {
+      centerMapOnLocation(freshLocation, 500);
+      return;
+    }
+
+    if (!immediateLocation) {
+      Alert.alert(
+        'Ubicación no disponible',
+        locationPermissionDenied
+          ? 'Activa el permiso de ubicación en ajustes para centrar el mapa.'
+          : 'No pudimos obtener tu ubicación actual. Revisa que el GPS esté activo e intenta de nuevo.',
+        locationPermissionDenied
+          ? [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Abrir ajustes', onPress: openLocationSettings },
+          ]
+          : [{ text: 'Entendido', style: 'cancel' }],
+      );
+    }
+  }, [
+    centerMapOnLocation,
+    currentLocation,
+    effectiveCurrentLocation,
+    handleAcceptLocationDisclosure,
+    hasLocationPermission,
+    lastLocation,
+    locationPermissionDenied,
+    refreshCurrentLocation,
+  ]);
 
   const handleNavigate = useCallback(() => {
     if (!activeOrder) return;
@@ -748,7 +683,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             passengerComment: comment || null,
             passengerReviewedAt: new Date().toISOString(),
           }).catch((e) => {
-            console.warn('Error enviando calificación del pasajero:', e);
+            void 0;
           });
           setShowRatingScreen(false);
           finishCompletedFlow();
@@ -789,14 +724,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         rotateEnabled={true}
         zoomTapEnabled={true}
       >
-        {effectiveCurrentLocation && (
-          <DriverCarMarker
-            latitude={effectiveCurrentLocation.latitude}
-            longitude={effectiveCurrentLocation.longitude}
-            heading={effectiveCurrentLocation.heading ?? 0}
-          />
-        )}
-
         {/* ── Zonas de alta demanda (heatmap) ─────────────────────────────── */}
         {/* Zonas de demanda desactivadas por diseño */}
 
@@ -824,7 +751,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
               lineJoin="round"
               resetOnChange={false}
               onReady={onDirectionReady}
-              onError={(errorMessage) => console.warn('Active route directions error', errorMessage)}
+              onError={(errorMessage) => void 0}
             />
           </>
         )}
@@ -842,7 +769,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
               lineCap="round"
               lineJoin="round"
               resetOnChange={false}
-              onError={(errorMessage) => console.warn('Preview to pickup directions error', errorMessage)}
+              onError={(errorMessage) => void 0}
             />
           </>
         )}
@@ -864,7 +791,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
                   setPreviewRouteCoords(result.coordinates);
                 }
               }}
-              onError={(errorMessage) => console.warn('Preview destination directions error', errorMessage)}
+              onError={(errorMessage) => void 0}
             />
             {/* Barra de luz deslizante (ventana de coords) — funciona en iOS + Android */}
             {sweepCoords.length >= 2 && (
@@ -919,6 +846,15 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             tracksViewChanges={false}
           />
         )}
+
+        {effectiveCurrentLocation && (
+          <UserLocationMarker
+            coordinate={{
+              latitude: effectiveCurrentLocation.latitude,
+              longitude: effectiveCurrentLocation.longitude,
+            }}
+          />
+        )}
       </MapView>
 
       {activeOrder?.preferences?.length && driverStatus === 'PICKING_UP_CLIENT' ? (
@@ -962,8 +898,24 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         )}
 
         {/* Header persistente (Botón Menú) - Solo en ONLINE, en TRIP está integrado en el banner */}
+        {uiState === 'ONLINE' && effectiveCurrentLocation && (
+          <TouchableOpacity
+            style={[styles.locateButton, { top: insets.top + 12 }]}
+            onPress={handleCenterMap}
+            activeOpacity={0.88}
+            hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Centrar mapa en mi ubicación"
+          >
+            <View style={styles.locateButtonIconWrap}>
+              <Icon name="navigate" size={16} color="#111111" />
+            </View>
+            <Text style={styles.locateButtonText}>Mi ubicación</Text>
+          </TouchableOpacity>
+        )}
+
         {uiState === 'ONLINE' && (
-          <View style={styles.topRow}>
+          <View style={[styles.topRow, { top: insets.top + 12 }]}>
             <TouchableOpacity
               style={styles.circleButton}
               onPress={openMainMenu}
@@ -988,7 +940,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           <HomeStateOnline
             onDisconnect={toggleAvailability}
             loading={isTogglingAvailability}
-            onCenterMap={handleCenterMap}
             onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
             onTriggerSOS={handleTriggerSOS}
           />
@@ -1370,13 +1321,48 @@ const styles = StyleSheet.create({
     fontSize: 11,
     letterSpacing: 0.3,
   },
+  locateButton: {
+    position: 'absolute',
+    right: 16,
+    zIndex: L.layer.float + 120,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 24,
+    backgroundColor: 'rgba(17,17,17,0.94)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,216,77,0.35)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 10,
+  },
+  locateButtonIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locateButtonText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
   topRow: {
-    marginTop: 14,
-    marginHorizontal: 16,
+    position: 'absolute',
+    left: 16,
+    right: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+    zIndex: L.layer.float + 2,
   },
   circleButton: {
     width: 46,
@@ -1792,21 +1778,6 @@ const styles = StyleSheet.create({
     color: '#334155',
     fontSize: 14,
     fontWeight: '700',
-  },
-  driverCarMarker: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#1C1C1E',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#ffffff',
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 8,
   },
   offlinePill: {
     position: 'absolute',

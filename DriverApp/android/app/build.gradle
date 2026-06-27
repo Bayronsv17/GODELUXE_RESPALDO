@@ -4,11 +4,30 @@ apply plugin: "com.facebook.react"
 apply plugin: "com.google.gms.google-services"  // Firebase
 apply from: "../../node_modules/react-native-vector-icons/fonts.gradle"
 
-// Load local.properties for secret keys
-def localProps = new Properties()
-def localPropsFile = rootProject.file("local.properties")
-if (localPropsFile.exists()) {
-    localPropsFile.withReader('UTF-8') { reader -> localProps.load(reader) }
+// Native build-time config comes from the repo .env file. Do not hardcode keys here.
+def envProps = new Properties()
+def envFile = rootProject.file("../.env")
+if (envFile.exists()) {
+    envFile.eachLine('UTF-8') { line ->
+        def trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith("#")) return
+        def separatorIndex = trimmed.indexOf("=")
+        if (separatorIndex <= 0) return
+        def key = trimmed.substring(0, separatorIndex).trim()
+        def value = trimmed.substring(separatorIndex + 1).trim()
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+            value = value.substring(1, value.length() - 1)
+        }
+        envProps.setProperty(key, value)
+    }
+}
+
+def requiredEnv = { name ->
+    def value = envProps.getProperty(name)
+    if (value == null || value.trim().isEmpty()) {
+        throw new GradleException("${name} is required in .env")
+    }
+    return value
 }
 
 /**
@@ -93,8 +112,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
-        // Inject Google Maps API Key from local.properties (never hardcode in repo)
-        resValue "string", "google_maps_api_key", localProps.getProperty('GOOGLE_MAPS_API_KEY', '')
+        resValue "string", "google_maps_api_key", requiredEnv("GOOGLE_MAPS_API_KEY")
     }
     signingConfigs {
         debug {
@@ -120,7 +138,8 @@ android {
 
 configurations.all {
     resolutionStrategy {
-        force "com.google.android.gms:play-services-location:21.0.1"
+        force "com.google.android.gms:play-services-maps:19.1.0"
+        force "com.google.android.gms:play-services-location:21.3.0"
     }
 }
 
@@ -128,8 +147,8 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
-    implementation("com.google.android.gms:play-services-maps:19.0.0")
-    implementation("com.google.android.gms:play-services-location:21.0.1")
+    implementation("com.google.android.gms:play-services-maps:19.1.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
     // Firebase BOM — gestiona versiones de todos los módulos Firebase de forma consistente
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))

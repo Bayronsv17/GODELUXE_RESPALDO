@@ -86,10 +86,10 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
 
     return (
         <View style={[styles.container, { backgroundColor: '#F8F9FB' }]}>
-            <StatusBar barStyle="dark-content" backgroundColor="#F8F9FB" translucent={false} />
+            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
             {/* Header */}
-            <View style={[styles.header, { paddingTop: 12 }]}>
+            <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
                 <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
                     <Icon name="arrow-back" size={22} color="#1C1C1E" />
                 </TouchableOpacity>

@@ -9,7 +9,6 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 
 interface Props {
   onDisconnect: () => void;
-  onCenterMap?: () => void;
   loading?: boolean;
   onOpenSupportChat?: () => void;
   onTriggerSOS?: () => void;
@@ -181,54 +180,32 @@ const SpinningBorder: React.FC<{ width: number; height: number }> = ({ width, he
 
 
 
-const SpinningBorderCard: React.FC<{ quote: string }> = ({ quote }) => {
-  const [cardSize, setCardSize] = useState({ width: 320, height: 115 });
-
+const SearchStatusCard: React.FC<{ quote: string }> = ({ quote }) => {
   return (
-    <View
-      style={styles.spinningCardWrapper}
-      onLayout={(e) => {
-        const { width, height } = e.nativeEvent.layout;
-        setCardSize({ width, height });
-      }}
-    >
-      {/* Borde giratorio */}
-      <SpinningBorder width={cardSize.width} height={cardSize.height} />
-      {/* Contenido de la tarjeta */}
+    <View style={styles.searchStatusCardWrapper}>
       <View style={styles.darkStatusCard}>
         <View style={styles.darkCardDecorCircle} />
         <View style={styles.darkCardHeaderRow}>
           <Text style={styles.darkCardBrand}>GO DELUXE</Text>
         </View>
-        <Text style={styles.darkCardTitle}>Buscando viajes...</Text>
+        <View style={styles.searchTitleRow}>
+          <Text style={styles.darkCardTitle}>Buscando viajes...</Text>
+          <ActivityIndicator color="#F6D365" size="small" style={styles.searchSpinner} />
+        </View>
         <Text style={styles.darkCardSub}>{quote}</Text>
       </View>
     </View>
   );
 };
 
-export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCenterMap, loading, onOpenSupportChat, onTriggerSOS }) => {
+export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS }) => {
   const insets = useSafeAreaInsets();
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const authUser = useAuthStore(state => state.authUser);
   const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
 
-  const [quote, setQuote] = useState(() => VIP_PHRASES[Math.floor(Math.random() * VIP_PHRASES.length)]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setQuote(prev => {
-        let nextIndex;
-        do {
-          nextIndex = Math.floor(Math.random() * VIP_PHRASES.length);
-        } while (VIP_PHRASES[nextIndex] === prev && VIP_PHRASES.length > 1);
-        return VIP_PHRASES[nextIndex];
-      });
-    }, 120000); // 2 minutos (120k ms)
-
-    return () => clearInterval(interval);
-  }, []);
+  const quote = useRef(VIP_PHRASES[Math.floor(Math.random() * VIP_PHRASES.length)]).current;
 
   const translateY = useRef(new Animated.Value(0)).current;
   const isCollapsed = useRef(false);
@@ -361,21 +338,9 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
 
 
 
-      {/* BOTÓN RECENTRAR GPS ("Mi ubicación") */}
-      <TouchableOpacity
-        style={[styles.floatingPillBtn, { top: insets.top + 14 }]}
-        onPress={onCenterMap}
-        activeOpacity={0.7}
-      >
-        <View style={styles.yellowIconContainer}>
-          <Icon name="navigate" size={12} color="#0f172a" style={{ transform: [{ rotate: '45deg' }] }} />
-        </View>
-        <Text style={styles.floatingPillText}>Mi ubicación</Text>
-      </TouchableOpacity>
-
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
       <TouchableOpacity
-        style={[styles.floatingCircleBtn, { top: insets.top + 68 }]}
+        style={[styles.floatingCircleBtn, { top: insets.top + 66 }]}
         onPress={openSafetyModal}
         activeOpacity={0.7}
         accessibilityRole="button"
@@ -405,7 +370,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, onCe
           </View>
 
           {/* Tarjeta de estado oscura premium estilo cliente */}
-          <SpinningBorderCard quote={quote} />
+          <SearchStatusCard quote={quote} />
         </View>
 
         {/* Contenido Colapsable (Estadísticas y Botón Desconectar) */}
@@ -582,40 +547,6 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     zIndex: 10,
   },
-
-  floatingPillBtn: {
-    position: 'absolute',
-    right: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#111111',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: '#111111',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-    zIndex: 10,
-    gap: 8,
-  },
-  floatingPillText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13,
-    letterSpacing: 0.3,
-  },
-  yellowIconContainer: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
-    width: 20,
-    height: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   darkStatusCard: {
     backgroundColor: '#111111',
     borderRadius: 19,
@@ -624,6 +555,29 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     width: '100%',
+  },
+  searchStatusCardWrapper: {
+    width: '100%',
+    marginBottom: 12,
+    borderRadius: 22,
+    padding: 2.5,
+    overflow: 'hidden',
+    position: 'relative',
+    backgroundColor: '#CFAE3E',
+    shadowColor: '#111111',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    elevation: 4,
+  },
+  searchTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+  },
+  searchSpinner: {
+    transform: [{ scale: 0.82 }],
   },
   spinningCardWrapper: {
     width: '100%',

@@ -44,7 +44,7 @@
         },
         "GraphQLAPIIdOutput": "ighbnatywjdc3jucff2n4suz7u",
         "GraphQLAPIEndpointOutput": "https://ov7qznh255elpp4icgtkbqzmvi.appsync-api.us-east-1.amazonaws.com/graphql",
-        "GraphQLAPIKeyOutput": "da2-xcyflutxtbczhohbo6fahyxoii"
+        "GraphQLAPIKeyOutput": ""
       },
       "providerPlugin": "awscloudformation",
       "service": "AppSync",

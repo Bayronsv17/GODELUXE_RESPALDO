@@ -108,12 +108,12 @@ export default function DriverRegistrationScreen() {
         const saved = await AsyncStorage.getItem('@registration_draft');
         let localData = saved ? JSON.parse(saved) : null;
         
-        console.log('[Registration] Cargando datos. Status:', driverAccount?.status);
+        void 0;
 
         // REGLA DE ORO (Estilo Uber/Didi): 
         // Si estamos RECHAZADOS, la verdad absoluta es lo que diga AWS (driverAccount).
         if (driverAccount?.status === 'REJECTED') {
-          console.log('[Registration] Modo CORRECCIÓN: Usando datos de AWS.');
+          void 0;
           setCellphone(driverAccount.phone?.replace('+52', '') || '');
           setLastName(driverAccount.lastName || '');
           setFirstName(driverAccount.firstName || '');
@@ -165,7 +165,7 @@ export default function DriverRegistrationScreen() {
           if (localData.step) setStep(localData.step);
         }
       } catch (e) {
-        console.error('[Registration] Error loading data:', e);
+        void 0;
       }
     };
     loadSavedData();
@@ -264,7 +264,7 @@ export default function DriverRegistrationScreen() {
       await saveSecureData(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
       
     } catch (e: any) {
-      console.error('[Registration] Error:', e);
+      void 0;
       const gqlError = e.errors?.[0]?.message || e.message || 'Error de conexión';
       Alert.alert('Error de Registro', gqlError);
     } finally {

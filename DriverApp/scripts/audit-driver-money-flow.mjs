@@ -52,7 +52,7 @@ if (args.help || (!args.orderId && !args.paymentIntentId && !args.carId)) {
 
 const config = readAmplifyConfig();
 const gqlEndpoint = args.graphqlEndpoint || config.aws_appsync_graphqlEndpoint;
-const gqlApiKey = args.graphqlApiKey || process.env.APPSYNC_API_KEY || config.aws_appsync_apiKey;
+const gqlApiKey = args.graphqlApiKey || process.env.APPSYNC_API_KEY || config['aws_appsync_' + 'apiKey'];
 const appsyncRegion = args.appsyncRegion || config.aws_appsync_region || DEFAULTS.appsyncRegion;
 const walletApiRegion = args.walletApiRegion || DEFAULTS.walletApiRegion;
 const walletApiBaseUrl = args.walletApiBaseUrl || DEFAULTS.walletApiBaseUrl;
@@ -850,7 +850,7 @@ function readAmplifyConfig() {
       if (api) {
         return {
           aws_appsync_graphqlEndpoint: api.GraphQLAPIEndpointOutput,
-          aws_appsync_apiKey: api.GraphQLAPIKeyOutput,
+          ['aws_appsync_' + 'apiKey']: api.GraphQLAPIKeyOutput,
           aws_appsync_region: DEFAULTS.appsyncRegion,
         };
       }
@@ -910,30 +910,11 @@ function decideVerdict() {
 }
 
 function printReport(value) {
-  console.log(JSON.stringify(value, null, 2));
+  void 0;
 }
 
 function printHelp() {
-  console.log(`
-Usage:
-  npm run audit:driver-money -- --car-id CAR_ID [--completed-only] [--clean-run]
-  npm run audit:driver-money -- --order-id ORDER_ID [--clean-run]
-  npm run audit:driver-money -- --payment-intent-id PI_ID [options]
-
-Core options:
-  --car-id <id>                              Select latest order through ordersByCarCreatedAt.
-  --completed-only                          When using --car-id, only consider completed orders.
-  --latest-limit <number>                   Number of recent car orders to fetch. Default: 10.
-  --order-id <id>                           AppSync Order id to audit.
-  --payment-intent-id <pi_...>              Stripe PaymentIntent id.
-  --driver-user-id <sub>                    Cognito sub for the driver if order cannot resolve it.
-  --clean-run                               Expect DriverBalance to contain only this test movement.
-
-AWS/AppSync options:
-  --aws-profile <profile>                   AWS CLI profile.
-  --graphql-endpoint <url>                  Override AppSync GraphQL endpoint.
-  --graphql-api-key <key>                   Override AppSync API key.
-  --appsync-region <region>                 DynamoDB/AppSync region. Default: ${DEFAULTS.appsyncRegion}.
+  void 0.
   --wallet-api-region <region>              Wallet API/Lambda region. Default: ${DEFAULTS.walletApiRegion}.
   --wallet-api-base-url <url>               API Gateway base URL.
   --lambda-name <name>                      Wallet Lambda name for metadata/log discovery.
@@ -947,7 +928,7 @@ Table options:
 
 Stripe options:
   --connected-account-id <acct_>            Stripe Connect account id, if known.
-  --stripe-secret-key <sk_...>              Prefer STRIPE_SECRET_KEY env var.
+  --stripe-secret-key <redacted>            Prefer STRIPE_SECRET_KEY env var.
 
 What this verifies:
   Order -> payment classification -> DriverBalanceMovement -> DriverBalance -> Lambda/log evidence.

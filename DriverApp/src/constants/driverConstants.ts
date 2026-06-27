@@ -40,7 +40,7 @@ export const isOrderCompatible = (driverTier: VehicleTier, orderType: string): b
   // Si el tipo no se reconoce como ningún tier conocido → fail-open (dejar pasar)
   const isKnownTier = allKnownTiers.some(t => normalized === t || normalized.includes(t));
   if (!isKnownTier) {
-    console.log(`[isOrderCompatible] Tipo '${orderType}' no reconocido como tier → permitido (fail-open)`);
+    void 0;
     return true;
   }
 

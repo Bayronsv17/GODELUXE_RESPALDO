@@ -98,7 +98,7 @@ const uploadLocalAssetToS3 = async (
         returnableOutputType: 'base64',
       });
     } catch (compressErr) {
-      console.error(`[documentUpload] Error al procesar o comprimir archivo local para ${field}: ${assetUri}`, compressErr);
+      void 0;
       throw new Error(`No se pudo leer el archivo de imagen para el campo "${mapFieldToPrefix(field)}". Por favor, vuelve a seleccionar o tomar la foto de este documento.`);
     }
   }
@@ -130,7 +130,7 @@ const uploadLocalAssetToS3 = async (
     await uploadOperation.result;
     return fullPath;
   } catch (error: any) {
-    console.error('[documentUpload] Error crítico S3:', error);
+    void 0;
     throw error;
   }
 };

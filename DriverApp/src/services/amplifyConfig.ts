@@ -1,17 +1,16 @@
 import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/api';
-import amplifyConfigJson from '../amplifyconfiguration.json';
+import amplifyRuntimeConfig from '../config/amplifyRuntimeConfig';
 
 let isConfigured = false;
 
 export const configureAmplify = () => {
   if (isConfigured) return;
   try {
-    Amplify.configure(amplifyConfigJson as any);
+    Amplify.configure(amplifyRuntimeConfig as any);
     isConfigured = true;
-    console.log('[AmplifyConfig] Configuración estable cargada desde amplifyconfiguration.json.');
   } catch (e) {
-    console.error('[AmplifyConfig] Error al configurar:', e);
+    void e;
   }
 };
 

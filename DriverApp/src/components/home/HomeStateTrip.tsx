@@ -161,7 +161,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
   return (
     <View style={styles.container}>
-      <View style={styles.navCard}>
+      <View style={[styles.navCard, { top: insets.top + 12 }]}>
         <TouchableOpacity
           style={styles.menuButton}
           onPress={onOpenMenu}
@@ -260,7 +260,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                         text: "Activar",
                         style: "destructive",
                         onPress: () => {
-                          console.log("Activando SOS 911...");
+                          void 0;
                           setShowSafetyModal(false);
                           onTriggerSOS?.();
                         }

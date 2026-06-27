@@ -80,7 +80,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
       <View style={styles.mapDimLayer} pointerEvents="none" />
 
       {/* ── Header flotante: Menú ── */}
-      <View style={[styles.header, { top: insets.top + 14 }]} pointerEvents="box-none">
+      <View style={[styles.header, { top: insets.top + 12 }]} pointerEvents="box-none">
         <TouchableOpacity style={styles.menuButton} onPress={onOpenMenu} activeOpacity={0.7}>
           <Icon name="menu-outline" size={24} color="#0f172a" />
         </TouchableOpacity>

@@ -193,7 +193,7 @@ export const fetchFullProviderAccount = async (userId: string, email?: string | 
 
 export const updateProviderMultiplier = async (userId: string, multiplier: number) => {
   // Desactivado temporalmente para evitar errores de esquema hasta que se haga push
-  console.log('[Service] Multiplier update skipped to avoid schema error:', multiplier);
+  void 0;
   return null;
 };
 
@@ -208,7 +208,7 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
   try {
     const existing = await getProviderByUserId(userId);
     if (!existing?.id) {
-      console.warn('[providerOnboardingService] updateProviderFcmToken: Provider no encontrado para userId:', userId);
+      void 0;
       return;
     }
 
@@ -222,10 +222,10 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
       },
     });
 
-    console.log('[providerOnboardingService] FCM token guardado en DynamoDB para userId:', userId);
+    void 0;
   } catch (err) {
     // Non-blocking: el conductor puede operar sin push notifications
-    console.warn('[providerOnboardingService] updateProviderFcmToken error:', err);
+    void 0;
   }
 };
 
@@ -238,7 +238,7 @@ export const clearProviderFcmToken = async (userId: string): Promise<void> => {
   try {
     const existing = await getProviderByUserId(userId);
     if (!existing?.id) {
-      console.warn('[providerOnboardingService] clearProviderFcmToken: Provider no encontrado para userId:', userId);
+      void 0;
       return;
     }
 
@@ -252,9 +252,9 @@ export const clearProviderFcmToken = async (userId: string): Promise<void> => {
       },
     });
 
-    console.log('[providerOnboardingService] FCM token borrado en DynamoDB para userId:', userId);
+    void 0;
   } catch (err) {
-    console.warn('[providerOnboardingService] clearProviderFcmToken error:', err);
+    void 0;
   }
 };
 
@@ -272,7 +272,7 @@ export const subscribeToProviderStatus = (
       onStatusChange(updated.status, updated.rejectionReason);
     },
     error: (error: unknown) => {
-      console.warn('Provider status subscription error', error);
+      void 0;
     },
   });
 
