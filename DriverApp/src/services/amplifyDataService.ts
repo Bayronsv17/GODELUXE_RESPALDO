@@ -16,6 +16,11 @@ import { haversineDistanceKm } from '../utils/locationUtils';
 import { calculateFare } from '../utils/fareUtils';
 import { APP_CONFIG } from '../config/appConfig';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
+import { normalizeServiceType, serviceAliasesFor, TIER_MOCK_DATA } from '../constants/driverConstants';
+
+const orderDiagnostics = (..._args: unknown[]) => {
+  void _args;
+};
 
 interface MutationExecutionOptions {
   allowOfflineQueue?: boolean;
@@ -142,12 +147,15 @@ const GET_USER = /* GraphQL */ `
 `;
 
 const LIST_PENDING_ORDERS = /* GraphQL */ `
-  query ListPendingOrders($filter: ModelOrderFilterInput) {
-    listOrders(filter: $filter) {
+  query ListPendingOrders($filter: ModelOrderFilterInput, $limit: Int, $nextToken: String) {
+    listOrders(filter: $filter, limit: $limit, nextToken: $nextToken) {
       items { ${ORDER_FIELDS} }
+      nextToken
     }
   }
 `;
+
+const PENDING_ORDERS_PAGE_LIMIT = 1000;
 
 const LIST_ORDERS_BY_CAR = /* GraphQL */ `
   query OrdersByCarId($carId: ID!, $limit: Int, $nextToken: String) {
@@ -265,10 +273,11 @@ export const getCarById = async (id: string): Promise<Car | null> => {
 };
 
 export const createDriverCar = async (input: Partial<Car> & { userId: string; type: string; isActive: boolean }): Promise<Car> => {
+  const normalizedType = normalizeServiceType(input.type) ?? 'Go Taxi';
   const cleanInput = {
     id: input.id || input.userId,
     userId: input.userId,
-    type: input.type || 'UberX',
+    type: normalizedType,
     isActive: Boolean(input.isActive),
     ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
     ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
@@ -376,11 +385,8 @@ const normalizeOrder = (o: any): Order => {
   // FALLBACK: Calcular precio localmente cuando el servidor no envió fareTotal.
   // Determinar multiplicador según el tipo de vehículo (Insensible a mayúsculas)
   const distKm = haversineDistanceKm(originLatitude, originLongitude, destLatitude, destLongitude);
-  const vehicleType = (o.type || '').toLowerCase();
-  let multiplier = 1.0;
-  if (vehicleType.includes('black')) multiplier = 1.8;
-  else if (vehicleType.includes('comfort')) multiplier = 1.3;
-  else if (vehicleType.includes('xl')) multiplier = 1.5;
+  const serviceType = normalizeServiceType(o.type);
+  const multiplier = serviceType ? TIER_MOCK_DATA[serviceType].multiplier : 1.0;
 
   const fareTotal = calculateFare(distKm, multiplier);
   void 0;
@@ -457,14 +463,53 @@ export const updateOrderData = async (
   }
 };
 
-export const fetchNewOrders = async (): Promise<Order[]> => {
-  const res: any = await client.graphql({
-    query: LIST_PENDING_ORDERS,
-    variables: { filter: { status: { eq: 'PENDING' } } },
-  });
-  const items: Order[] = (res?.data?.listOrders?.items ?? []).map(normalizeOrder);
+export const fetchNewOrders = async (driverServiceType?: string | null): Promise<Order[]> => {
+  const orders: Order[] = [];
+  let nextToken: string | null | undefined;
+  let pageCount = 0;
+  const serviceAliases = serviceAliasesFor(driverServiceType);
+  const filter =
+    serviceAliases.length > 0
+      ? {
+          and: [
+            { status: { eq: 'PENDING' } },
+            { or: serviceAliases.map((alias) => ({ type: { eq: alias } })) },
+          ],
+        }
+      : { status: { eq: 'PENDING' } };
+
+  do {
+    const res: any = await client.graphql({
+      query: LIST_PENDING_ORDERS,
+      variables: {
+        filter,
+        limit: PENDING_ORDERS_PAGE_LIMIT,
+        nextToken,
+      },
+    });
+
+    const connection = res?.data?.listOrders;
+    const pageItems = (connection?.items ?? []).map(normalizeOrder);
+    pageCount += 1;
+    orderDiagnostics('appsync_pending_orders_page', {
+      page: pageCount,
+      page_total: pageItems.length,
+      has_next_page: Boolean(connection?.nextToken),
+      service_filter: normalizeServiceType(driverServiceType) ?? null,
+    });
+    orders.push(...pageItems);
+    nextToken = connection?.nextToken;
+  } while (nextToken);
   // Doble filtro de seguridad: solo permitimos lo que realmente esté PENDING
-  return items.filter(o => o.status === 'PENDING');
+  const available = orders.filter(o => o.status === 'PENDING' && !o.carId);
+  orderDiagnostics('appsync_pending_orders_result', {
+    pages: pageCount,
+    pending_total: orders.length,
+    available_total: available.length,
+    taken_or_assigned_total: orders.length - available.length,
+    service_filter: normalizeServiceType(driverServiceType) ?? null,
+  });
+  return available;
 };
 
 export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> => {
@@ -563,17 +608,32 @@ export const fetchAllOrdersByCar = async (carId: string): Promise<Order[]> => {
 // ─── Subscriptions ────────────────────────────────────────────────────────────
 
 export const subscribeToNewOrders = (onNext: (order: Order) => void, onError?: (err: any) => void) => {
+  orderDiagnostics('subscription_new_orders_start');
   const sub = (client.graphql({ query: ON_CREATE_ORDER }) as any).subscribe({
     next: ({ data }: any) => {
       const raw = data?.onCreateOrder;
-      if (raw) onNext(normalizeOrder(raw));
+      if (raw) {
+        const order = normalizeOrder(raw);
+        orderDiagnostics('subscription_order_received', {
+          orderId: order.id,
+          status: order.status,
+          carId: order.carId ?? null,
+          type: order.type,
+        });
+        onNext(order);
+      }
     },
     error: (err: any) => {
-      void 0;
+      orderDiagnostics('subscription_new_orders_error', {
+        message: describeAppSyncError(err, 'Subscription error'),
+      });
       if (onError) onError(err);
     },
   });
-  return () => sub.unsubscribe();
+  return () => {
+    orderDiagnostics('subscription_new_orders_stop');
+    sub.unsubscribe();
+  };
 };
 
 export const subscribeToOrderUpdates = (

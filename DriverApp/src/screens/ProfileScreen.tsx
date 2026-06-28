@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import {
     View,
     Text,
@@ -11,20 +11,12 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { S3Image } from '../components/S3Image';
 import { useDriverStore } from '../store/useDriverStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { normalizeServiceType } from '../constants/driverConstants';
 
 interface Props {
     onBack: () => void;
     onDeleteAccount?: () => void;
 }
-
-const TIER_LABELS: Record<string, string> = {
-    LITE: 'Go Lite',
-    COMFORT: 'Go Comfort',
-    BLACK: 'Go Lux',
-    XL: 'Go Crew',
-    MOTO: 'Go Taxi',
-    GREEN: 'Go Green',
-};
 
 export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
     const { driverAccount: user } = useDriverStore();
@@ -73,7 +65,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
     const vehicleRows = [
         { icon: 'car', label: 'Modelo', value: user.vehicleModel },
         { icon: 'pricetag', label: 'Placa', value: user.vehiclePlate },
-        { icon: 'ribbon', label: 'Categoría', value: TIER_LABELS[user.vehicleTier] ?? user.vehicleTier },
+        { icon: 'ribbon', label: 'Categoría', value: normalizeServiceType(user.vehicleTier) ?? user.vehicleTier },
     ];
 
     const docRows = [

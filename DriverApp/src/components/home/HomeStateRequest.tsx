@@ -6,6 +6,7 @@ import { C } from '../../theme/colors';
 import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { Order } from '../../types';
+import { normalizeServiceType } from '../../constants/driverConstants';
 
 interface Props {
   order: Order;
@@ -93,7 +94,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
         <View style={styles.header}>
           <View>
             <View style={styles.rideTypeBadge}>
-              <Text style={styles.rideTypeText}>{(order.type || 'Go Lite').toUpperCase()}</Text>
+              <Text style={styles.rideTypeText}>{(normalizeServiceType(order.type) ?? order.type ?? 'Go Taxi').toUpperCase()}</Text>
             </View>
             <Text style={styles.agreedText}>Ganancia estimada</Text>
           </View>

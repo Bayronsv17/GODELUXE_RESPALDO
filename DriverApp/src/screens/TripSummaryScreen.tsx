@@ -14,8 +14,8 @@ import MapViewDirections from 'react-native-maps-directions';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
-import { Order, VehicleTier } from '../types';
-import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { Order } from '../types';
+import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 
 interface Props {
     order: Order;
@@ -42,8 +42,8 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
     const adjustment = order.quoteAdjustment ?? 0;
     const tripFare = Math.max(fareTotal - tip, 0);
 
-    const normalizedType = (order.type ?? '').toUpperCase().replace(/^GO_?/, '').trim() as VehicleTier;
-    const tierData = TIER_MOCK_DATA[normalizedType] || TIER_MOCK_DATA['LITE'];
+    const normalizedType = normalizeServiceType(order.type) ?? 'Go Taxi';
+    const tierData = TIER_MOCK_DATA[normalizedType];
 
     const hasLocation = order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude;
     const mapRegion = hasLocation ? {

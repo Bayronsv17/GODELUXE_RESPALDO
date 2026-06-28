@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import ReactNativeBiometrics from 'react-native-biometrics';
 import { useTranslation } from 'react-i18next';
 import { syncLanguageWithDevice } from '../i18n';
-import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 import { LAST_LOCATION_KEY } from './useDriverLocation';
 import { ONBOARDING_DONE_KEY } from '../screens/OnboardingScreen';
 import { createDriverCar, listUserCars, updateDriverCar } from '../services/amplifyDataService';
@@ -27,7 +27,7 @@ import { useChatStore } from '../store/useChatStore';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import { restoreDailyEarnings, useOrderStore } from '../store/useOrderStore';
-import { DriverAccount, VehicleTier } from '../types';
+import { DriverAccount } from '../types';
 import { getSecureData, removeSecureData, saveSecureData } from '../utils/secureStorage';
 import { prewarmDrawerStats } from './useDrawerStats';
 
@@ -102,15 +102,20 @@ export function useDriverBootstrap() {
       const cars = await withTimeout(listUserCars(session.userId), STARTUP_HYDRATION_TIMEOUT_MS).catch(() => []);
       const existingCar = cars?.[0];
       if (existingCar) {
-        setCar({ ...existingCar, isActive: false });
-        if (existingCar.isActive) {
-          void updateDriverCar({ id: existingCar.id, isActive: false }, { allowOfflineQueue: false }).catch(() => undefined);
+        const normalizedCarType = normalizeServiceType(existingCar.type) ?? account.vehicleTier;
+        const nextCar = { ...existingCar, type: account.vehicleTier, isActive: false };
+        setCar(nextCar);
+        if (existingCar.isActive || normalizedCarType !== account.vehicleTier) {
+          void updateDriverCar(
+            { id: existingCar.id, isActive: false, type: account.vehicleTier },
+            { allowOfflineQueue: false },
+          ).catch(() => undefined);
         }
         void prewarmDrawerStats(session.userId, existingCar.id);
       } else {
         const newCar = await createDriverCar({
           userId: session.userId,
-          type: 'UberX',
+          type: account.vehicleTier,
           isActive: false,
           latitude: 0,
           longitude: 0,
@@ -177,7 +182,8 @@ export function useDriverBootstrap() {
       if (newStatus === driverAccount.status) return;
       const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
       if (!fullAccount) return;
-      const tierInfo = TIER_MOCK_DATA[fullAccount.vehicleTier as VehicleTier];
+      const serviceType = normalizeServiceType(fullAccount.vehicleTier) ?? 'Go Taxi';
+      const tierInfo = TIER_MOCK_DATA[serviceType];
       if (tierInfo && fullAccount.earningsMultiplier === 1.0 && tierInfo.multiplier !== 1.0) {
         void updateProviderMultiplier(authUser.userId, tierInfo.multiplier).catch(() => undefined);
         fullAccount.earningsMultiplier = tierInfo.multiplier;

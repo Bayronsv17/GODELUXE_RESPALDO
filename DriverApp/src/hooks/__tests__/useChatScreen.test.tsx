@@ -2,17 +2,12 @@ import React from 'react';
 import renderer, { act } from 'react-test-renderer';
 import { useChatScreen } from '../useChatScreen';
 import { enqueueDriverMessage, retryFailedMessage } from '../../services/chatMessagingService';
-import { Alert } from 'react-native';
 
 jest.mock('../../services/chatMessagingService', () => ({
     enqueueDriverMessage: jest.fn(),
     retryFailedMessage: jest.fn(),
     fetchOrderMessages: jest.fn(() => Promise.resolve([])),
     subscribeToOrderMessages: jest.fn(() => ({ unsubscribe: jest.fn() })),
-}));
-
-jest.mock('react-i18next', () => ({
-    useTranslation: () => ({ i18n: { language: 'es' } }),
 }));
 
 jest.mock('../../store/useChatStore', () => {
@@ -30,8 +25,6 @@ jest.mock('../../store/useChatStore', () => {
     });
     return { useChatStore: useChatStoreMock };
 });
-
-jest.spyOn(Alert, 'alert');
 
 describe('useChatScreen hook - Cola Offline y Reintentos', () => {
     let hookResult: any;

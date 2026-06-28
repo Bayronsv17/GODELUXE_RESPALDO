@@ -6,7 +6,7 @@ export type DriverStatus =
   | 'ARRIVED'
   | 'STARTED';
 
-export type VehicleTier = 'LITE' | 'COMFORT' | 'BLACK' | 'XL' | 'MOTO' | 'GREEN';
+export type VehicleTier = 'Go Taxi' | 'Go Select' | 'Go Deluxe' | 'Go Crew' | 'Go Green';
 
 export type ProviderStatus = 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
 

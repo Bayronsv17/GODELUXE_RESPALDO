@@ -83,6 +83,92 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: 'rgba(17,17,17,0.16)',
   },
+  routeMarkerContainer: {
+    width: 64,
+    height: 78,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  routeMarkerHalo: {
+    position: 'absolute',
+    top: 4,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+  },
+  routeMarkerHaloPickup: {
+    backgroundColor: 'rgba(34,197,94,0.18)',
+  },
+  routeMarkerHaloDestination: {
+    backgroundColor: 'rgba(255,216,77,0.18)',
+  },
+  routeMarkerBadge: {
+    marginTop: 8,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    elevation: 7,
+  },
+  routeMarkerPickup: {
+    backgroundColor: '#22C55E',
+    borderColor: '#FFFFFF',
+  },
+  routeMarkerDestination: {
+    backgroundColor: '#111111',
+    borderColor: '#FFD84D',
+  },
+  routeMarkerLabel: {
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: 0,
+  },
+  routeMarkerPickupLabel: {
+    color: '#FFFFFF',
+  },
+  routeMarkerDestinationLabel: {
+    color: '#FFD84D',
+  },
+  routeMarkerIcon: {
+    position: 'absolute',
+    bottom: 3,
+    right: 3,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routeMarkerTail: {
+    marginTop: -5,
+    width: 15,
+    height: 15,
+    borderBottomWidth: 2,
+    borderRightWidth: 2,
+    transform: [{ rotate: '45deg' }],
+  },
+  routeMarkerTailPickup: {
+    backgroundColor: '#22C55E',
+    borderColor: '#FFFFFF',
+  },
+  routeMarkerTailDestination: {
+    backgroundColor: '#111111',
+    borderColor: '#FFD84D',
+  },
+  routeMarkerShadow: {
+    marginTop: 8,
+    width: 22,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(17,17,17,0.18)',
+  },
 });
 
 export default styles;

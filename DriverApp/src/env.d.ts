@@ -9,6 +9,7 @@ declare module '@env' {
     export const AMPLIFY_APPSYNC_REGION: string;
     export const AMPLIFY_APPSYNC_AUTH_TYPE: string;
     export const AMPLIFY_APPSYNC_API_KEY: string;
+    export const DRIVER_ORDER_DIAGNOSTICS: string | undefined;
     export const AMPLIFY_COGNITO_IDENTITY_POOL_ID: string;
     export const AMPLIFY_COGNITO_REGION: string;
     export const AMPLIFY_USER_POOL_ID: string;

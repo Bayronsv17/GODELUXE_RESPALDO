@@ -21,7 +21,7 @@ import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
-import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 import { saveSecureData } from '../utils/secureStorage';
 
 
@@ -65,7 +65,7 @@ export default function DriverRegistrationScreen() {
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [licenseNumberText, setLicenseNumberText] = useState('');
   const [autoColor, setAutoColor] = useState('');
-  const [selectedTier, setSelectedTier] = useState<VehicleTier>('LITE');
+  const [selectedTier, setSelectedTier] = useState<VehicleTier>('Go Taxi');
 
   const isStep3Valid =
     vehicleBrand.trim().length >= 2 &&
@@ -134,7 +134,7 @@ export default function DriverRegistrationScreen() {
           if (driverAccount.documents?.inePhotoUri) setInePhotoUri(driverAccount.documents.inePhotoUri);
           if (driverAccount.documents?.circulationCardPhotoUri) setCirculationCardPhotoUri(driverAccount.documents.circulationCardPhotoUri);
           
-          if (driverAccount.vehicleTier) setSelectedTier(driverAccount.vehicleTier);
+          setSelectedTier(normalizeServiceType(driverAccount.vehicleTier) ?? 'Go Taxi');
           
           if (localData?.autoColor) setAutoColor(localData.autoColor);
           if (localData?.licenseNumberText) setLicenseNumberText(localData.licenseNumberText);
@@ -431,7 +431,7 @@ export default function DriverRegistrationScreen() {
               <Text style={styles.stepDesc}>Selecciona el tipo de servicio que ofrecerás con tu vehículo.</Text>
 
               <View style={styles.tierList}>
-                {(['LITE', 'MOTO', 'BLACK', 'XL', 'GREEN'] as VehicleTier[]).map((key) => {
+                {CANONICAL_DRIVER_SERVICES.map((key) => {
                   const item = TIER_MOCK_DATA[key];
                   const isActive = selectedTier === key;
                   return (

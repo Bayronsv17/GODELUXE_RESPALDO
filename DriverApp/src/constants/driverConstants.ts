@@ -1,50 +1,127 @@
 import { VehicleTier } from '../types';
 
-export const TIER_MOCK_DATA: Record<VehicleTier, { label: string; desc: string; multiplier: number; icon: string; color: string; image: any }> = {
-  LITE:    { label: 'Go Lite',    desc: 'Vehículos particulares de 4 puertas, modelo reciente, con aire acondicionado y altos estándares de seguridad.', multiplier: 1.0, icon: 'car-outline',     color: '#3A86FF', image: require('../assets/images/car_lite.png') },
-  COMFORT: { label: 'Go Comfort', desc: 'Autos recientes con mayor espacio',         multiplier: 1.3, icon: 'leaf-outline',    color: '#06D6A0', image: require('../assets/images/car_lite.png') },
-  BLACK:   { label: 'Go Lux',     desc: 'Viajes de categoría superior en vehículos premium de gama alta, con conductores certificados para una experiencia exclusiva.', multiplier: 1.8, icon: 'star-outline',    color: '#1C1C1E', image: require('../assets/images/car_lux.png') },
-  XL:      { label: 'Go Crew',    desc: 'La opción ideal para viajar en grupo, con vehículos amplios y cómodos para compartir el trayecto con amigos, familia o colegas sin sacrificar seguridad ni confort.', multiplier: 1.5, icon: 'people-outline',  color: '#FFBE0B', image: require('../assets/images/car_crew.png') },
-  MOTO:    { label: 'Go Taxi',    desc: 'La comodidad de pedir un taxi local regular directamente desde la aplicación, con el respaldo y monitoreo de nuestra plataforma.', multiplier: 1.0, icon: 'bicycle-outline', color: '#EF476F', image: require('../assets/images/car_taxi.png') },
-  GREEN:   { label: 'Go Green',   desc: 'Viajes sustentables en vehículos 100% eléctricos o híbridos, cuidando el medio ambiente sin comprometer el confort.', multiplier: 1.2, icon: 'flash-outline',   color: '#2ECC71', image: require('../assets/images/car_green.png') },
+export const CANONICAL_DRIVER_SERVICES = [
+  'Go Taxi',
+  'Go Select',
+  'Go Deluxe',
+  'Go Crew',
+  'Go Green',
+] as const satisfies readonly VehicleTier[];
+
+type ServiceConfig = {
+  label: string;
+  desc: string;
+  multiplier: number;
+  icon: string;
+  color: string;
+  image: any;
 };
 
-/**
- * Qué tipos de órdenes puede aceptar cada tier de conductor.
- * Un conductor de tier superior puede tomar viajes de menor categoría.
- * Un conductor de tier inferior NO puede tomar viajes de mayor categoría.
- */
-export const TIER_COMPATIBILITY: Record<VehicleTier, VehicleTier[]> = {
-  LITE:    ['LITE'],
-  COMFORT: ['LITE', 'COMFORT'],
-  BLACK:   ['LITE', 'COMFORT', 'BLACK', 'XL', 'GREEN'],
-  XL:      ['LITE', 'XL'],
-  MOTO:    ['MOTO'],
-  GREEN:   ['LITE', 'GREEN'],
+export const TIER_MOCK_DATA: Record<VehicleTier, ServiceConfig> = {
+  'Go Taxi': {
+    label: 'Go Taxi',
+    desc: 'Taxi local regular con respaldo, monitoreo y seguridad de la plataforma.',
+    multiplier: 1.0,
+    icon: 'car-outline',
+    color: '#D97706',
+    image: require('../assets/images/car_taxi.png'),
+  },
+  'Go Select': {
+    label: 'Go Select',
+    desc: 'Autos recientes con mayor espacio y una experiencia mas comoda.',
+    multiplier: 1.15,
+    icon: 'sparkles-outline',
+    color: '#0284C7',
+    image: require('../assets/images/car_lite.png'),
+  },
+  'Go Deluxe': {
+    label: 'Go Deluxe',
+    desc: 'Viajes premium en vehiculos de gama alta con conductores certificados.',
+    multiplier: 1.35,
+    icon: 'star-outline',
+    color: '#1C1C1E',
+    image: require('../assets/images/car_lux.png'),
+  },
+  'Go Crew': {
+    label: 'Go Crew',
+    desc: 'Vehiculos amplios para grupos, familias o equipos de trabajo.',
+    multiplier: 1.25,
+    icon: 'people-outline',
+    color: '#4F46E5',
+    image: require('../assets/images/car_crew.png'),
+  },
+  'Go Green': {
+    label: 'Go Green',
+    desc: 'Viajes sustentables en vehiculos electricos o hibridos.',
+    multiplier: 1.1,
+    icon: 'leaf-outline',
+    color: '#059669',
+    image: require('../assets/images/car_green.png'),
+  },
 };
 
-/**
- * Verifica si un conductor con el tier dado puede aceptar una orden del tipo especificado.
- * @param driverTier  Tier del conductor (ej. 'BLACK')
- * @param orderType   Tipo de la orden en el schema (ej. 'GO LITE', 'LITE', 'Go Lite')
- *
- * Fail-open: si el tipo de la orden no coincide con ningún tier conocido,
- * se deja pasar (true) para no bloquear órdenes con formatos inesperados.
- */
-export const isOrderCompatible = (driverTier: VehicleTier, orderType: string): boolean => {
-  // Normalizar: "GO LITE" → "LITE", "Go Black" → "BLACK", "GODELUXE" → "DELUXE"
-  const normalized = orderType.toUpperCase().replace(/\s+/g, '').replace(/^GO/, '');
-
-  const allKnownTiers: VehicleTier[] = ['LITE', 'COMFORT', 'BLACK', 'XL', 'MOTO', 'GREEN'];
-
-  // Si el tipo no se reconoce como ningún tier conocido → fail-open (dejar pasar)
-  const isKnownTier = allKnownTiers.some(t => normalized === t || normalized.includes(t));
-  if (!isKnownTier) {
-    void 0;
-    return true;
-  }
-
-  const compatible = TIER_COMPATIBILITY[driverTier] ?? (['LITE'] as VehicleTier[]);
-  return compatible.some(tier => normalized === tier || normalized.includes(tier));
+const SERVICE_ALIASES: Record<string, VehicleTier> = {
+  gotaxi: 'Go Taxi',
+  taxi: 'Go Taxi',
+  uberx: 'Go Taxi',
+  lite: 'Go Taxi',
+  golite: 'Go Taxi',
+  moto: 'Go Taxi',
+  gomoto: 'Go Taxi',
+  goselect: 'Go Select',
+  select: 'Go Select',
+  comfort: 'Go Select',
+  gocomfort: 'Go Select',
+  godeluxe: 'Go Deluxe',
+  deluxe: 'Go Deluxe',
+  black: 'Go Deluxe',
+  goblack: 'Go Deluxe',
+  golux: 'Go Deluxe',
+  lux: 'Go Deluxe',
+  gocrew: 'Go Crew',
+  crew: 'Go Crew',
+  xl: 'Go Crew',
+  goxl: 'Go Crew',
+  uberxl: 'Go Crew',
+  gogreen: 'Go Green',
+  green: 'Go Green',
 };
 
+const SERVICE_QUERY_ALIASES: Record<VehicleTier, string[]> = {
+  'Go Taxi': ['Go Taxi', 'Taxi', 'UberX', 'LITE', 'Lite', 'Go Lite', 'MOTO', 'Moto', 'Go Moto'],
+  'Go Select': ['Go Select', 'Select', 'COMFORT', 'Comfort', 'Go Comfort'],
+  'Go Deluxe': ['Go Deluxe', 'Deluxe', 'BLACK', 'Black', 'Go Black', 'Go Lux'],
+  'Go Crew': ['Go Crew', 'Crew', 'XL', 'Go XL', 'UberXL'],
+  'Go Green': ['Go Green', 'GREEN', 'Green'],
+};
+
+export const normalizeServiceTypeKey = (value?: string | null): string =>
+  (value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+
+export const normalizeServiceType = (value?: string | null): VehicleTier | null => {
+  const key = normalizeServiceTypeKey(value);
+  if (!key) return null;
+  return SERVICE_ALIASES[key] ?? null;
+};
+
+export const serviceAliasesFor = (service?: string | null): string[] => {
+  const canonical = normalizeServiceType(service);
+  if (!canonical) return [];
+
+  return Array.from(new Set(SERVICE_QUERY_ALIASES[canonical]));
+};
+
+export const isKnownServiceType = (value?: string | null): boolean =>
+  normalizeServiceType(value) != null;
+
+export const isOrderCompatible = (driverService: string, orderType: string): boolean => {
+  const normalizedDriverService = normalizeServiceType(driverService);
+  const normalizedOrderService = normalizeServiceType(orderType);
+  if (!normalizedDriverService || !normalizedOrderService) return false;
+  return normalizedDriverService === normalizedOrderService;
+};

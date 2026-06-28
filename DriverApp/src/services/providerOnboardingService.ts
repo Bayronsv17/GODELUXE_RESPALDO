@@ -12,9 +12,9 @@ const UPDATE_PROVIDER_FCM_TOKEN = /* GraphQL */ `
 import { createAdminNotification, createProvider, createUser, updateProvider } from '../graphql/mutations';
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
-import { AuthSessionUser, DriverAccount, ProviderStatus, VehicleTier } from '../types';
+import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
 import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
-import { TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 
 const isDuplicateCreateError = (error: any) => {
   const errors = error?.errors || [];
@@ -159,6 +159,7 @@ export const fetchProviderStatus = async (userId: string): Promise<ProviderStatu
 export const fetchFullProviderAccount = async (userId: string, email?: string | null): Promise<DriverAccount | null> => {
   const p = await getProviderByUserId(userId);
   if (!p) return null;
+  const vehicleTier = normalizeServiceType(p.vehicleTier) ?? 'Go Taxi';
 
   return {
     userId: p.userId || userId,
@@ -171,10 +172,10 @@ export const fetchFullProviderAccount = async (userId: string, email?: string | 
     vehicleModel: p.vehicleModel || '',
     vehicleYear: p.vehicleYear || '',
     vehiclePlate: p.vehiclePlate || '',
-    vehicleTier: (p.vehicleTier || 'LITE') as VehicleTier,
+    vehicleTier,
     licenseNumberText: p.licenseNumber || '',
     autoColor: p.autoColor || '',
-    earningsMultiplier: p.earningsMultiplier || (TIER_MOCK_DATA[p.vehicleTier as VehicleTier]?.multiplier || 1.0),
+    earningsMultiplier: p.earningsMultiplier || TIER_MOCK_DATA[vehicleTier].multiplier,
     serviceType: 'AUTO',
     createdAt: p.createdAt || new Date().toISOString(),
     status: p.status,

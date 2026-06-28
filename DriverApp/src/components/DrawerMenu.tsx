@@ -15,6 +15,7 @@ import { DriverRouteId } from '../hooks/useDriverNavigationState';
 import { useDrawerStats } from '../hooks/useDrawerStats';
 import { useDriverStore } from '../store/useDriverStore';
 import { DriverAccount } from '../types';
+import { normalizeServiceType } from '../constants/driverConstants';
 import { S3Image } from './S3Image';
 import styles, { DRAWER_WIDTH } from './DrawerMenu/styles';
 
@@ -53,19 +54,19 @@ const cleanDriverName = (account: DriverAccount): string => {
 };
 
 const getTierBadgeConfig = (tier?: string) => {
-  switch (tier) {
-    case 'BLACK':
-      return { label: 'GO LUX', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
-    case 'COMFORT':
-      return { label: 'GO COMFORT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
-    case 'XL':
+  switch (normalizeServiceType(tier)) {
+    case 'Go Deluxe':
+      return { label: 'GO DELUXE', bg: '#000000', text: '#D4AF37', border: '#D4AF37', icon: 'star' };
+    case 'Go Select':
+      return { label: 'GO SELECT', bg: '#0284C7', text: '#FFFFFF', border: '#7DF9FF', icon: 'sparkles' };
+    case 'Go Crew':
       return { label: 'GO CREW', bg: '#4F46E5', text: '#FFFFFF', border: '#C7D2FE', icon: 'car-sport' };
-    case 'MOTO':
+    case 'Go Taxi':
       return { label: 'GO TAXI', bg: '#D97706', text: '#FFFFFF', border: '#FEF3C7', icon: 'bicycle' };
-    case 'GREEN':
+    case 'Go Green':
       return { label: 'GO GREEN', bg: '#059669', text: '#FFFFFF', border: '#A7F3D0', icon: 'leaf' };
     default:
-      return { label: 'GO LITE', bg: '#D4AF37', text: '#000000', border: '#FFFFFF', icon: 'shield-checkmark' };
+      return { label: 'SERVICIO', bg: '#D4AF37', text: '#000000', border: '#FFFFFF', icon: 'mail' };
   }
 };
 

@@ -115,7 +115,6 @@ export function DriverShell({
         <ChatScreen
           orderId={`support-${authUser.userId}`}
           driver={driverAccount as any}
-          passengerLocale="es"
           onClose={requestCloseOverlay}
         />
         </ScreenOverlay>

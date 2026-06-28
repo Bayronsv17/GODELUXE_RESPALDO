@@ -1,21 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Alert, FlatList } from 'react-native';
-import { useTranslation } from 'react-i18next';
+import { FlatList } from 'react-native';
 import { useChatStore, ChatMessage } from '../store/useChatStore';
 import { enqueueDriverMessage, retryFailedMessage, fetchOrderMessages, subscribeToOrderMessages } from '../services/chatMessagingService';
-import { translateMessage, clearTranslationCache } from '../services/translateService';
 import { DriverAccount } from '../types';
 
 export interface UseChatScreenProps {
     orderId: string;
     driver: DriverAccount;
-    passengerLocale?: string;
 }
 
-export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScreenProps) {
-    const { i18n } = useTranslation();
-    const driverLocale = i18n.language ?? 'es';
-
+export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
     const {
         messagesByOrder,
         addMessage,
@@ -29,10 +23,6 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
     const [inputText, setInputText] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [isLoading, setIsLoading] = useState(!isLoaded(orderId));
-    const [translatedTexts, setTranslatedTexts] = useState<Record<string, string>>({});
-    const [translationEnabled, setTranslationEnabled] = useState(
-        !!passengerLocale && passengerLocale !== driverLocale,
-    );
 
     const flatListRef = useRef<FlatList>(null);
     const isMounted = useRef(true);
@@ -108,57 +98,9 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
     }, [orderId, addMessage]);
 
     useEffect(() => {
-        if (!translationEnabled) return;
-
-        const translateAll = async () => {
-            const toTranslate = cachedMessages.filter(
-                msg => msg.senderRole === 'PASSENGER' && !translatedTexts[msg.id]
-            );
-
-            if (toTranslate.length === 0) return;
-
-            try {
-                // Traducir mensajes en paralelo para evitar latencias secuenciales
-                const results = await Promise.all(
-                    toTranslate.map(async (msg) => {
-                        try {
-                            const { translated, wasTranslated } = await translateMessage(msg.plainText, driverLocale, passengerLocale || 'auto');
-                            return { id: msg.id, translated, wasTranslated, original: msg.plainText };
-                        } catch (e) {
-                            return { id: msg.id, translated: '', wasTranslated: false, original: msg.plainText };
-                        }
-                    })
-                );
-
-                if (isMounted.current) {
-                    setTranslatedTexts(prev => {
-                        const next = { ...prev };
-                        let changed = false;
-                        for (const item of results) {
-                            if (item.wasTranslated && item.translated.trim().toLowerCase() !== item.original.trim().toLowerCase()) {
-                                next[item.id] = item.translated;
-                                changed = true;
-                            }
-                        }
-                        return changed ? next : prev;
-                    });
-                }
-            } catch (e) {
-                if (__DEV__) {
-                    void 0;
-                }
-            }
-        };
-
-        translateAll();
-        setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 250);
-    }, [translationEnabled, cachedMessages.length, driverLocale, passengerLocale]);
-
-    useEffect(() => {
         isMounted.current = true;
         return () => {
             isMounted.current = false;
-            clearTranslationCache();
         };
     }, []);
 
@@ -213,12 +155,8 @@ export function useChatScreen({ orderId, driver, passengerLocale }: UseChatScree
         setInputText,
         isSending,
         isLoading,
-        translationEnabled,
-        setTranslationEnabled,
-        translatedTexts,
         handleSend,
         handleRetry,
         flatListRef,
-        driverLocale,
     };
 }
