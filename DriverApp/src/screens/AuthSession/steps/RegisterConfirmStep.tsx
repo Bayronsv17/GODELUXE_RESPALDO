@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { OTP_LENGTH } from '../constants';
 import { OtpCodeInput } from '../components/OtpCodeInput';
 import { styles } from '../styles';
@@ -23,10 +24,11 @@ export function RegisterConfirmStep({
   onConfirm,
   onResend,
 }: RegisterConfirmStepProps) {
+  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.wizardTitle}>Ingresa el Código</Text>
-      <Text style={styles.wizardSubtitle}>Código de verificación enviado a {email.trim()}</Text>
+      <Text style={styles.wizardTitle}>{t('auth.enterCode', 'Enter the code')}</Text>
+      <Text style={styles.wizardSubtitle}>{t('auth.codeSentTo', { email: email.trim() })}</Text>
 
       <OtpCodeInput value={code} onChangeText={onCodeChange} />
 
@@ -38,11 +40,11 @@ export function RegisterConfirmStep({
         onPress={onConfirm}
         disabled={code.length < OTP_LENGTH || loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Verificar y continuar</Text>}
+        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.verifyContinue', 'Verify and continue')}</Text>}
       </TouchableOpacity>
 
       <TouchableOpacity onPress={onResend} style={styles.footerRow} disabled={loading}>
-        <Text style={styles.linkTextDark}>¿No recibiste el código? Reenviar</Text>
+        <Text style={styles.linkTextDark}>{t('auth.resendCodeQuestion', 'Did not receive the code? Resend')}</Text>
       </TouchableOpacity>
     </>
   );

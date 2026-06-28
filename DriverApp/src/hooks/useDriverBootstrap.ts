@@ -244,10 +244,10 @@ export function useDriverBootstrap() {
     }
 
     setAlertConfig({
-      title: 'Cerrar sesion',
-      message: 'Estas seguro de que quieres cerrar sesion?',
-      confirmText: 'Cerrar sesion',
-      cancelText: 'Cancelar',
+      title: t('driverAlerts.signOutTitle', 'Sign out'),
+      message: t('driverAlerts.signOutMessage', 'Are you sure you want to sign out?'),
+      confirmText: t('driverAlerts.signOutTitle', 'Sign out'),
+      cancelText: t('app.cancel', 'Cancel'),
       isDestructive: true,
       onConfirm: async () => {
         try {
@@ -280,10 +280,10 @@ export function useDriverBootstrap() {
     }
 
     setAlertConfig({
-      title: 'Eliminar cuenta',
-      message: 'Estas seguro de que deseas eliminar tu cuenta permanentemente? Esta accion no se puede deshacer y perderas todo tu historial.',
-      confirmText: 'Eliminar cuenta',
-      cancelText: 'Cancelar',
+      title: t('driverAlerts.deleteTitle', 'Delete account'),
+      message: t('driverAlerts.deleteMessage', 'Are you sure you want to permanently delete your account? This action cannot be undone and you will lose your history.'),
+      confirmText: t('driverAlerts.deleteConfirm', 'Delete account'),
+      cancelText: t('app.cancel', 'Cancel'),
       isDestructive: true,
       onConfirm: async () => {
         try {
@@ -295,7 +295,7 @@ export function useDriverBootstrap() {
           setAuthUser(null);
           setIsUnlocked(true);
         } catch (e: any) {
-          Alert.alert('Error', e?.message || 'No se pudo eliminar la cuenta. Por favor, intenta de nuevo.');
+          Alert.alert(t('app.error', 'Error'), e?.message || t('driverAlerts.deleteError', 'Could not delete the account. Please try again.'));
         }
       },
       onCancel: () => setAlertConfig(null),
@@ -344,25 +344,25 @@ export function useDriverBootstrap() {
         setDriverAccount(updated);
         await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(updated));
         setAlertConfig({
-          title: 'Excelente!',
-          message: 'Tu cuenta ha sido aprobada. Bienvenido a GO DELUXE.',
-          confirmText: 'Entrar',
+          title: t('driverAlerts.approvedTitle', 'Excellent!'),
+          message: t('driverAlerts.approvedMessage', 'Your account has been approved. Welcome to GO DELUXE.'),
+          confirmText: t('driverAlerts.enter', 'Enter'),
         });
       } else {
         setAlertConfig({
-          title: 'Perfil en revision',
-          message: 'Tu documentacion sigue siendo validada por nuestro equipo de soporte. Te notificaremos pronto.',
-          confirmText: 'Entendido',
+          title: t('driverAlerts.profileReviewTitle', 'Profile under review'),
+          message: t('driverAlerts.profileReviewMessage', 'Your documentation is still being validated by our support team. We will notify you soon.'),
+          confirmText: t('auth.understood', 'Got it'),
         });
       }
     } catch {
       setAlertConfig({
-        title: 'Error',
-        message: 'No pudimos verificar tu estado en este momento. Intenta mas tarde.',
-        confirmText: 'Aceptar',
+        title: t('app.error', 'Error'),
+        message: t('driverAlerts.statusErrorMessage', 'We could not verify your status right now. Try again later.'),
+        confirmText: t('app.accept', 'OK'),
       });
     }
-  }, [authUser, setDriverAccount]);
+  }, [authUser, setDriverAccount, t]);
 
   return {
     activeOrder,

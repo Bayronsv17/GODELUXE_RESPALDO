@@ -5,6 +5,7 @@ import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
 import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useTranslation } from 'react-i18next';
 import { Order } from '../../types';
 import { normalizeServiceType } from '../../constants/driverConstants';
 
@@ -31,6 +32,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
   onAccept,
   onDecline,
 }) => {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const progressAnim = useRef(new Animated.Value(1)).current;
   const cardTranslateY = useRef(new Animated.Value(400)).current;
@@ -96,14 +98,14 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             <View style={styles.rideTypeBadge}>
               <Text style={styles.rideTypeText}>{(normalizeServiceType(order.type) ?? order.type ?? 'Go Taxi').toUpperCase()}</Text>
             </View>
-            <Text style={styles.agreedText}>Ganancia estimada</Text>
+            <Text style={styles.agreedText}>{t('request.estimatedEarnings', 'Estimated earnings')}</Text>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <Text style={[T.h1, styles.price]}>
               ${(order.fareTotal || 0).toFixed(2)}
             </Text>
             {order.multiplierApplied && order.multiplierApplied !== 1 && (
-              <Text style={styles.multiplierText}>x{order.multiplierApplied} aplicado</Text>
+              <Text style={styles.multiplierText}>{t('request.multiplierApplied', { value: order.multiplierApplied })}</Text>
             )}
           </View>
         </View>
@@ -112,7 +114,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
         <View style={styles.summaryRow}>
           <Icon name="time-outline" size={18} color={C.textPrimary} />
           <Text style={styles.summaryText}>
-            {totalEtaMinutes} min ({totalDistanceKm.toFixed(1)} km) total
+            {totalEtaMinutes} min ({totalDistanceKm.toFixed(1)} km) {t('request.total', 'total')}
           </Text>
         </View>
 
@@ -125,10 +127,10 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             </View>
             <View style={styles.addressTextCol}>
               <Text style={styles.legMetricsText}>
-                {pickupEtaMinutes} min ({pickupDistanceKm.toFixed(1)} km) hacia recogida
+                {pickupEtaMinutes} min ({pickupDistanceKm.toFixed(1)} km) {t('request.toPickup', 'to pickup')}
               </Text>
               <Text style={styles.addressText} numberOfLines={1}>
-                {order.originAddress || 'Punto de recogida'}
+                {order.originAddress || t('request.pickupPoint', 'Pickup point')}
               </Text>
             </View>
           </View>
@@ -138,10 +140,10 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             </View>
             <View style={styles.addressTextCol}>
               <Text style={styles.legMetricsText}>
-                {tripEtaMinutes} min ({tripDistanceKm.toFixed(1)} km) de viaje
+                {tripEtaMinutes} min ({tripDistanceKm.toFixed(1)} km) {t('request.onTrip', 'trip')}
               </Text>
               <Text style={styles.addressText} numberOfLines={1}>
-                {order.destAddress || 'Punto de destino'}
+                {order.destAddress || t('request.destinationPoint', 'Destination point')}
               </Text>
             </View>
           </View>
@@ -155,7 +157,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             activeOpacity={0.7}
             disabled={isAccepting}
           >
-            <Text style={styles.declineText}>RECHAZAR</Text>
+            <Text style={styles.declineText}>{t('request.decline', 'DECLINE')}</Text>
           </TouchableOpacity>
           
           <TouchableOpacity 
@@ -183,7 +185,7 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             {isAccepting ? (
               <ActivityIndicator color="white" style={{ zIndex: 2 }} />
             ) : (
-              <Text style={styles.acceptText}>ACEPTAR</Text>
+              <Text style={styles.acceptText}>{t('request.accept', 'ACCEPT')}</Text>
             )}
           </TouchableOpacity>
         </View>

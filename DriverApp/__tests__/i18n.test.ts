@@ -1,0 +1,70 @@
+import { NativeModules } from 'react-native';
+import i18n, { resolveDeviceLanguage } from '../src/i18n';
+
+const criticalKeys = [
+  'drawer.home',
+  'drawer.wallet',
+  'drawer.performance',
+  'drawer.profile',
+  'drawer.experience',
+  'wallet.title',
+  'wallet.trips',
+  'wallet.payouts',
+  'wallet.today',
+  'wallet.all',
+  'wallet.netEarnings',
+  'performance.title',
+  'performance.daily',
+  'performance.periodEarnings',
+  'performance.acceptanceRate',
+  'profile.title',
+  'profile.verified',
+  'profile.personalInfo',
+  'chat.supportTitle',
+  'chat.noMessages',
+  'chat.typeMessage',
+  'inbox.title',
+  'summary.completed',
+  'summary.yourEarnings',
+  'summary.baseFare',
+  'summary.passengerRating',
+];
+
+describe('driver i18n', () => {
+  afterEach(() => {
+    NativeModules.RNLocalize = undefined;
+  });
+
+  it('resolves English and Spanish from the device locale and falls back to English', () => {
+    NativeModules.RNLocalize = { getLocales: () => [{ languageTag: 'en-US', languageCode: 'en' }] };
+    expect(resolveDeviceLanguage()).toBe('en');
+
+    NativeModules.RNLocalize = { getLocales: () => [{ languageTag: 'es-MX', languageCode: 'es' }] };
+    expect(resolveDeviceLanguage()).toBe('es');
+
+    NativeModules.RNLocalize = { getLocales: () => [{ languageTag: 'fr-FR', languageCode: 'fr' }] };
+    expect(resolveDeviceLanguage()).toBe('en');
+  });
+
+  it('has critical DriverApp resources in English and Spanish without raw keys', () => {
+    for (const language of ['en', 'es']) {
+      i18n.changeLanguage(language);
+
+      for (const key of criticalKeys) {
+        const translated = i18n.t(key);
+        expect(translated).toBeTruthy();
+        expect(translated).not.toBe(key);
+      }
+    }
+  });
+
+  it('keeps English and Spanish resource trees aligned for screen namespaces', () => {
+    const namespaces = ['drawer', 'wallet', 'performance', 'profile', 'chat', 'inbox', 'summary'];
+    const enBundle = i18n.getResourceBundle('en', 'translation');
+    const esBundle = i18n.getResourceBundle('es', 'translation');
+
+    for (const namespace of namespaces) {
+      expect(Object.keys(esBundle[namespace]).sort()).toEqual(Object.keys(enBundle[namespace]).sort());
+    }
+  });
+});

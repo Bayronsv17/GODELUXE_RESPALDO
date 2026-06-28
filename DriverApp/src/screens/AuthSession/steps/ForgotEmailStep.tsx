@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { C } from '../../../theme/colors';
 import { styles } from '../styles';
 
@@ -18,13 +19,14 @@ export function ForgotEmailStep({
   onEmailChange,
   onSendCode,
 }: ForgotEmailStepProps) {
+  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.wizardTitle}>Recuperar cuenta</Text>
+      <Text style={styles.wizardTitle}>{t('auth.recoverAccount', 'Recover account')}</Text>
 
       <TextInput
         style={styles.cleanInput}
-        placeholder="Correo electronico"
+        placeholder={t('auth.email', 'Email')}
         placeholderTextColor={C.textMuted}
         value={email}
         onChangeText={onEmailChange}
@@ -39,7 +41,7 @@ export function ForgotEmailStep({
         onPress={onSendCode}
         disabled={loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Enviar codigo</Text>}
+        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.sendCode', 'Send code')}</Text>}
       </TouchableOpacity>
     </>
   );

@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 
 export type Tab = 'home' | 'inbox' | 'account';
 
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: Props) {
+    const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const bottomPad = Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : Math.max(insets.bottom, 6);
     return (
@@ -28,8 +30,8 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                 onPress={() => onTabChange('home')}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityLabel="Inicio"
-                accessibilityHint="Ir a la pantalla principal del mapa"
+                accessibilityLabel={t('tabs.home', 'Home')}
+                accessibilityHint={t('tabs.homeHint', 'Go to the main map screen')}
                 accessibilityState={{ selected: activeTab === 'home' }}
             >
                 <Icon
@@ -39,7 +41,7 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                     accessible={false}
                 />
                 <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]} accessible={false}>
-                    Inicio
+                    {t('tabs.home', 'Home')}
                 </Text>
             </TouchableOpacity>
 
@@ -51,8 +53,8 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                 onPress={() => onTabChange('account')}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityLabel="Perfil"
-                accessibilityHint="Ir a la pantalla de mi perfil y cuenta"
+                accessibilityLabel={t('tabs.profile', 'Profile')}
+                accessibilityHint={t('tabs.profileHint', 'Go to my profile and account screen')}
                 accessibilityState={{ selected: activeTab === 'account' }}
             >
                 <Icon
@@ -62,7 +64,7 @@ export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: P
                     accessible={false}
                 />
                 <Text style={[styles.tabLabel, activeTab === 'account' && styles.tabLabelActive]} accessible={false}>
-                    Perfil
+                    {t('tabs.profile', 'Profile')}
                 </Text>
             </TouchableOpacity>
 

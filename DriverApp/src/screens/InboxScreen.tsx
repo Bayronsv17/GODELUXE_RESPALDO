@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import {
     View,
     Text,
@@ -13,6 +13,7 @@ import ChatScreen from './ChatScreen';
 import { useDriverStore } from '../store/useDriverStore';
 import { C } from '../theme/colors';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 
 interface Props {
     activeOrder?: Order | null;
@@ -24,6 +25,7 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
     const [chatOpen, setChatOpen] = useState(false);
     const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
     const insets = useSafeAreaInsets();
+    const { t } = useTranslation();
 
     const openChat = (orderId: string) => {
         setSelectedOrderId(orderId);
@@ -41,14 +43,14 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                         <Icon name="arrow-left" size={20} color={C.textPrimary} />
                     </TouchableOpacity>
                 )}
-                <Text style={styles.title}>Mensajes</Text>
+                <Text style={styles.title}>{t('inbox.title', 'Messages')}</Text>
                 <View style={styles.headerRight} />
             </View>
 
             <View style={styles.body}>
 
                 {/* Sección de conversaciones */}
-                {activeOrder ? <Text style={styles.sectionLabel}>CONVERSACIONES</Text> : null}
+                {activeOrder ? <Text style={styles.sectionLabel}>{t('inbox.conversations', 'CONVERSATIONS')}</Text> : null}
 
                 {/* Viaje activo o Estado vacío */}
                 {activeOrder ? (
@@ -61,8 +63,8 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                             <Icon name="account" size={22} color="#F5C518" />
                         </View>
                         <View style={styles.cardInfo}>
-                            <Text style={styles.cardTitle}>Pasajero</Text>
-                            <Text style={styles.cardSub}>Viaje activo · Chat cifrado</Text>
+                            <Text style={styles.cardTitle}>{t('inbox.passenger', 'Passenger')}</Text>
+                            <Text style={styles.cardSub}>{t('inbox.activeTripChat', 'Active trip · Encrypted chat')}</Text>
                         </View>
                         <View style={styles.cardRight}>
                             <View style={styles.liveDot} />
@@ -74,9 +76,9 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
                         <View style={styles.emptyIconCircle}>
                             <Icon name="chat-processing-outline" size={36} color="#AEAEB2" />
                         </View>
-                        <Text style={styles.emptyTitle}>Sin mensajes activos</Text>
+                        <Text style={styles.emptyTitle}>{t('inbox.noActiveMessages', 'No active messages')}</Text>
                         <Text style={styles.emptySubtitle}>
-                            Los canales de chat se habilitarán de forma automática aquí cuando tengas un viaje en progreso.
+                            {t('inbox.noActiveMessagesDesc', 'Chat channels will appear here automatically when you have a trip in progress.')}
                         </Text>
                     </View>
                 )}
@@ -87,7 +89,7 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
             <View style={[styles.securityFooter, { paddingBottom: insets.bottom + 16 }]}>
                 <Icon name="lock" size={13} color="#AEAEB2" />
                 <Text style={styles.securityText}>
-                    Conversaciones cifradas con AES-256 · Solo tú puedes leer tus mensajes
+                    {t('inbox.securityFooter', 'AES-256 encrypted conversations · Only you can read your messages')}
                 </Text>
             </View>
 

@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { Animated } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import {
   confirmPasswordRecovery,
   confirmRegistration,
@@ -19,6 +20,7 @@ import {
 import { AlertConfig, AuthView } from '../types';
 
 export function useAuthSessionFlow() {
+  const { t } = useTranslation();
   const { setAuthUser } = useAuthStore();
   const [view, setView] = useState<AuthView>('login');
   const [email, setEmail] = useState('');
@@ -89,18 +91,18 @@ export function useAuthSessionFlow() {
       const user = await signInWithEmail(trimEmail, password);
       setAuthUser(user);
       setAlertConfig({
-        title: 'Cuenta verificada',
-        message: 'Tu cuenta ha sido confirmada con éxito. Sigamos con el registro.',
-        confirmText: 'Aceptar',
+        title: t('auth.accountVerifiedTitle', 'Account verified'),
+        message: t('auth.accountVerifiedMessage', 'Your account has been confirmed successfully. Let us continue with registration.'),
+        confirmText: t('app.accept', 'OK'),
       });
     } catch {
       setPassword('');
       setRecoveryCode('');
       setAlertConfig({
-        title: 'Cuenta verificada',
+        title: t('auth.accountVerifiedTitle', 'Account verified'),
         message:
-          'Tu correo ya fue confirmado. Ahora inicia sesión con la contraseña que usaste al registrarte, o recupérala si no la recuerdas.',
-        confirmText: 'Ir a iniciar sesión',
+          t('auth.accountAlreadyVerifiedMessage', 'Your email was already confirmed. Now sign in with the password you used to register, or recover it if you do not remember it.'),
+        confirmText: t('auth.goToLogin', 'Go to sign in'),
         onConfirm: () => setAuthView('login'),
       });
     }
@@ -108,8 +110,8 @@ export function useAuthSessionFlow() {
 
   const handleLogin = async () => {
     const trimEmail = email.trim();
-    if (!trimEmail) return showError('Ingresa tu correo electrónico.');
-    if (!password) return showError('Ingresa tu contraseña.');
+    if (!trimEmail) return showError(t('auth.errors.emailRequired', 'Enter your email.'));
+    if (!password) return showError(t('auth.errors.passwordRequired', 'Enter your password.'));
 
     setLoading(true);
     setError('');
@@ -122,15 +124,15 @@ export function useAuthSessionFlow() {
           await resendVerificationCode(trimEmail);
           setAuthView('register_confirm');
           setAlertConfig({
-            title: 'Cuenta pendiente',
-            message: 'Parece que tu cuenta no ha sido verificada. Te enviamos un nuevo código a tu correo.',
-            confirmText: 'Entendido',
+            title: t('auth.pendingAccountTitle', 'Pending account'),
+            message: t('auth.pendingAccountMessage', 'It looks like your account has not been verified. We sent a new code to your email.'),
+            confirmText: t('auth.understood', 'Got it'),
           });
         } catch {
-          showError('Error al reenviar el código. Revisa tus datos.');
+          showError(t('auth.errors.resendFailed', 'Could not resend the code. Check your information.'));
         }
       } else {
-        showError(err.message ?? 'Error al iniciar sesión. Verifica tus datos.');
+        showError(err.message ?? t('auth.errors.loginFailed', 'Could not sign in. Check your information.'));
       }
     } finally {
       setLoading(false);
@@ -140,7 +142,7 @@ export function useAuthSessionFlow() {
   const advanceToPassword = () => {
     const trimEmail = email.trim();
     if (!trimEmail || !trimEmail.includes('@')) {
-      showError('Por favor ingresa un correo electrónico válido.');
+      showError(t('auth.errors.invalidEmail', 'Please enter a valid email address.'));
       return;
     }
 
@@ -150,7 +152,7 @@ export function useAuthSessionFlow() {
 
   const handleRegister = async () => {
     const trimEmail = email.trim();
-    if (password.length < 8) return showError('La contraseña debe tener al menos 8 caracteres.');
+    if (password.length < 8) return showError(t('auth.errors.passwordMin', 'Password must be at least 8 characters.'));
 
     setLoading(true);
     setError('');
@@ -169,16 +171,16 @@ export function useAuthSessionFlow() {
           setRecoveryCode('');
           setAuthView('register_confirm');
           setAlertConfig({
-            title: 'Cuenta pendiente',
+            title: t('auth.pendingAccountTitle', 'Pending account'),
             message:
-              'Ya habías iniciado el registro con este correo. Te enviamos un nuevo código para terminar la verificación.',
-            confirmText: 'Ingresar código',
+              t('auth.pendingRegisterMessage', 'You had already started registration with this email. We sent a new code to finish verification.'),
+            confirmText: t('auth.enterCodeAction', 'Enter code'),
           });
         } catch {
-          showError('Este correo ya está registrado. Inicia sesión o recupera tu contraseña.');
+          showError(t('auth.errors.emailExists', 'This email is already registered. Sign in or recover your password.'));
         }
       } else {
-        showError(err.message ?? 'Error al crear la cuenta. Intenta de nuevo.');
+        showError(err.message ?? t('auth.errors.createFailed', 'Could not create the account. Try again.'));
       }
     } finally {
       setLoading(false);
@@ -187,7 +189,7 @@ export function useAuthSessionFlow() {
 
   const handleConfirmRegistration = async () => {
     const trimEmail = email.trim();
-    if (!recoveryCode.trim() || recoveryCode.length < OTP_LENGTH) return showError('Ingresa los 6 dígitos.');
+    if (!recoveryCode.trim() || recoveryCode.length < OTP_LENGTH) return showError(t('auth.errors.codeSixDigits', 'Enter the 6 digits.'));
 
     setLoading(true);
     setError('');
@@ -198,7 +200,7 @@ export function useAuthSessionFlow() {
       if (isPostConfirmationError(err)) {
         await finishConfirmedRegistration(trimEmail);
       } else {
-        showError(err.message ?? 'Código inválido o expirado. Verifica otra vez.');
+        showError(err.message ?? t('auth.errors.invalidOrExpiredCode', 'Invalid or expired code. Check it again.'));
       }
     } finally {
       setLoading(false);
@@ -207,19 +209,19 @@ export function useAuthSessionFlow() {
 
   const handleResendCode = async () => {
     const trimEmail = email.trim();
-    if (!trimEmail) return showError('No hay un correo electrónico válido.');
+    if (!trimEmail) return showError(t('auth.errors.validEmailMissing', 'There is no valid email address.'));
 
     setLoading(true);
     setError('');
     try {
       await resendVerificationCode(trimEmail);
       setAlertConfig({
-        title: 'Código reenviado',
-        message: 'Hemos enviado un nuevo código de verificación a tu correo.',
-        confirmText: 'Entendido',
+        title: t('auth.codeResentTitle', 'Code resent'),
+        message: t('auth.codeResentMessage', 'We have sent a new verification code to your email.'),
+        confirmText: t('auth.understood', 'Got it'),
       });
     } catch (err: any) {
-      showError(err.message ?? 'Error al reenviar el código. Intenta de nuevo.');
+      showError(err.message ?? t('auth.errors.resendFailed', 'Could not resend the code. Check your information.'));
     } finally {
       setLoading(false);
     }
@@ -227,7 +229,7 @@ export function useAuthSessionFlow() {
 
   const handleSendCode = async () => {
     const trimEmail = email.trim();
-    if (!trimEmail) return showError('Ingresa tu correo electrónico.');
+    if (!trimEmail) return showError(t('auth.errors.emailRequired', 'Enter your email.'));
 
     setLoading(true);
     setError('');
@@ -235,27 +237,27 @@ export function useAuthSessionFlow() {
       await sendPasswordRecoveryCode(trimEmail);
       setAuthView('forgot_confirm');
     } catch (err: any) {
-      showError(err.message ?? 'No se encontró una cuenta con ese correo.');
+      showError(err.message ?? t('auth.errors.accountNotFound', 'No account was found with that email.'));
     } finally {
       setLoading(false);
     }
   };
 
   const handleConfirmReset = async () => {
-    if (!recoveryCode.trim()) return showError('Ingresa el código de recuperación.');
-    if (newPassword.length < 8) return showError('La nueva contraseña debe tener al menos 8 caracteres.');
+    if (!recoveryCode.trim()) return showError(t('auth.errors.recoveryCodeRequired', 'Enter the recovery code.'));
+    if (newPassword.length < 8) return showError(t('auth.errors.passwordMin', 'Password must be at least 8 characters.'));
 
     setLoading(true);
     setError('');
     try {
       await confirmPasswordRecovery(email.trim(), recoveryCode, newPassword);
       setAlertConfig({
-        title: '¡Listo!',
-        message: 'Contraseña actualizada. Ahora inicia sesión.',
+        title: t('auth.doneTitle', 'Done!'),
+        message: t('auth.passwordUpdatedMessage', 'Password updated. You can now sign in.'),
         onConfirm: () => gotoView('login'),
       });
     } catch (err: any) {
-      showError(err.message ?? 'Código inválido. Inténtalo de nuevo.');
+      showError(err.message ?? t('auth.errors.invalidCode', 'Invalid code. Try again.'));
     } finally {
       setLoading(false);
     }

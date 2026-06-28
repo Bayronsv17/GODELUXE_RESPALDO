@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import {
   View,
@@ -861,12 +861,12 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             activeOpacity={0.88}
             hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
             accessibilityRole="button"
-            accessibilityLabel="Centrar mapa en mi ubicación"
+            accessibilityLabel={t('home.centerMyLocation', 'Centrar mapa en mi ubicación')}
           >
             <View style={styles.locateButtonIconWrap}>
               <Icon name="navigate" size={14} color="#111111" />
             </View>
-            <Text style={styles.locateButtonText}>Mi ubicación</Text>
+            <Text style={styles.locateButtonText}>{t('home.myLocation', 'Mi ubicación')}</Text>
           </TouchableOpacity>
         )}
 
@@ -993,59 +993,35 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         animationType="fade"
       >
         <View style={styles.disclosureOverlay}>
-          <View style={styles.disclosureCard}>
+                    <View style={styles.disclosureCard}>
             <View style={styles.disclosureIconContainer}>
               <Icon name="location" size={36} color="#fbbf24" />
             </View>
-            
-            <Text style={styles.disclosureTitle}>
-              Uso de tu ubicación
-            </Text>
-            
+            <Text style={styles.disclosureTitle}>{t('gpsModal.title', 'Uso de tu ubicación')}</Text>
             <Text style={styles.disclosureText}>
-              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> recopila datos de tu ubicación en tiempo real, incluso cuando la aplicación está cerrada o no está en uso, con el fin de:
+              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> {t('gpsModal.description', 'recopila datos de tu ubicación en tiempo real, incluso cuando la aplicación está cerrada o no está en uso, con el fin de:')}
             </Text>
-
             <View style={styles.disclosureList}>
               <View style={styles.disclosureItem}>
                 <Icon name="car-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>
-                  Asignar y sugerir viajes cerca de tu ubicación exacta.
-                </Text>
+                <Text style={styles.disclosureItemText}>{t('gpsModal.assignTrips', 'Asignar y sugerir viajes cerca de tu ubicación exacta.')}</Text>
               </View>
               <View style={styles.disclosureItem}>
                 <Icon name="shield-checkmark-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>
-                  Garantizar tu seguridad durante la ruta (soporte y alerta SOS).
-                </Text>
+                <Text style={styles.disclosureItemText}>{t('gpsModal.ensureSafety', 'Garantizar tu seguridad durante la ruta (soporte y alerta SOS).')}</Text>
               </View>
               <View style={styles.disclosureItem}>
                 <Icon name="cash-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>
-                  Calcular tarifas de viaje exactas basadas en la distancia recorrida.
-                </Text>
+                <Text style={styles.disclosureItemText}>{t('gpsModal.calculateFares', 'Calcular tarifas de viaje exactas basadas en la distancia recorrida.')}</Text>
               </View>
             </View>
-
-            <Text style={styles.disclosureFooter}>
-              Puedes revocar este permiso en cualquier momento desde los ajustes del sistema.
-            </Text>
-
+            <Text style={styles.disclosureFooter}>{t('gpsModal.revokeInfo', 'Puedes revocar este permiso en cualquier momento desde los ajustes del sistema.')}</Text>
             <View style={styles.disclosureBtnRow}>
-              <TouchableOpacity
-                style={[styles.disclosureBtn, styles.disclosureBtnAccept]}
-                onPress={handleAcceptLocationDisclosure}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.disclosureBtnAcceptText}>Permitir Acceso al GPS</Text>
+              <TouchableOpacity style={[styles.disclosureBtn, styles.disclosureBtnAccept]} onPress={handleAcceptLocationDisclosure} activeOpacity={0.7}>
+                <Text style={styles.disclosureBtnAcceptText}>{t('gpsModal.allowAccess', 'Permitir Acceso al GPS')}</Text>
               </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.disclosureBtn, styles.disclosureBtnDecline]}
-                onPress={handleDeclineLocationDisclosure}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.disclosureBtnDeclineText}>Quizás más tarde</Text>
+              <TouchableOpacity style={[styles.disclosureBtn, styles.disclosureBtnDecline]} onPress={handleDeclineLocationDisclosure} activeOpacity={0.7}>
+                <Text style={styles.disclosureBtnDeclineText}>{t('gpsModal.maybeLater', 'Quizás más tarde')}</Text>
               </TouchableOpacity>
             </View>
           </View>

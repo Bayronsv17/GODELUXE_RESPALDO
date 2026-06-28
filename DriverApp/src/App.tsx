@@ -4,6 +4,7 @@ import React from 'react';
 import { Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 import { APP_CONFIG } from './config/appConfig';
 import './i18n';
 import DriverShell from './app/DriverShell';
@@ -42,6 +43,7 @@ export default function DriverApp() {
 }
 
 function AppContent() {
+  const { t } = useTranslation();
   const {
     activeOrder,
     alertConfig,
@@ -77,8 +79,8 @@ function AppContent() {
     if (!isUnlocked) {
       return (
         <View style={styles.lockedWrap}>
-          <Text style={styles.lockedText}>Aplicacion bloqueada</Text>
-          <AppButton title="Desbloquear" onPress={() => attemptBiometrics(true)} />
+          <Text style={styles.lockedText}>{t('app.locked', 'App locked')}</Text>
+          <AppButton title={t('app.unlock', 'Unlock')} onPress={() => attemptBiometrics(true)} />
         </View>
       );
     }
@@ -135,7 +137,7 @@ function AppContent() {
                 />
               )}
               <AppButton
-                title={alertConfig?.confirmText || 'Aceptar'}
+                title={alertConfig?.confirmText || t('app.accept', 'OK')}
                 variant={alertConfig?.isDestructive ? 'danger' : 'primary'}
                 fullWidth
                 style={alertConfig?.cancelText && styles.modalBtnHalf}

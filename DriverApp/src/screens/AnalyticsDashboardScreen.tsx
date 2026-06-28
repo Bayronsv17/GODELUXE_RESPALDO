@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useMemo, memo } from 'react';
+﻿import React, { useEffect, useState, useMemo, memo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, RefreshControl, Modal } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
@@ -11,6 +12,7 @@ import { estimateFareFromCoords } from '../utils/fareUtils';
 import { reverseGeocode } from '../utils/geocodingUtils';
 import { Order } from '../types';
 import TripSummaryScreen from './TripSummaryScreen';
+import { getAppLocale } from '../i18n';
 
 interface ChartBarStats {
   label: string;
@@ -21,24 +23,31 @@ interface Props {
   onClose: () => void;
 }
 
-function getDayLabel(d: Date): string {
-  return d.toLocaleDateString('es-ES', { month: 'short', day: 'numeric' }).replace('.', '');
+function getDayLabel(d: Date, locale = getAppLocale()): string {
+  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' }).replace('.', '');
 }
 
-function getWeekLabel(start: Date): string {
+function getWeekLabel(start: Date, locale = getAppLocale()): string {
   const end = new Date(start);
   end.setDate(start.getDate() + 6);
-  return `${getDayLabel(start)} - ${getDayLabel(end)}`;
+  return `${getDayLabel(start, locale)} - ${getDayLabel(end, locale)}`;
 }
 
-function getMonthLabel(d: Date): string {
-  return d.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' }).replace(' de ', ' ');
+function getMonthLabel(d: Date, locale = getAppLocale()): string {
+  return d.toLocaleDateString(locale, { month: 'long', year: 'numeric' }).replace(' de ', ' ');
+}
+
+function formatMXNAmount(value: number, locale = getAppLocale()): string {
+  return `$${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 // ─── Chart Data Builders ───────────────────────────────────────────────────────
 
-function buildWeekStats(orders: Order[], targetDate: Date): ChartBarStats[] {
-  const days = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+function buildWeekStats(orders: Order[], targetDate: Date, locale = getAppLocale()): ChartBarStats[] {
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const d = new Date(2024, 0, 7 + index);
+    return d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '');
+  });
   const stats = days.map(label => ({ label, count: 0 }));
 
   const start = new Date(targetDate);
@@ -59,13 +68,13 @@ function buildWeekStats(orders: Order[], targetDate: Date): ChartBarStats[] {
   return stats;
 }
 
-function buildMonthStats(orders: Order[], targetDate: Date): ChartBarStats[] {
+function buildMonthStats(orders: Order[], targetDate: Date, weekLabel: (count: number) => string): ChartBarStats[] {
   const stats = [
-    { label: 'Sem 1', count: 0 },
-    { label: 'Sem 2', count: 0 },
-    { label: 'Sem 3', count: 0 },
-    { label: 'Sem 4', count: 0 },
-    { label: 'Sem 5', count: 0 },
+    { label: weekLabel(1), count: 0 },
+    { label: weekLabel(2), count: 0 },
+    { label: weekLabel(3), count: 0 },
+    { label: weekLabel(4), count: 0 },
+    { label: weekLabel(5), count: 0 },
   ];
   const month = targetDate.getMonth();
   const year = targetDate.getFullYear();
@@ -85,8 +94,10 @@ function buildMonthStats(orders: Order[], targetDate: Date): ChartBarStats[] {
   return stats;
 }
 
-function buildYearStats(orders: Order[], targetDate: Date): ChartBarStats[] {
-  const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+function buildYearStats(orders: Order[], targetDate: Date, locale = getAppLocale()): ChartBarStats[] {
+  const months = Array.from({ length: 12 }, (_, index) => (
+    new Date(targetDate.getFullYear(), index, 1).toLocaleDateString(locale, { month: 'short' }).replace('.', '')
+  ));
   const stats = months.map(label => ({ label, count: 0 }));
   const year = targetDate.getFullYear();
 
@@ -103,9 +114,11 @@ function buildYearStats(orders: Order[], targetDate: Date): ChartBarStats[] {
 
 // ─── EarningsItem / TripItem Component ─────────────────────────────────────────
 const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void }) => {
+  const { t } = useTranslation();
   const date = item.createdAt ? new Date(item.createdAt) : new Date();
-  const dateString = date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
-  const timeString = date.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const locale = getAppLocale();
+  const dateString = date.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+  const timeString = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
 
   return (
     <TouchableOpacity style={styles.tripCard} onPress={onPress} activeOpacity={0.8}>
@@ -117,7 +130,7 @@ const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void })
           <View style={styles.passengerRow}>
             <Icon name="person-outline" size={13} color="#6B7280" />
             <Text style={styles.passengerName}>
-              {item.passengerUsername || 'Usuario'}
+              {item.passengerUsername || t('performance.userFallback', 'User')}
             </Text>
           </View>
 
@@ -125,14 +138,14 @@ const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void })
             <View style={styles.routeNode}>
               <View style={styles.originDot} />
               <Text style={styles.routeText} numberOfLines={2}>
-                {item.originAddress || 'Origen'}
+                {item.originAddress || t('performance.originFallback', 'Origin')}
               </Text>
             </View>
             <View style={styles.routeConnectorLine} />
             <View style={styles.routeNode}>
               <View style={styles.destSquare} />
               <Text style={styles.routeText} numberOfLines={2}>
-                {item.destAddress || 'Destino'}
+                {item.destAddress || t('performance.destinationFallback', 'Destination')}
               </Text>
             </View>
           </View>
@@ -142,7 +155,7 @@ const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void })
       <View style={styles.cardFooter}>
         <View style={styles.statusBadge}>
           <Icon name="checkmark-circle" size={14} color="#22c55e" />
-          <Text style={styles.cardStatus}>Completado</Text>
+          <Text style={styles.cardStatus}>{t('performance.completed', 'Completed')}</Text>
         </View>
         {item.providerRating != null && item.providerRating > 0 ? (
           <View style={styles.ratingRow}>
@@ -164,6 +177,8 @@ const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void })
 });
 
 export default function AnalyticsDashboardScreen({ onClose }: Props) {
+    const { t } = useTranslation();
+  const locale = getAppLocale();
   const [selectedTrip, setSelectedTrip] = useState<Order | null>(null);
   const { driverAccount: user, carId, car } = useDriverStore();
   const { allOrdersCache, lastOrdersFetchTime, setAllOrdersCache } = useOrderStore();
@@ -283,7 +298,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     const visibleData = filteredData.slice(0, 15);
 
     const needsGeocoding = visibleData.some(
-      o => !o.originAddress || o.originAddress === 'Origen' || !o.destAddress || o.destAddress === 'Destino'
+      o => !o.originAddress || o.originAddress === 'Origen' || o.originAddress === 'Origin' || !o.destAddress || o.destAddress === 'Destino' || o.destAddress === 'Destination'
     );
 
     if (needsGeocoding) {
@@ -291,8 +306,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         try {
           const enriched = await Promise.all(
             visibleData.map(async (o) => {
-              const hasOrigin = o.originAddress && o.originAddress !== 'Origen';
-              const hasDest = o.destAddress && o.destAddress !== 'Destino';
+              const hasOrigin = o.originAddress && o.originAddress !== 'Origen' && o.originAddress !== 'Origin';
+              const hasDest = o.destAddress && o.destAddress !== 'Destino' && o.destAddress !== 'Destination';
               if (hasOrigin && hasDest) return o;
 
               const [originAddr, destAddr] = await Promise.all([
@@ -377,19 +392,19 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
   const chartTitle = useMemo(() => {
     if (activeTab === 'day' || activeTab === 'week') {
-      return 'VIAJES REALIZADOS ESTA SEMANA';
+      return t('performance.weekTripChart', 'TRIPS COMPLETED THIS WEEK');
     } else if (activeTab === 'month') {
-      return 'VIAJES REALIZADOS ESTE MES (POR SEMANA)';
+      return t('performance.monthTripChart', 'TRIPS COMPLETED THIS MONTH (BY WEEK)');
     } else {
-      return 'VIAJES REALIZADOS ESTE AÑO (POR MES)';
+      return t('performance.yearTripChart', 'TRIPS COMPLETED THIS YEAR (BY MONTH)');
     }
-  }, [activeTab]);
+  }, [activeTab, t]);
 
   const levelLabel = useMemo(() => {
-    return globalMetrics.acceptanceRate >= 90 ? 'NIVEL DIAMANTE'
-      : globalMetrics.acceptanceRate >= 80 ? 'NIVEL ORO'
-      : 'NIVEL ESTANDAR';
-  }, [globalMetrics.acceptanceRate]);
+    return globalMetrics.acceptanceRate >= 90 ? t('performance.diamondLevel', 'DIAMOND LEVEL')
+      : globalMetrics.acceptanceRate >= 80 ? t('performance.goldLevel', 'GOLD LEVEL')
+      : t('performance.level', 'STANDARD LEVEL');
+  }, [globalMetrics.acceptanceRate, t]);
 
   // ─── Validación de Fechas Futuras ───────────────────────────────────────────
   const isFuture = useMemo(() => {
@@ -460,34 +475,34 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
       const next = new Date(cur);
       next.setDate(cur.getDate() + 1);
       return {
-        prev: getDayLabel(prev),
-        cur: getDayLabel(cur),
-        next: getDayLabel(next),
+        prev: getDayLabel(prev, locale),
+        cur: getDayLabel(cur, locale),
+        next: getDayLabel(next, locale),
       };
     } else if (activeTab === 'week') {
       const startCur = new Date(cur); startCur.setDate(cur.getDate() - cur.getDay());
       const startPrev = new Date(startCur); startPrev.setDate(startCur.getDate() - 7);
       const startNext = new Date(startCur); startNext.setDate(startCur.getDate() + 7);
       return {
-        prev: getDayLabel(startPrev),
-        cur: getWeekLabel(startCur),
-        next: getDayLabel(startNext),
+        prev: getDayLabel(startPrev, locale),
+        cur: getWeekLabel(startCur, locale),
+        next: getDayLabel(startNext, locale),
       };
     } else if (activeTab === 'month') {
       const prev = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
       const next = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
       return {
-        prev: prev.toLocaleDateString('es-ES', { month: 'short' }),
-        cur: getMonthLabel(cur),
-        next: next.toLocaleDateString('es-ES', { month: 'short' }),
+        prev: prev.toLocaleDateString(locale, { month: 'short' }),
+        cur: getMonthLabel(cur, locale),
+        next: next.toLocaleDateString(locale, { month: 'short' }),
       };
     }
     return {
       prev: '',
-      cur: getMonthLabel(cur),
+      cur: getMonthLabel(cur, locale),
       next: '',
     };
-  }, [currentDate, activeTab]);
+  }, [currentDate, activeTab, locale]);
 
   const today = new Date().getDay();
   const acceptanceIsHealthy = globalMetrics.acceptanceRate >= 80;
@@ -502,14 +517,14 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         <TouchableOpacity onPress={onClose} style={styles.backBtn}>
           <Icon name="chevron-back" size={24} color="#071426" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Mi Rendimiento</Text>
+        <Text style={styles.headerTitle}>{t('performance.title', 'My Performance')}</Text>
         <View style={styles.headerGhost} />
       </View>
 
       {loading ? (
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="large" color={C.textPrimary} />
-          <Text style={styles.loadingText}>Analizando métricas de manejo reales...</Text>
+          <Text style={styles.loadingText}>{t('performance.loading', 'Analyzing real driving metrics...')}</Text>
         </View>
       ) : (
         <ScrollView 
@@ -529,7 +544,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
             <View style={styles.tabsWrapper}>
               {(['day', 'week', 'month'] as const).map((tab) => {
                 const isActive = activeTab === tab;
-                const label = tab === 'day' ? 'Diario' : tab === 'week' ? 'Semana' : 'Mes';
+                const label = tab === 'day' ? t('performance.daily', 'Daily') : tab === 'week' ? t('performance.weekly', 'Week') : t('performance.monthly', 'Month');
                 return (
                   <TouchableOpacity
                     key={tab}
@@ -572,17 +587,17 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
           <View style={styles.earningsDisplay}>
             <View style={styles.earningsHalo} />
-            <Text style={styles.earningsKicker}>Ganancias del periodo</Text>
+            <Text style={styles.earningsKicker}>{t('performance.periodEarnings', 'PERIOD EARNINGS')}</Text>
             <Text
               style={styles.earningsAmount}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.56}
             >
-              ${periodEarnings.toFixed(2)}
+              {formatMXNAmount(periodEarnings, locale)}
             </Text>
             <Text style={styles.earningsPeriodLabel}>
-              {periodTripsCount} {periodTripsCount === 1 ? 'viaje completado' : 'viajes completados'} en este periodo
+              {periodTripsCount} {periodTripsCount === 1 ? t('performance.tripsCompletedSingular', 'trip completed in this period') : t('performance.tripsCompletedPlural', 'trips completed in this period')}
             </Text>
           </View>
 
@@ -593,7 +608,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                 <Text style={styles.eliteBadgeText}>{levelLabel.toUpperCase()}</Text>
               </View>
               <View style={styles.eliteTripsBadge}>
-                <Text style={styles.eliteTripsText}>{allOrders.length} viajes totales</Text>
+                <Text style={styles.eliteTripsText}>{t('performance.totalTrips', '{{count}} total trips', { count: allOrders.length })}</Text>
               </View>
             </View>
 
@@ -601,8 +616,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
               <View style={styles.eliteMetricRow}>
                 <View style={styles.eliteMetricHeader}>
                   <View>
-                    <Text style={styles.eliteMetricLabel}>Tasa de Aceptación</Text>
-                    <Text style={styles.eliteMetricHint}>Meta minima: 80%</Text>
+                    <Text style={styles.eliteMetricLabel}>{t('performance.acceptanceRate', 'Acceptance Rate')}</Text>
+                    <Text style={styles.eliteMetricHint}>{t('performance.minGoal', 'Minimum goal') + ': 80%'}</Text>
                   </View>
                   <Text style={[styles.eliteMetricValue, !acceptanceIsHealthy && styles.eliteMetricValueWarning]}>
                     {globalMetrics.acceptanceRate.toFixed(1)}%
@@ -616,7 +631,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                 </View>
                 <View style={styles.meterLabels}>
                   <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>Min. Oro (80%)</Text>
+                  <Text style={styles.meterThresholdLabel}>{t('performance.minGold', 'Gold min. (80%)')}</Text>
                   <Text style={styles.meterMinMaxText}>100%</Text>
                 </View>
               </View>
@@ -624,8 +639,8 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
               <View style={styles.eliteMetricRow}>
                 <View style={styles.eliteMetricHeader}>
                   <View>
-                    <Text style={styles.eliteMetricLabel}>Tasa de Cancelación</Text>
-                    <Text style={styles.eliteMetricHint}>Limite maximo: 15%</Text>
+                    <Text style={styles.eliteMetricLabel}>{t('performance.cancellationRate', 'Cancellation Rate')}</Text>
+                    <Text style={styles.eliteMetricHint}>{t('performance.maxLimit', 'Maximum limit') + ': 15%'}</Text>
                   </View>
                   <Text style={[styles.eliteMetricValue, cancellationIsHigh ? styles.eliteMetricValueDanger : styles.eliteMetricValueCaution]}>
                     {globalMetrics.cancellationRate.toFixed(1)}%
@@ -643,46 +658,46 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                 </View>
                 <View style={styles.meterLabels}>
                   <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>Limite max (15%)</Text>
+                  <Text style={styles.meterThresholdLabel}>{t('performance.maxLimitShort', 'Max limit (15%)')}</Text>
                   <Text style={styles.meterMinMaxText}>30%</Text>
                 </View>
               </View>
             </View>
 
             <TouchableOpacity style={styles.eliteFooterButton} activeOpacity={0.8}>
-              <Text style={styles.eliteFooterButtonText}>Ver beneficios y recompensas de Nivel</Text>
+              <Text style={styles.eliteFooterButtonText}>{t('performance.viewBenefits', 'View level benefits and rewards')}</Text>
               <Icon name="arrow-forward-outline" size={14} color="#1C1C1E" />
             </TouchableOpacity>
           </View>
 
           {/* Eficiencia de Manejo (Rebuild) */}
-          <Text style={styles.sectionTitle}>RESUMEN DEL PERIODO</Text>
+          <Text style={styles.sectionTitle}>{t('performance.periodSummary', 'PERIOD SUMMARY')}</Text>
           <View style={styles.periodSummaryCard}>
             <View style={styles.periodSummaryItem}>
               <Icon name="car-outline" size={19} color="#1C1C1E" />
               <Text style={styles.periodSummaryValue}>{periodTripsCount}</Text>
-              <Text style={styles.periodSummaryLabel}>Viajes</Text>
+              <Text style={styles.periodSummaryLabel}>{t('performance.trips', 'Trips')}</Text>
             </View>
             <View style={styles.periodSummaryDivider} />
             <View style={styles.periodSummaryItem}>
               <Icon name="receipt-outline" size={19} color="#1C1C1E" />
-              <Text style={styles.periodSummaryValue}>${periodAverageFare.toFixed(2)}</Text>
-              <Text style={styles.periodSummaryLabel}>Promedio</Text>
+              <Text style={styles.periodSummaryValue}>{formatMXNAmount(periodAverageFare, locale)}</Text>
+              <Text style={styles.periodSummaryLabel}>{t('performance.average', 'Average')}</Text>
             </View>
             <View style={styles.periodSummaryDivider} />
             <View style={styles.periodSummaryItem}>
               <Icon name="speedometer-outline" size={19} color="#1C1C1E" />
               <Text style={styles.periodSummaryValue}>
-                {globalMetrics.avgPerKm > 0 ? `$${globalMetrics.avgPerKm.toFixed(2)}` : '--'}
+                {globalMetrics.avgPerKm > 0 ? formatMXNAmount(globalMetrics.avgPerKm, locale) : '--'}
               </Text>
-              <Text style={styles.periodSummaryLabel}>Por km</Text>
+              <Text style={styles.periodSummaryLabel}>{t('performance.perKm', 'Per km')}</Text>
             </View>
           </View>
           {false && <View style={styles.performanceCard}>
             <View style={styles.perfHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.perfTitle}>Diagnóstico de Operación</Text>
-                <Text style={styles.perfSubtitle}>Datos clave para optimizar tus trayectos y ganancias</Text>
+                <Text style={styles.perfTitle}>{t('performance.operationDiagnostic', 'Operation Diagnostic')}</Text>
+                <Text style={styles.perfSubtitle}>{t('performance.operationDiagnosticSubtitle', 'Key data to optimize your routes and earnings')}</Text>
               </View>
               <View style={styles.perfBadge}>
                 <Text style={styles.perfBadgeText}>Activo</Text>
@@ -703,7 +718,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
                   <View style={[styles.progressBar, { width: `${Math.min((globalMetrics.avgPerKm / 50) * 100, 100)}%` }]} />
                 </View>
                 <Text style={styles.progressHint}>
-                  {globalMetrics.avgPerKm >= 30 ? '¡Excelente rendimiento!' : 'Meta óptima: $30/km'}
+                  {globalMetrics.avgPerKm >= 30 ? t('performance.excellentPerformance', 'Excellent performance!') : t('performance.optimalGoal', 'Optimal goal: $30/km')}
                 </Text>
               </View>
 
@@ -797,12 +812,12 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           </>
           )}
 
-          <Text style={styles.sectionTitle}>DETALLE DE VIAJES</Text>
+          <Text style={styles.sectionTitle}>{t('performance.tripDetails', 'TRIP DETAILS')}</Text>
           {filteredData.length === 0 ? (
             <View style={styles.emptyTripsBox}>
               <Icon name="car-outline" size={32} color="#9CA3AF" />
               <Text style={styles.emptyText}>
-                No hay viajes completados en este período.
+                {t('performance.noCompletedTrips', 'No completed trips in this period.')}
               </Text>
             </View>
           ) : (

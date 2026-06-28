@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { C } from '../../../theme/colors';
 import { styles } from '../styles';
 
@@ -22,12 +23,13 @@ export function ForgotConfirmStep({
   onNewPasswordChange,
   onConfirmReset,
 }: ForgotConfirmStepProps) {
+  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.wizardTitle}>Ingresa el Código</Text>
+      <Text style={styles.wizardTitle}>{t('auth.enterCode', 'Enter the code')}</Text>
       <TextInput
         style={styles.cleanInput}
-        placeholder="Código"
+        placeholder={t('auth.code', 'Code')}
         placeholderTextColor={C.textMuted}
         value={code}
         onChangeText={onCodeChange}
@@ -37,7 +39,7 @@ export function ForgotConfirmStep({
 
       <TextInput
         style={styles.cleanInput}
-        placeholder="Nueva Contraseña"
+        placeholder={t('auth.newPassword', 'New password')}
         placeholderTextColor={C.textMuted}
         value={newPassword}
         onChangeText={onNewPasswordChange}
@@ -53,7 +55,7 @@ export function ForgotConfirmStep({
         onPress={onConfirmReset}
         disabled={loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Cambiar contraseña</Text>}
+        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.changePassword', 'Change password')}</Text>}
       </TouchableOpacity>
     </>
   );

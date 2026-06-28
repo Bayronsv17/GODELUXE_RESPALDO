@@ -15,6 +15,7 @@ import {
 import { WebView } from 'react-native-webview';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
 import { useWalletStore } from '../store/useWalletStore';
@@ -34,6 +35,7 @@ import {
     subscribeToPayoutUpdates,
     subscribeToProviderStripeUpdates,
 } from '../services/walletService';
+import { getAppLocale } from '../i18n';
 
 // â”€â”€â”€ Types & Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -41,10 +43,10 @@ type TabType = 'TRIPS' | 'PAYOUTS';
 type DateFilter = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL';
 
 const DATE_FILTER_LABELS: Record<DateFilter, string> = {
-    TODAY: 'Hoy',
-    WEEK: '7 dias',
-    MONTH: '30 dias',
-    ALL: 'Todo',
+    TODAY: 'wallet.today',
+    WEEK: 'wallet.days7',
+    MONTH: 'wallet.days30',
+    ALL: 'wallet.all',
 };
 
 const WALLET_PAGE_SIZE = 20;
@@ -95,15 +97,15 @@ const filterStartDate = (filter: DateFilter): Date | null => {
 };
 
 /** Formatea centavos MXN -> "$1,234.56" */
-const formatMXN = (cents: number): string => {
+const formatMXN = (cents: number, locale = getAppLocale()): string => {
     const abs = Math.abs(cents / 100);
-    return `$${abs.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `$${abs.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
 /** Formatea un ISO string a fecha legible */
-const formatDate = (iso: string): string => {
+const formatDate = (iso: string, locale = getAppLocale()): string => {
     const d = new Date(iso);
-    return d.toLocaleDateString('es-MX', {
+    return d.toLocaleDateString(locale, {
         day: 'numeric',
         month: 'short',
         hour: '2-digit',
@@ -112,13 +114,13 @@ const formatDate = (iso: string): string => {
 };
 
 /** Cabecera de grupo de fecha (HOY, AYER, 27 MAY...) */
-const formatGroupDate = (iso: string): string => {
+const formatGroupDate = (iso: string, locale = getAppLocale()): string => {
     const d = new Date(iso);
     const now = new Date();
     const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000);
-    if (diffDays === 0) return 'HOY';
-    if (diffDays === 1) return 'AYER';
-    return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }).toUpperCase();
+    if (diffDays === 0) return 'wallet.todayHeader';
+    if (diffDays === 1) return 'wallet.yesterday';
+    return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' }).toUpperCase();
 };
 
 /** Agrupa transacciones por fecha para SectionList-style render */
@@ -136,11 +138,12 @@ const groupByDate = (txs: WalletTransaction[]): TxGroup[] => {
 // â”€â”€â”€ TabBar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const TAB_CONFIG: { key: TabType; label: string; icon: string }[] = [
-    { key: 'TRIPS',   label: 'Viajes',  icon: 'car-outline' },
-    { key: 'PAYOUTS', label: 'Depositos', icon: 'arrow-up-outline' },
+    { key: 'TRIPS',   label: 'wallet.trips',  icon: 'car-outline' },
+    { key: 'PAYOUTS', label: 'wallet.payouts', icon: 'arrow-up-outline' },
 ];
 
 function TabBar({ active, onChange }: { active: TabType; onChange: (t: TabType) => void }) {
+    const { t } = useTranslation();
     return (
         <View style={tabStyles.wrapper}>
             {TAB_CONFIG.map(({ key, label, icon }) => {
@@ -158,7 +161,7 @@ function TabBar({ active, onChange }: { active: TabType; onChange: (t: TabType) 
                             color={isActive ? '#1C1C1E' : '#AEAEB2'}
                         />
                         <Text style={[tabStyles.tabText, isActive && tabStyles.tabTextActive]}>
-                            {label}
+                            {t(label)}
                         </Text>
                         {isActive && <View style={tabStyles.indicator} />}
                     </TouchableOpacity>
@@ -203,10 +206,8 @@ const tabStyles = StyleSheet.create({
 
 // â”€â”€â”€ DateFilterBar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function DateFilterBar({ active, onChange }: {
-    active: DateFilter;
-    onChange: (f: DateFilter) => void;
-}) {
+function DateFilterBar({ active, onChange }: { active: DateFilter; onChange: (f: DateFilter) => void; }) {
+    const { t } = useTranslation();
     return (
         <View style={dfStyles.row}>
             {(Object.keys(DATE_FILTER_LABELS) as DateFilter[]).map(f => {
@@ -219,7 +220,7 @@ function DateFilterBar({ active, onChange }: {
                         activeOpacity={0.7}
                     >
                         <Text style={[dfStyles.chipText, isActive && dfStyles.chipTextActive]}>
-                            {DATE_FILTER_LABELS[f]}
+                            {t(DATE_FILTER_LABELS[f])}
                         </Text>
                     </TouchableOpacity>
                 );
@@ -268,14 +269,15 @@ const txTypeConfig = (type: WalletTransaction['type']) => {
 // â”€â”€â”€ TransactionRow â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function TransactionRow({ item }: { item: WalletTransaction }) {
+    const { t } = useTranslation();
     const cfg = txTypeConfig(item.type);
     const isNegative = item.amount < 0;
     const isPending = item.status === 'PENDING' || item.status === 'PROCESSING';
     const methodConfig = item.paymentMethod === 'CARD'
-        ? { icon: 'card-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: 'Tarjeta' }
+        ? { icon: 'card-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: t('wallet.card', 'Tarjeta') }
         : item.paymentMethod === 'CASH'
-            ? { icon: 'cash-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: 'Efectivo' }
-            : { icon: 'time-outline', color: '#6E6E73', bgColor: '#FFFFFF', borderColor: '#D1D1D6', label: 'En proceso' };
+            ? { icon: 'cash-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: t('wallet.cash', 'Cash') }
+            : { icon: 'time-outline', color: '#6E6E73', bgColor: '#FFFFFF', borderColor: '#D1D1D6', label: t('wallet.processing', 'Processing') };
 
     return (
         <View style={txStyles.row}>
@@ -283,7 +285,12 @@ function TransactionRow({ item }: { item: WalletTransaction }) {
                 <Icon name={cfg.icon} size={20} color={cfg.color} />
             </View>
             <View style={txStyles.info}>
-                <Text style={txStyles.description} numberOfLines={1}>{item.description}</Text>
+                <Text style={txStyles.description} numberOfLines={1}>
+                    {item.description
+                        ?.replace('Viaje', t('wallet.tripWord', 'Trip'))
+                        ?.replace('Ubicación actual', t('wallet.currentLoc', 'Current location'))
+                        ?.replace('Ubicacion actual', t('wallet.currentLoc', 'Current location'))}
+                </Text>
                 <View style={txStyles.rowMeta}>
                     <Text style={txStyles.date}>{formatDate(item.createdAt)}</Text>
                     {item.type === 'TRIP_EARNING' && item.paymentMethod && (
@@ -313,7 +320,7 @@ function TransactionRow({ item }: { item: WalletTransaction }) {
                 </View>
                 {isPending && (
                     <View style={txStyles.pendingBadge}>
-                        <Text style={txStyles.pendingText}>Pendiente</Text>
+                        <Text style={txStyles.pendingText}>{t('wallet.pending', 'Pending')}</Text>
                     </View>
                 )}
             </View>
@@ -322,7 +329,7 @@ function TransactionRow({ item }: { item: WalletTransaction }) {
                     {isNegative ? '-' : '+'}{formatMXN(item.amount)}
                 </Text>
                 {item.fee > 0 && (
-                    <Text style={txStyles.fee}>-{formatMXN(item.fee)} comisión</Text>
+                    <Text style={txStyles.fee}>-{formatMXN(item.fee)} {t('wallet.fee', 'fee')}</Text>
                 )}
             </View>
         </View>
@@ -424,6 +431,7 @@ const txStyles = StyleSheet.create({
 // â”€â”€â”€ Banner: Stripe no conectado â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function ConnectBanner({ onPress, loading }: { onPress: () => void; loading: boolean }) {
+    const { t } = useTranslation();
     return (
         <TouchableOpacity style={[bannerStyles.card, loading && { opacity: 0.7 }]} onPress={onPress} disabled={loading} activeOpacity={0.85}>
             <View style={bannerStyles.iconWrap}>
@@ -434,9 +442,9 @@ function ConnectBanner({ onPress, loading }: { onPress: () => void; loading: boo
                 )}
             </View>
             <View style={{ flex: 1 }}>
-                <Text style={bannerStyles.title}>Vincular cuenta bancaria</Text>
+                <Text style={bannerStyles.title}>{t('wallet.linkBank', 'Vincular cuenta bancaria')}</Text>
                 <Text style={bannerStyles.sub}>
-                    Activa los retiros rápidos y directos a tu banco
+                    {t('wallet.linkBankDesc', 'Activa los retiros rápidos y directos a tu banco')}
                 </Text>
             </View>
             <Icon name="chevron-forward" size={18} color="#111111" />
@@ -603,13 +611,14 @@ interface Props {
 }
 
 /**
- * WalletScreen â€” Mi Billetera
+ * WalletScreen â€” {t('wallet.title', 'Mi Billetera')}
  *
  * Datos en tiempo real:
  *   - Viajes completados: AppSync paginado
  *   - Stripe balance / payout: obtenidos a travÃ©s del proxy seguro
  */
 export default function WalletScreen({ onClose, driverToken }: Props) {
+    const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const { carId, car } = useDriverStore();
     const resolvedCarId = carId ?? car?.id ?? null;
@@ -690,7 +699,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
         const balanceTask = (async () => {
             if (!token) {
                 setWalletBalance(null);
-                setBalanceError('No se encontro una sesion activa para consultar el balance.');
+                setBalanceError(t('wallet.sessionMissing', 'No active session was found to check the balance.'));
                 setBalanceLoading(false);
                 return;
             }
@@ -699,12 +708,12 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 const balance = await withTimeout(
                     fetchWalletBalance(token),
                     WALLET_REQUEST_TIMEOUT_MS,
-                    'Saldo de billetera',
+                    t('wallet.balanceLoadLabel', 'Wallet balance'),
                 );
                 setWalletBalance(balance);
             } catch {
                 setWalletBalance(null);
-                setBalanceError('No se pudo actualizar el balance.');
+                setBalanceError(t('wallet.balanceUpdateError', 'Could not update balance.'));
             } finally {
                 setBalanceLoading(false);
             }
@@ -729,10 +738,10 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 const account = await withTimeout(
                     fetchStripeAccount(token),
                     WALLET_REQUEST_TIMEOUT_MS,
-                    'Cuenta Stripe',
+                    t('wallet.stripeAccountLabel', 'Stripe account'),
                 );
                 payoutTransactions = account.status === 'ACTIVE'
-                    ? await withTimeout(fetchStripeTransactions(token, { limit: 20 }), WALLET_REQUEST_TIMEOUT_MS, 'Depositos')
+                    ? await withTimeout(fetchStripeTransactions(token, { limit: 20 }), WALLET_REQUEST_TIMEOUT_MS, t('wallet.payoutLoadLabel', 'Payouts'))
                     : [];
                 setStripeData(account, payoutTransactions);
                 commitTransactions();
@@ -931,9 +940,9 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 icon: 'alert-circle-outline',
                 iconColor: '#FF3B30', // iOS Error Red
                 iconBg: 'rgba(255,59,48,0.12)',
-                title: 'Sesión expirada',
-                message: 'No se encontró una sesión activa. Por favor cierra y vuelve a abrir la aplicación.',
-                primaryLabel: 'Entendido',
+                title: t('wallet.sessionExpiredTitle', 'Session expired'),
+                message: t('wallet.sessionExpiredMessage', 'No active session was found. Please close and reopen the app.'),
+                primaryLabel: t('auth.understood', 'Got it'),
                 onPrimary: () => {},
             });
             return;
@@ -945,10 +954,10 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
             if (link?.url) {
                 setOnboardingUrl(link.url);
             } else {
-                throw new Error('No se recibió la URL de vinculación.');
+                throw new Error(t('wallet.linkUrlMissing', 'No account-linking URL was received.'));
             }
         } catch (err: any) {
-            let errMsg = 'No se pudo conectar con el servidor de pagos. Reintenta más tarde.';
+            let errMsg = t('wallet.paymentServerError', 'Could not connect to the payment server. Try again later.');
             if (err?.message) {
                 errMsg = err.message;
             } else if (typeof err === 'string') {
@@ -965,9 +974,9 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 icon: 'alert-circle-outline',
                 iconColor: '#FF3B30', // iOS Error Red
                 iconBg: 'rgba(255,59,48,0.12)',
-                title: 'Error de vinculación',
+                title: t('wallet.linkErrorTitle', 'Linking error'),
                 message: errMsg,
-                primaryLabel: 'Entendido',
+                primaryLabel: t('auth.understood', 'Got it'),
                 onPrimary: () => {},
             });
         } finally {
@@ -991,9 +1000,9 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 icon: 'checkmark-circle-outline',
                 iconColor: '#34C759',
                 iconBg: '#ECFDF3',
-                title: 'Cuenta vinculada',
-                message: 'Tu cuenta bancaria quedó conectada. Estamos actualizando el estado de Stripe Connect.',
-                primaryLabel: 'Listo',
+                title: t('wallet.accountLinkedTitle', 'Account linked'),
+                message: t('wallet.accountLinkedMessage', 'Your bank account is connected. We are updating your Stripe Connect status.'),
+                primaryLabel: t('wallet.done', 'Done'),
                 onPrimary: () => {},
             });
             void load(true);
@@ -1005,19 +1014,22 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
     // Resolviendo el estado visual de Stripe
     const getStripeStatusText = () => {
-        if (stripeAccountLoading && !stripeAccount) return 'Stripe Connect · Consultando...';
-        if (!stripeAccount) return 'Stripe Connect · Cargando...';
+        if (stripeAccountLoading && !stripeAccount) return t('wallet.stripeChecking', 'Stripe Connect · Checking...');
+        if (!stripeAccount) return t('wallet.stripeLoading', 'Stripe Connect · Loading...');
         switch (stripeAccount.status) {
             case 'ACTIVE':
-                return `Stripe Connect · Activo (• ${stripeAccount.bankLast4 || 'Banco'} - ${stripeAccount.bankName || 'Vínculo'})`;
+                return t('wallet.stripeActiveWithBank', 'Stripe Connect · Active (• {{last4}} - {{bank}})', {
+                    last4: stripeAccount.bankLast4 || t('wallet.bankFallback', 'Bank'),
+                    bank: stripeAccount.bankName || t('wallet.linkFallback', 'Link'),
+                });
             case 'VERIFIED':
-                return 'Stripe Connect · Verificado (Esperando aprobación)';
+                return t('wallet.stripeVerified', 'Stripe Connect · Verified (Waiting for approval)');
             case 'PENDING_VERIFICATION':
-                return 'Stripe Connect · Verificación pendiente';
+                return t('wallet.stripePendingVerification', 'Stripe Connect · Verification pending');
             case 'RESTRICTED':
-                return 'Stripe Connect · Cuenta restringida';
+                return t('wallet.stripeRestricted', 'Stripe Connect · Restricted');
             default:
-                return 'Stripe Connect · Cuenta no vinculada';
+                return t('wallet.stripeNotConnected', 'Stripe Connect · Not connected');
         }
     };
 
@@ -1071,7 +1083,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
             <View style={styles.balanceCard}>
                 <View style={styles.balanceTopRow}>
                     <View style={styles.balanceTextBlock}>
-                        <Text style={styles.balanceLabel}>Balance total</Text>
+                        <Text style={styles.balanceLabel}>{t('wallet.totalBalance', 'Total balance')}</Text>
                         {balanceLoading && !hasOfficialBalance ? (
                             <View style={styles.balanceSkeletonWrap}>
                                 <View style={styles.balanceSkeletonAmount} />
@@ -1081,7 +1093,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             <>
                                 <View style={styles.amountContainer}>
                                     <Text style={styles.balanceAmount}>
-                                        {hasOfficialBalance ? formatMXN(displayBalanceCents ?? 0) : 'Sin datos'}
+                                        {hasOfficialBalance ? formatMXN(displayBalanceCents ?? 0) : t('wallet.noData', 'No data')}
                                     </Text>
                                     {hasOfficialBalance && <Text style={styles.balanceCurrency}>MXN</Text>}
                                 </View>
@@ -1110,7 +1122,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                     <View style={styles.pendingRow}>
                         <Icon name="pie-chart-outline" size={14} color="#EF4444" />
                         <Text style={styles.pendingLabel}>
-                            Comisiones efectivo pendientes: {formatMXN(cashCommissionCents)}
+                            {t('wallet.pendingFees', 'Pending cash fees:')} {formatMXN(cashCommissionCents)}
                         </Text>
                     </View>
                 )}
@@ -1118,8 +1130,8 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 <View style={styles.autoPayoutInfo}>
                     <Icon name="calendar-outline" size={18} color="#1C1C1E" />
                     <View style={styles.autoPayoutCopy}>
-                        <Text style={styles.autoPayoutTitle}>Deposito automatico semanal</Text>
-                        <Text style={styles.autoPayoutText}>Los balances positivos se depositan cada lunes.</Text>
+                        <Text style={styles.autoPayoutTitle}>{t('wallet.weeklyDeposit', 'Automatic weekly deposit')}</Text>
+                        <Text style={styles.autoPayoutText}>{t('wallet.weeklyDepositDesc', 'Positive balances are deposited every Monday.')}</Text>
                     </View>
                 </View>
             </View>
@@ -1143,7 +1155,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Ganancias netas</Text>
+                            <Text style={styles.statLabel}>{t('wallet.netEarnings', 'Net earnings')}</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="car-sport-outline" size={20} color="#111111" />
@@ -1152,7 +1164,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Viajes</Text>
+                            <Text style={styles.statLabel}>{t('wallet.trips', 'Trips')}</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="receipt-outline" size={20} color="#111111" />
@@ -1161,7 +1173,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Comisiones</Text>
+                            <Text style={styles.statLabel}>{t('wallet.fees', 'Fees')}</Text>
                         </View>
                     </>
                 ) : (
@@ -1173,7 +1185,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Total depositado</Text>
+                            <Text style={styles.statLabel}>{t('wallet.totalDeposited', 'Total deposited')}</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="swap-horizontal-outline" size={20} color="#111111" />
@@ -1182,7 +1194,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Depositos</Text>
+                            <Text style={styles.statLabel}>{t('wallet.deposits', 'Deposits')}</Text>
                         </View>
                         <View style={styles.statCard}>
                             <Icon name="wallet-outline" size={20} color="#111111" />
@@ -1191,14 +1203,14 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                             ) : (
                                 <View style={styles.statValueSkeleton} />
                             )}
-                            <Text style={styles.statLabel}>Promedio</Text>
+                            <Text style={styles.statLabel}>{t('wallet.average', 'Average')}</Text>
                         </View>
                     </>
                 )}
             </View>
 
             <Text style={styles.sectionTitle}>
-                {activeTab === 'TRIPS' ? 'HISTORIAL DE VIAJES' : 'HISTORIAL DE DEPOSITOS'}
+                {activeTab === 'TRIPS' ? t('wallet.tripHistory', 'TRIP HISTORY') : t('wallet.payoutHistory', 'PAYOUT HISTORY')}
             </Text>
         </>
     );
@@ -1213,7 +1225,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                 <TouchableOpacity onPress={onClose} style={styles.headerBtn} activeOpacity={0.7}>
                     <Icon name="close" size={24} color="#1C1C1E" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>Mi Billetera</Text>
+                <Text style={styles.headerTitle}>{t('wallet.title', 'My Wallet')}</Text>
                 <TouchableOpacity
                     style={styles.headerBtn}
                     onPress={() => { setRefreshing(true); void load(true); }}
@@ -1230,7 +1242,11 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                     if (item.type === 'header') {
                         return (
                             <View style={styles.groupHeader}>
-                                <Text style={styles.groupHeaderText}>{item.date}</Text>
+                                <Text style={styles.groupHeaderText}>
+                                    {item.date === 'wallet.todayHeader' || item.date === 'wallet.yesterday'
+                                        ? t(item.date)
+                                        : item.date}
+                                </Text>
                             </View>
                         );
                     }
@@ -1246,21 +1262,21 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                         />
                         <Text style={styles.emptyText}>
                             {error
-                                ? 'No se pudo cargar el historial'
+                                ? t('wallet.historyError', 'Could not load history')
                                 : activeTab === 'TRIPS'
-                                    ? 'Sin viajes en este periodo'
-                                    : 'Sin depositos en este periodo'}
+                                    ? t('wallet.noTrips', 'No trips in this period')
+                                    : t('wallet.noPayouts', 'No payouts in this period')}
                         </Text>
                         <Text style={styles.emptySubtext}>
                             {error || (activeTab === 'TRIPS'
-                                ? 'Cambia el filtro de fecha o completa tu primer viaje.'
-                                : 'Tus depositos automaticos apareceran aqui cada semana.')}
+                                ? t('wallet.changeFilter', 'Change the date filter or complete your first trip.')
+                                : t('wallet.payoutsHint', 'Your automatic payouts will appear here every week.'))}
                         </Text>
                         {(loading || error) && (
                             <View style={styles.inlineLoadingRow}>
                                 {loading && <ActivityIndicator color="#1C1C1E" size="small" />}
                                 <Text style={styles.inlineLoadingText}>
-                                    {loading ? 'Actualizando...' : 'Tira hacia abajo o toca refresh.'}
+                                    {loading ? t('wallet.updating', 'Updating...') : t('wallet.retryRefresh', 'Pull down or tap refresh.')}
                                 </Text>
                             </View>
                         )}
@@ -1296,7 +1312,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
                         <TouchableOpacity onPress={() => setOnboardingUrl(null)} style={styles.headerBtn} activeOpacity={0.7}>
                             <Icon name="close" size={24} color="#1C1C1E" />
                         </TouchableOpacity>
-                        <Text style={styles.webViewTitle}>Vincular cuenta</Text>
+                        <Text style={styles.webViewTitle}>{t('wallet.linkAccountTitle', 'Link account')}</Text>
                         <View style={styles.headerBtnPlaceholder} />
                     </View>
                     {onboardingUrl && (

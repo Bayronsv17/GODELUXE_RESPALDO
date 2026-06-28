@@ -18,6 +18,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { launchImageLibrary } from 'react-native-image-picker';
+import { useTranslation } from 'react-i18next';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
@@ -30,6 +31,13 @@ import { saveSecureData } from '../utils/secureStorage';
 const PHONE_LENGTH = 10;
 const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
 const VEHICLE_YEARS = Array.from({ length: 2027 - 1980 + 1 }, (_, index) => String(2027 - index));
+const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
+  'Go Taxi': 'registration.serviceDescriptions.goTaxi',
+  'Go Select': 'registration.serviceDescriptions.goSelect',
+  'Go Deluxe': 'registration.serviceDescriptions.goDeluxe',
+  'Go Crew': 'registration.serviceDescriptions.goCrew',
+  'Go Green': 'registration.serviceDescriptions.goGreen',
+};
 
 type PhoneNumberInputProps = {
   value: string;
@@ -38,6 +46,7 @@ type PhoneNumberInputProps = {
 
 type VehicleYearPickerProps = {
   value: string;
+  placeholder: string;
   isOpen: boolean;
   onToggle: () => void;
   onSelect: (value: string) => void;
@@ -89,7 +98,7 @@ function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
   );
 }
 
-function VehicleYearPicker({ value, isOpen, onToggle, onSelect }: VehicleYearPickerProps) {
+function VehicleYearPicker({ value, placeholder, isOpen, onToggle, onSelect }: VehicleYearPickerProps) {
   return (
     <View>
       <TouchableOpacity
@@ -98,7 +107,7 @@ function VehicleYearPicker({ value, isOpen, onToggle, onSelect }: VehicleYearPic
         onPress={onToggle}
       >
         <Text style={[styles.yearSelectText, !value && styles.yearSelectPlaceholder]}>
-          {value || 'Selecciona el año'}
+          {value || placeholder}
         </Text>
         <Icon name={isOpen ? 'chevron-up' : 'chevron-down'} size={20} color="#8E8E93" />
       </TouchableOpacity>
@@ -135,6 +144,7 @@ function VehicleYearPicker({ value, isOpen, onToggle, onSelect }: VehicleYearPic
 
 
 export default function DriverRegistrationScreen() {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   
   const { driverAccount, setDriverAccount } = useDriverStore();
@@ -220,8 +230,8 @@ export default function DriverRegistrationScreen() {
       await Linking.openURL(CURP_LOOKUP_URL);
     } catch {
       Alert.alert(
-        'No se pudo abrir el enlace',
-        `Intenta abrir ${CURP_LOOKUP_URL} desde tu navegador.`,
+        t('registration.linkOpenErrorTitle', 'Could not open the link'),
+        t('registration.linkOpenErrorMessage', { url: CURP_LOOKUP_URL }),
       );
     }
   };
@@ -408,8 +418,8 @@ export default function DriverRegistrationScreen() {
       
     } catch (e: any) {
       void 0;
-      const gqlError = e.errors?.[0]?.message || e.message || 'Error de conexión';
-      Alert.alert('Error de Registro', gqlError);
+      const gqlError = e.errors?.[0]?.message || e.message || t('registration.connectionError', 'Connection error');
+      Alert.alert(t('registration.registrationErrorTitle', 'Registration error'), gqlError);
     } finally {
       setIsSubmitting(false);
     }
@@ -428,7 +438,7 @@ export default function DriverRegistrationScreen() {
         <TouchableOpacity onPress={handleExit} style={styles.iconBtn} disabled={isExiting}>
           <Icon name="close" size={26} color="#1C1C1E" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Registrarse</Text>
+        <Text style={styles.headerTitle}>{t('registration.signUp', 'Sign up')}</Text>
       </View>
     </View>
   );
@@ -442,7 +452,7 @@ export default function DriverRegistrationScreen() {
         <View style={styles.progressTrack}>
           <Animated.View style={[styles.progressBar, { width: `${(step / 5) * 100}%` }]} />
         </View>
-        <Text style={styles.progressText}>Paso {step} de 5</Text>
+        <Text style={styles.progressText}>{t('registration.stepCounter', { step })}</Text>
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -452,9 +462,9 @@ export default function DriverRegistrationScreen() {
             <View style={styles.rejectionBanner}>
               <Icon name="alert-circle" size={24} color="#FF3B30" />
               <View style={{ flex: 1 }}>
-                <Text style={styles.rejectionTitle}>Documentos rechazados</Text>
+                <Text style={styles.rejectionTitle}>{t('registration.documentsRejected', 'Documents rejected')}</Text>
                 <Text style={styles.rejectionText}>
-                  {driverAccount.rejectionReason || 'Por favor revisa tus documentos y vuelve a intentarlo.'}
+                  {driverAccount.rejectionReason || t('registration.rejectionFallback', 'Please review your documents and try again.')}
                 </Text>
               </View>
             </View>
@@ -462,7 +472,7 @@ export default function DriverRegistrationScreen() {
 
           {step === 1 && (
             <View style={styles.stepBlock}>
-              <Text style={styles.mainTitle}>Ingresa tu celular</Text>
+              <Text style={styles.mainTitle}>{t('registration.enterPhone', 'Enter your phone')}</Text>
 
               <View style={styles.phoneInputRow}>
                 <View style={styles.countryCodeBox}>
@@ -477,7 +487,7 @@ export default function DriverRegistrationScreen() {
                   {acceptedTerms && <Icon name="checkmark" size={14} color="#FFF" />}
                 </View>
                 <Text style={styles.termsText}>
-                  He leído y acepto los Términos y Condiciones
+                  {t('registration.phoneTermsShort', 'I have read and accept the Terms and Conditions')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -487,17 +497,17 @@ export default function DriverRegistrationScreen() {
             <View style={styles.stepBlock}>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Apellido(s)</Text>
+                <Text style={styles.inputLabel}>{t('registration.lastNamePlural', 'Last name(s)')}</Text>
                 <TextInput style={styles.cleanInput} value={lastName} onChangeText={setLastName} />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Nombre(s)</Text>
+                <Text style={styles.inputLabel}>{t('registration.firstNamePlural', 'First name(s)')}</Text>
                 <TextInput style={styles.cleanInput} value={firstName} onChangeText={setFirstName} />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Ciudad</Text>
+                <Text style={styles.inputLabel}>{t('registration.city', 'City')}</Text>
                 <TextInput style={styles.cleanInput} value={city} onChangeText={setCity} />
               </View>
 
@@ -513,7 +523,7 @@ export default function DriverRegistrationScreen() {
                   placeholderTextColor="#C7C7CC"
                 />
                 <TouchableOpacity activeOpacity={0.7} onPress={openCurpLookup}>
-                  <Text style={styles.linkText}>Para encontrar tu CURP da click en la siguiente liga</Text>
+                  <Text style={styles.linkText}>{t('registration.curpHelper', 'To find your CURP click the following link')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -524,9 +534,10 @@ export default function DriverRegistrationScreen() {
             <View style={styles.stepBlock}>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Año del vehículo</Text>
+                <Text style={styles.inputLabel}>{t('registration.vehicleYear', 'Vehicle year')}</Text>
                 <VehicleYearPicker
                   value={vehicleYear}
+                  placeholder={t('registration.yearPlaceholder', 'Select the year')}
                   isOpen={isYearPickerOpen}
                   onToggle={() => setIsYearPickerOpen((current) => !current)}
                   onSelect={(year) => {
@@ -537,17 +548,17 @@ export default function DriverRegistrationScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Marca del vehículo</Text>
+                <Text style={styles.inputLabel}>{t('registration.vehicleBrand', 'Vehicle brand')}</Text>
                 <TextInput style={styles.cleanInput} value={vehicleBrand} onChangeText={setVehicleBrand} />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Modelo del vehículo</Text>
+                <Text style={styles.inputLabel}>{t('registration.vehicleModel', 'Vehicle model')}</Text>
                 <TextInput style={styles.cleanInput} value={vehicleModel} onChangeText={setVehicleModel} />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Placas</Text>
+                <Text style={styles.inputLabel}>{t('registration.vehiclePlate', 'License plate')}</Text>
                 <TextInput 
                   style={styles.cleanInput} 
                   value={vehiclePlate} 
@@ -557,13 +568,13 @@ export default function DriverRegistrationScreen() {
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Número de Licencia de Conducir</Text>
+                <Text style={styles.inputLabel}>{t('registration.driverLicenseNumber', 'Driver license number')}</Text>
                 <TextInput style={styles.cleanInput} value={licenseNumberText} onChangeText={setLicenseNumberText} autoCapitalize="characters" />
               </View>
 
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Color del auto</Text>
-                <TextInput style={styles.cleanInput} value={autoColor} onChangeText={setAutoColor} placeholder="Ej: Negro" placeholderTextColor="#C7C7CC" />
+                <Text style={styles.inputLabel}>{t('registration.carColor', 'Car color')}</Text>
+                <TextInput style={styles.cleanInput} value={autoColor} onChangeText={setAutoColor} placeholder={t('registration.carColorExample', 'Ex: Black')} placeholderTextColor="#C7C7CC" />
               </View>
 
             </View>
@@ -571,8 +582,8 @@ export default function DriverRegistrationScreen() {
 
           {step === 4 && (
             <View style={styles.stepBlock}>
-              <Text style={styles.mainTitle}>Formas de viajar y más</Text>
-              <Text style={styles.stepDesc}>Selecciona el tipo de servicio que ofrecerás con tu vehículo.</Text>
+              <Text style={styles.mainTitle}>{t('registration.serviceTitle', 'Ways to drive and more')}</Text>
+              <Text style={styles.stepDesc}>{t('registration.serviceDescription', 'Select the type of service you will offer with your vehicle.')}</Text>
 
               <View style={styles.tierList}>
                 {CANONICAL_DRIVER_SERVICES.map((key) => {
@@ -596,11 +607,11 @@ export default function DriverRegistrationScreen() {
                           <Text style={[styles.tierLabel, isActive && { color: item.color }]}>{item.label}</Text>
                           {item.multiplier > 1 && (
                              <View style={[styles.multiplierBadge, { backgroundColor: isActive ? item.color : '#E8F5E9' }]}>
-                               <Text style={[styles.multiplierText, isActive && { color: '#FFF' }]}>+{Math.round((item.multiplier - 1) * 100)}% ganancia</Text>
+                               <Text style={[styles.multiplierText, isActive && { color: '#FFF' }]}>{t('registration.earningsIncrease', { value: Math.round((item.multiplier - 1) * 100) })}</Text>
                              </View>
                           )}
                         </View>
-                        <Text style={styles.tierDesc}>{item.desc}</Text>
+                        <Text style={styles.tierDesc}>{t(SERVICE_DESCRIPTION_KEYS[key], item.desc)}</Text>
                       </View>
 
                       <View style={[styles.radio, isActive && { borderColor: item.color }]}>
@@ -616,18 +627,18 @@ export default function DriverRegistrationScreen() {
           {step === 5 && (
             <View style={styles.stepBlock}>
               <View style={styles.docHeaderTitleRow}>
-                 <Text style={styles.docMainTitle}>Documentos requeridos</Text>
+                 <Text style={styles.docMainTitle}>{t('registration.requiredDocuments', 'Required documents')}</Text>
                  <View style={{ flex: 1, minWidth: 10 }} />
                  <Text style={styles.docCounterText}>
-                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 4 archivos
+                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 4 {t('registration.files', 'files')}
                  </Text>
               </View>
 
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('ine')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>Identificación oficial (INE/IFE)</Text>
-                  {!inePhotoUri ? <Text style={styles.docItemPending}>Te sugerimos subir esto primero.</Text> : <Text style={styles.docItemSuccess}>✓ Documento subido</Text>}
+                  <Text style={styles.docItemTitle}>{t('registration.officialId', 'Official ID (INE/IFE)')}</Text>
+                  {!inePhotoUri ? <Text style={styles.docItemPending}>{t('registration.uploadFirst', 'We suggest uploading this first.')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
               </TouchableOpacity>
@@ -635,8 +646,8 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('license')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>Licencia de conducir</Text>
-                  {!licensePhotoUri ? <Text style={styles.docItemNeutral}>Toca aquí para subir un documento</Text> : <Text style={styles.docItemSuccess}>✓ Documento subido</Text>}
+                  <Text style={styles.docItemTitle}>{t('registration.license', 'Driver license')}</Text>
+                  {!licensePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
               </TouchableOpacity>
@@ -644,8 +655,8 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('profile')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>Foto de Perfil</Text>
-                  {!profilePhotoUri ? <Text style={styles.docItemNeutral}>Toca aquí para subir un documento</Text> : <Text style={styles.docItemSuccess}>✓ Documento subido</Text>}
+                  <Text style={styles.docItemTitle}>{t('registration.profilePhotoTitle', 'Profile photo')}</Text>
+                  {!profilePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
               </TouchableOpacity>
@@ -653,14 +664,14 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('circulation')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>Tarjeta de Circulación Vigente</Text>
-                  {!circulationCardPhotoUri ? <Text style={styles.docItemNeutral}>Toca aquí para subir un documento</Text> : <Text style={styles.docItemSuccess}>✓ Documento subido</Text>}
+                  <Text style={styles.docItemTitle}>{t('registration.circulationCard', 'Valid vehicle registration card')}</Text>
+                  {!circulationCardPhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
               </TouchableOpacity>
               
               <Text style={styles.disclaimerText}>
-                Nota{'\n'}Los documentos que cargues se guardarán. Tus datos se manejarán según los términos del Aviso de Privacidad.
+                {t('registration.documentsDisclaimer', 'Note\nThe documents you upload will be saved. Your data will be handled according to the Privacy Notice terms.')}
               </Text>
             </View>
           )}
@@ -671,25 +682,25 @@ export default function DriverRegistrationScreen() {
       <View style={styles.bottomFixedWrap}>
         {step === 1 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep1Valid && styles.disabledBtn]} disabled={!isStep1Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep1Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
+            <Text style={[styles.mainBtnText, !isStep1Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
         
         {step === 2 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep2Valid && styles.disabledBtn]} disabled={!isStep2Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep2Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
+            <Text style={[styles.mainBtnText, !isStep2Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
         {step === 3 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep3Valid && styles.disabledBtn]} disabled={!isStep3Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
+            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
         {step === 4 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep4Valid && styles.disabledBtn]} disabled={!isStep4Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep4Valid && styles.disabledBtnText]}>Siguiente Paso</Text>
+            <Text style={[styles.mainBtnText, !isStep4Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
@@ -700,7 +711,7 @@ export default function DriverRegistrationScreen() {
             onPress={submitRegistration}
           >
             <Text style={[styles.mainBtnText, (!isStep5Valid || isSubmitting) && styles.disabledBtnText]}>
-              {isSubmitting ? 'Subiendo documentos...' : 'Finalizar Registro'}
+              {isSubmitting ? t('registration.uploadingDocuments', 'Uploading documents...') : t('registration.finishRegistration', 'Finish registration')}
             </Text>
           </TouchableOpacity>
         )}

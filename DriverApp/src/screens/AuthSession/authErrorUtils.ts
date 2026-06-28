@@ -1,3 +1,5 @@
+import i18n from '../../i18n';
+
 export const getAuthErrorParts = (err: unknown) => {
   if (typeof err === 'string') {
     return { message: err, name: '' };
@@ -11,7 +13,7 @@ export const getAuthErrorParts = (err: unknown) => {
 };
 
 export const translateAuthError = (err: unknown): string => {
-  if (!err) return 'Ha ocurrido un error inesperado.';
+  if (!err) return i18n.t('auth.errors.unexpected', 'An unexpected error occurred.');
 
   const { message, name } = getAuthErrorParts(err);
   const lowerMessage = message.toLowerCase();
@@ -25,7 +27,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('ya existe') ||
     lowerMessage.includes('registrado')
   ) {
-    return 'Este correo electronico ya esta registrado. Por favor, intenta iniciar sesion o recuperar tu contrasena.';
+    return i18n.t('auth.errors.cognitoEmailExists', 'This email is already registered. Please try signing in or recovering your password.');
   }
 
   if (
@@ -33,7 +35,7 @@ export const translateAuthError = (err: unknown): string => {
     (lowerMessage.includes('password') && lowerMessage.includes('validation')) ||
     (lowerMessage.includes('contrasena') && lowerMessage.includes('minimo'))
   ) {
-    return 'La contrasena debe tener al menos 8 caracteres.';
+    return i18n.t('auth.errors.cognitoInvalidPassword', 'Password must be at least 8 characters.');
   }
 
   if (
@@ -41,7 +43,7 @@ export const translateAuthError = (err: unknown): string => {
     (lowerMessage.includes('validation') && lowerMessage.includes('email')) ||
     (lowerMessage.includes('correo') && lowerMessage.includes('formato'))
   ) {
-    return 'El formato del correo electronico ingresado no es valido.';
+    return i18n.t('auth.errors.cognitoInvalidEmail', 'The email format is not valid.');
   }
 
   if (
@@ -51,7 +53,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('invalido') ||
     lowerMessage.includes('codigo incorrecto')
   ) {
-    return 'El codigo de verificacion es incorrecto. Por favor, verificalo.';
+    return i18n.t('auth.errors.cognitoCodeMismatch', 'The verification code is incorrect. Please check it.');
   }
 
   if (
@@ -59,7 +61,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('expired') ||
     lowerMessage.includes('expirado')
   ) {
-    return 'El codigo ha expirado. Por favor, solicita uno nuevo.';
+    return i18n.t('auth.errors.cognitoExpiredCode', 'The code has expired. Please request a new one.');
   }
 
   if (
@@ -67,7 +69,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('limit exceeded') ||
     lowerMessage.includes('excedido')
   ) {
-    return 'Se ha excedido el limite de intentos. Por favor, intenta de nuevo mas tarde.';
+    return i18n.t('auth.errors.cognitoLimitExceeded', 'Too many attempts. Please try again later.');
   }
 
   if (
@@ -75,7 +77,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('incorrect username or password') ||
     lowerMessage.includes('incorrectas')
   ) {
-    return 'Correo o contrasena incorrectos. Verifica tus credenciales.';
+    return i18n.t('auth.errors.cognitoNotAuthorized', 'Email or password is incorrect. Check your credentials.');
   }
 
   if (
@@ -83,7 +85,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('user does not exist') ||
     lowerMessage.includes('no se encontro')
   ) {
-    return 'No existe una cuenta registrada con este correo electronico.';
+    return i18n.t('auth.errors.cognitoUserNotFound', 'There is no account registered with this email.');
   }
 
   if (
@@ -91,7 +93,7 @@ export const translateAuthError = (err: unknown): string => {
     lowerMessage.includes('not confirmed') ||
     lowerMessage.includes('no verificado')
   ) {
-    return 'Tu cuenta aun no ha sido verificada. Te hemos enviado un codigo de confirmacion.';
+    return i18n.t('auth.errors.cognitoUserNotConfirmed', 'Your account has not been verified yet. We sent you a confirmation code.');
   }
 
   return message;

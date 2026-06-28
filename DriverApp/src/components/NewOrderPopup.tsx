@@ -90,8 +90,8 @@ export function NewOrderPopup({
   const riderLabel = useMemo(() => {
     if (driverName) return driverName;
     if (order.passengerUsername) return order.passengerUsername;
-    return 'Nuevo Pasajero';
-  }, [driverName, order.passengerUsername]);
+    return t('popup.riderFallback', 'New passenger');
+  }, [driverName, order.passengerUsername, t]);
 
   const borderColor = glowAnim.interpolate({
     inputRange: [0, 1],
@@ -104,14 +104,14 @@ export function NewOrderPopup({
       accessible={true}
       accessibilityRole="alert"
       accessibilityViewIsModal={true}
-      accessibilityLabel={`Nuevo viaje disponible de ${riderLabel}. Tarifa: ${formatMoney(fareTotal)}. Distancia al pasajero: ${formatNumber(distanceKm)} kilómetros, aproximadamente ${etaMin} minutos.`}
+      accessibilityLabel={t('popup.availableTripLabel', { rider: riderLabel, fare: formatMoney(fareTotal), distance: formatNumber(distanceKm), eta: etaMin })}
     >
 
       {/* HEADER: Tipo de viaje y Usuario */}
       <View style={styles.headerRow}>
         <View style={styles.typeBadge}>
           <Icon name="star-four-points" size={14} color="#1C1C1E" />
-          <Text style={styles.typeText}>{order.type || 'VIAJE DELUXE'}</Text>
+          <Text style={styles.typeText}>{order.type || t('popup.deluxeTrip', 'DELUXE TRIP')}</Text>
         </View>
         <Text style={styles.riderName} numberOfLines={1}>{riderLabel}</Text>
       </View>
@@ -124,7 +124,7 @@ export function NewOrderPopup({
           </View>
           <Text style={styles.infoText} numberOfLines={2}>
             <Text style={styles.infoBold}>({etaMin} min • {formatNumber(distanceKm)} km) </Text>
-            Recogida
+            {t('popup.pickupLabel', 'Pickup')}
           </Text>
         </View>
 
@@ -135,8 +135,8 @@ export function NewOrderPopup({
             <Icon name="arrow-down" size={12} color="#FFFFFF" />
           </View>
           <Text style={styles.infoText} numberOfLines={2}>
-            <Text style={styles.infoBold}>({order.distance ? formatNumber(order.distance) + ' km' : 'Destino'}) </Text>
-            Punto de entrega
+            <Text style={styles.infoBold}>({order.distance ? formatNumber(order.distance) + ' km' : t('popup.destinationFallback', 'Destination')}) </Text>
+            {t('popup.dropoffPoint', 'Drop-off point')}
           </Text>
         </View>
       </View>
@@ -148,8 +148,8 @@ export function NewOrderPopup({
           onPress={onDecline}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Rechazar viaje"
-          accessibilityHint="Descarta esta solicitud y espera el siguiente viaje disponible"
+          accessibilityLabel={t('popup.declineLabel', 'Decline trip')}
+          accessibilityHint={t('popup.declineHint', 'Dismiss this request and wait for the next available trip')}
         >
           <Icon name="close" size={26} color="#A0A0A0" accessible={false} />
         </TouchableOpacity>
@@ -159,11 +159,11 @@ export function NewOrderPopup({
           onPress={onAccept}
           activeOpacity={0.9}
           accessibilityRole="button"
-          accessibilityLabel={`Aceptar viaje, ${formatMoney(fareTotal)}`}
-          accessibilityHint="Acepta el viaje y comienza la navegación hacia el pasajero"
+          accessibilityLabel={t('popup.acceptLabel', { fare: formatMoney(fareTotal) })}
+          accessibilityHint={t('popup.acceptHint', 'Accept the trip and start navigation to the passenger')}
         >
           <Animated.View style={[styles.acceptProgress, { width: progressWidth }]} accessible={false} />
-          <Text style={styles.acceptBtnText} accessible={false}>Aceptar {formatMoney(fareTotal)}</Text>
+          <Text style={styles.acceptBtnText} accessible={false}>{t('popup.accept', { fare: formatMoney(fareTotal) })}</Text>
         </TouchableOpacity>
       </View>
 

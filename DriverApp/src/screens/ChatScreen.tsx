@@ -1,4 +1,5 @@
-import React, { useRef, useEffect } from 'react';
+﻿import React, { useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     View,
     Text,
@@ -31,6 +32,7 @@ const PAPER_SOFT = '#F8F6F0';
 const BORDER_GOLD = 'rgba(214,179,90,0.34)';
 
 export default function ChatScreen({ orderId, driver, onClose }: Props) {
+    const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const pulseAnim = useRef(new Animated.Value(1)).current;
 
@@ -118,10 +120,10 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                             onPress={() => handleRetry(item)}
                             activeOpacity={0.7}
                             accessibilityRole="button"
-                            accessibilityLabel="Reintentar envío de mensaje fallido"
+                            accessibilityLabel={t('chat.retrySendLabel', 'Retry failed message send')}
                         >
                             <Icon name="refresh-outline" size={12} color="#FF3B30" />
-                            <Text style={styles.retryBtnText}>Reintentar</Text>
+                            <Text style={styles.retryBtnText}>{t('chat.retry', 'Retry')}</Text>
                         </TouchableOpacity>
                     )}
                 </View>
@@ -161,10 +163,10 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
 
                     <View style={styles.headerTextBlock}>
                         <Text style={styles.headerTitle} numberOfLines={1}>
-                            {isSupport ? 'Soporte GO DELUXE' : 'Chat del Viaje'}
+                            {isSupport ? t('chat.supportTitle', 'GO DELUXE Support') : t('chat.tripChat', 'Trip Chat')}
                         </Text>
                         <Text style={styles.headerSubtitle}>
-                            {isSupport ? '● Soporte 24/7' : '● En línea'}
+                            {'• '}{isSupport ? t('chat.supportOnline', 'Support 24/7') : t('chat.online', 'Online')}
                         </Text>
                     </View>
                 </View>
@@ -177,14 +179,14 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
             {/* ─── Encrypted banner ───────────────────────── */}
             <View style={styles.encryptedBar}>
                 <Icon name="lock-closed" size={9} color={GOLD} />
-                <Text style={styles.encryptedBarText}>Cifrado AES-256 extremo a extremo</Text>
+                <Text style={styles.encryptedBarText}>{t('chat.encryption', 'AES-256 END-TO-END ENCRYPTED')}</Text>
             </View>
 
             {/* ─── Messages ───────────────────────────────── */}
             {isLoading ? (
                 <View style={styles.loadingWrap}>
                     <ActivityIndicator size="small" color={GOLD} />
-                    <Text style={styles.loadingText}>Cargando mensajes...</Text>
+                    <Text style={styles.loadingText}>{t('chat.loading', 'Loading messages...')}</Text>
                 </View>
             ) : (
                 <FlatList
@@ -207,12 +209,12 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                             <View style={styles.emptyIconBg}>
                                 <Icon name="chatbubbles" size={34} color={GOLD} />
                             </View>
-                            <Text style={styles.emptyTitle}>Sin mensajes aún</Text>
+                            <Text style={styles.emptyTitle}>{t('chat.noMessages', 'No messages yet')}</Text>
                             <Text style={styles.emptySubtitle}>
-                                Todos los mensajes están cifrados de extremo a extremo.{'\n'}
+                                {t('chat.encryptedMessages', 'All messages are end-to-end encrypted.')}{'\n'}
                                 {isSupport
-                                    ? 'Solo tú y el equipo de soporte pueden leerlos.'
-                                    : 'Solo tú y el pasajero pueden leerlos.'}
+                                    ? t('chat.supportOnly', 'Only you and the support team can read them.')
+                                    : t('chat.passengerOnly', 'Only you and the passenger can read them.')}
                             </Text>
                         </View>
                     }
@@ -230,14 +232,14 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                             style={styles.input}
                             value={inputText}
                             onChangeText={setInputText}
-                            placeholder="Escribe un mensaje..."
+                            placeholder={t('chat.typeMessage', 'Type a message...')}
                             placeholderTextColor="#9A9383"
                             multiline
                             maxLength={500}
                             returnKeyType="send"
                             onSubmitEditing={handleSend}
                             blurOnSubmit={false}
-                            accessibilityLabel="Campo de mensaje"
+                            accessibilityLabel={t('chat.inputLabel', 'Message field')}
                         />
                     </View>
                     <TouchableOpacity
@@ -246,7 +248,7 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                         activeOpacity={0.75}
                         disabled={!inputText.trim() || isSending}
                         accessibilityRole="button"
-                        accessibilityLabel="Enviar mensaje"
+                        accessibilityLabel={t('chat.sendLabel', 'Send message')}
                     >
                         {isSending ? (
                             <ActivityIndicator size="small" color="#11100D" />

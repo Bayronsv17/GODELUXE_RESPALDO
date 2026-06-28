@@ -1,6 +1,7 @@
 import React from 'react';
 import { Animated, Image, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useTranslation } from 'react-i18next';
 import { C } from '../../theme/colors';
 import { AuthAlertModal } from './components/AuthAlertModal';
 import { ErrorBanner } from './components/ErrorBanner';
@@ -14,6 +15,7 @@ import { RegisterPasswordStep } from './steps/RegisterPasswordStep';
 import { styles } from './styles';
 
 export default function AuthSessionScreen() {
+  const { t } = useTranslation();
   const flow = useAuthSessionFlow();
   const errorNode = <ErrorBanner message={flow.error} />;
 
@@ -109,7 +111,7 @@ export default function AuthSessionScreen() {
 
         {flow.view === 'register_email' && (
           <TouchableOpacity onPress={() => flow.gotoView('login')}>
-            <Text style={styles.tertiaryText}>Inicia Sesion</Text>
+            <Text style={styles.tertiaryText}>{t('auth.signIn', 'Sign in')}</Text>
           </TouchableOpacity>
         )}
       </View>

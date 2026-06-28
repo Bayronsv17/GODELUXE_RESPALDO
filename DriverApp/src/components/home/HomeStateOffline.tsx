@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { useOrderStore } from '../../store/useOrderStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import AntDesign from 'react-native-vector-icons/AntDesign';
@@ -27,6 +28,7 @@ const COLLAPSED_OFFSET = 170;
 const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
 
 export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpenMenu, loading }) => {
+  const { t } = useTranslation();
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const insets = useSafeAreaInsets();
 
@@ -106,8 +108,8 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
             <View style={styles.darkCardHeaderRow}>
               <Text style={styles.darkCardBrand}>GO DELUXE</Text>
             </View>
-            <Text style={styles.darkCardTitle}>Estás desconectado</Text>
-            <Text style={styles.darkCardSub}>Actívate para comenzar a recibir viajes</Text>
+            <Text style={styles.darkCardTitle}>{t('offline.title', 'Estás desconectado')}</Text>
+            <Text style={styles.darkCardSub}>{t('offline.subtitle', 'Actívate para comenzar a recibir viajes')}</Text>
           </View>
         </View>
 
@@ -117,17 +119,17 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
           <View style={styles.statStrip}>
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>${totalEarnings.toFixed(2)}</Text>
-              <Text style={styles.statStripLabel}>GANANCIAS</Text>
+              <Text style={styles.statStripLabel}>{t('online.earnings', 'GANANCIAS')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>{totalTrips}</Text>
-              <Text style={styles.statStripLabel}>VIAJES</Text>
+              <Text style={styles.statStripLabel}>{t('online.trips', 'VIAJES')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>{totalHours}h</Text>
-              <Text style={styles.statStripLabel}>EN TURNO</Text>
+              <Text style={styles.statStripLabel}>{t('online.onShift', 'EN TURNO')}</Text>
             </View>
           </View>
 
@@ -141,7 +143,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
             {loading ? (
               <ActivityIndicator color="#ffffff" size="small" />
             ) : (
-              <Text style={styles.buttonText}>INICIAR TURNO</Text>
+              <Text style={styles.buttonText}>{t('offline.startShift', 'INICIAR TURNO')}</Text>
             )}
           </TouchableOpacity>
         </View>

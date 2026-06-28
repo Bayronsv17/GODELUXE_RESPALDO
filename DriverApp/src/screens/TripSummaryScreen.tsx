@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     View,
     Text,
@@ -16,6 +17,7 @@ import { T } from '../theme/typography';
 import { C } from '../theme/colors';
 import { Order } from '../types';
 import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { getAppLocale } from '../i18n';
 
 interface Props {
     order: Order;
@@ -26,6 +28,7 @@ interface Props {
 }
 
 export default function TripSummaryScreen({ order, fareTotal, distanceKm, durationMin, onContinue }: Props) {
+    const { t } = useTranslation();
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
 
@@ -44,6 +47,9 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
 
     const normalizedType = normalizeServiceType(order.type) ?? 'Go Taxi';
     const tierData = TIER_MOCK_DATA[normalizedType];
+    const locale = getAppLocale();
+    const formatCurrency = (value: number) =>
+        `$${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     const hasLocation = order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude;
     const mapRegion = hasLocation ? {
@@ -106,21 +112,21 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     <View style={styles.headerRow}>
                         <View style={styles.statusPill}>
                             <Icon name="checkmark-circle" size={16} color="#059669" />
-                            <Text style={styles.statusText}>Completado</Text>
+                            <Text style={styles.statusText}>{t('summary.completed', 'Completed')}</Text>
                         </View>
                         <Text style={styles.dateText}>
-                            {order.createdAt ? new Date(order.createdAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Hoy'}
+                            {order.createdAt ? new Date(order.createdAt).toLocaleDateString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : t('summary.today', 'Today')}
                         </Text>
                     </View>
 
                     {/* Fare card */}
                     <View style={styles.fareSection}>
-                        <Text style={styles.fareLabel}>Tus ganancias</Text>
-                        <Text style={styles.fareAmount}>${fareTotal.toFixed(2)}</Text>
+                        <Text style={styles.fareLabel}>{t('summary.yourEarnings', 'Your earnings')}</Text>
+                        <Text style={styles.fareAmount}>{formatCurrency(fareTotal)}</Text>
                         {tip > 0 && (
                             <View style={styles.tipBadge}>
                                 <Icon name="star" size={14} color="#D4AF37" />
-                                <Text style={styles.tipText}>+ ${tip.toFixed(2)} de propina</Text>
+                                <Text style={styles.tipText}>{t('summary.tip', '+ ${{amount}} tip', { amount: tip.toFixed(2) })}</Text>
                             </View>
                         )}
                     </View>
@@ -134,50 +140,50 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                                 <Icon name="navigate-outline" size={20} color="#64748B" />
                             </View>
                             <Text style={styles.statValue}>{distanceKm.toFixed(1)} km</Text>
-                            <Text style={styles.statLabel}>Distancia</Text>
+                            <Text style={styles.statLabel}>{t('summary.distance', 'Distance')}</Text>
                         </View>
                         <View style={styles.statItem}>
                             <View style={styles.statIconWrap}>
                                 <Icon name="time-outline" size={20} color="#64748B" />
                             </View>
                             <Text style={styles.statValue}>{Math.round(durationMin)} min</Text>
-                            <Text style={styles.statLabel}>Duración</Text>
+                            <Text style={styles.statLabel}>{t('summary.duration', 'Duration')}</Text>
                         </View>
                         <View style={styles.statItem}>
                             <View style={styles.statIconWrap}>
                                 <Icon name={tierData.icon || 'car-outline'} size={20} color="#64748B" />
                             </View>
                             <Text style={styles.statValue}>{tierData.label}</Text>
-                            <Text style={styles.statLabel}>Servicio</Text>
+                            <Text style={styles.statLabel}>{t('summary.service', 'Service')}</Text>
                         </View>
                     </View>
 
                     {/* Breakdown */}
                     <View style={styles.breakdown}>
                         <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Tarifa base</Text>
-                            <Text style={styles.breakdownValue}>${base.toFixed(2)}</Text>
+                            <Text style={styles.breakdownLabel}>{t('summary.baseFare', 'Base fare')}</Text>
+                            <Text style={styles.breakdownValue}>{formatCurrency(base)}</Text>
                         </View>
                         {multiplier !== 1 && (
                             <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>Multiplicador dinámico</Text>
+                                <Text style={styles.breakdownLabel}>{t('summary.multiplier', 'Dynamic multiplier')}</Text>
                                 <Text style={[styles.breakdownValue, { color: '#0F172A' }]}>x{multiplier}</Text>
                             </View>
                         )}
                         <View style={styles.breakdownRow}>
-                            <Text style={styles.breakdownLabel}>Tarifa de viaje</Text>
-                            <Text style={styles.breakdownValue}>${tripFare.toFixed(2)}</Text>
+                            <Text style={styles.breakdownLabel}>{t('summary.tripFare', 'Trip fare')}</Text>
+                            <Text style={styles.breakdownValue}>{formatCurrency(tripFare)}</Text>
                         </View>
                         {adjustment !== 0 && (
                             <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>Ajustes y bonos</Text>
-                                <Text style={styles.breakdownValue}>${adjustment.toFixed(2)}</Text>
+                                <Text style={styles.breakdownLabel}>{t('summary.adjustments', 'Adjustments and bonuses')}</Text>
+                                <Text style={styles.breakdownValue}>{formatCurrency(adjustment)}</Text>
                             </View>
                         )}
                         {tip > 0 && (
                             <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>Propina de pasajero</Text>
-                                <Text style={[styles.breakdownValue, { color: '#059669' }]}>+ ${tip.toFixed(2)}</Text>
+                                <Text style={styles.breakdownLabel}>{t('summary.passengerTip', 'Passenger tip')}</Text>
+                                <Text style={[styles.breakdownValue, { color: '#059669' }]}>+ {formatCurrency(tip)}</Text>
                             </View>
                         )}
                     </View>
@@ -190,7 +196,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                                     <Icon name="person" size={18} color="#FFFFFF" />
                                 </View>
                                 <View>
-                                    <Text style={styles.ratingReceivedLabel}>Calificación del pasajero</Text>
+                                    <Text style={styles.ratingReceivedLabel}>{t('summary.passengerRating', 'Passenger rating')}</Text>
                                     <View style={styles.starsRow}>
                                         {[1, 2, 3, 4, 5].map(i => (
                                             <Icon
@@ -210,13 +216,13 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     ) : (
                         <View style={styles.ratingPendingCard}>
                             <Icon name="time" size={18} color="#94A3B8" />
-                            <Text style={styles.ratingPendingText}>Pendiente de calificación</Text>
+                            <Text style={styles.ratingPendingText}>{t('summary.pendingRating', 'Rating pending')}</Text>
                         </View>
                     )}
 
                     {/* CTA */}
                     <TouchableOpacity style={styles.btn} onPress={onContinue} activeOpacity={0.85}>
-                        <Text style={styles.btnText}>Cerrar resumen</Text>
+                        <Text style={styles.btnText}>{t('summary.closeSummary', 'Close summary')}</Text>
                     </TouchableOpacity>
 
                 </Animated.View>

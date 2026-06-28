@@ -9,6 +9,7 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { DriverRouteId } from '../hooks/useDriverNavigationState';
@@ -88,6 +89,7 @@ function DrawerMenuComponent({
   onNavigate,
   onSignOut,
 }: Props) {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const carId = useDriverStore((s) => s.carId ?? s.car?.id ?? null);
   const translateX = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
@@ -112,18 +114,17 @@ function DrawerMenuComponent({
   }, [isOpen, overlayOpacity, translateX]);
 
   const menuItems: MenuItem[] = [
-    { id: 'home', iconName: 'home-outline', label: 'Inicio' },
-    { id: 'wallet', iconName: 'wallet-outline', label: 'Mi Billetera', guarded: true },
-    { id: 'analytics', iconName: 'stats-chart-outline', label: 'Mi Rendimiento', guarded: true },
-    { id: 'inbox', iconName: 'mail-outline', label: 'Inbox', guarded: true },
-    { id: 'account', iconName: 'person-outline', label: 'Mi Perfil', guarded: true },
-    { id: 'earnings', iconName: 'car-outline', label: 'Historial', guarded: true },
-    { id: 'support', iconName: 'headset-outline', label: 'Soporte' },
+    { id: 'home', iconName: 'home-outline', label: t('drawer.home', 'Home') },
+    { id: 'wallet', iconName: 'wallet-outline', label: t('drawer.wallet', 'My Wallet'), guarded: true },
+    { id: 'analytics', iconName: 'stats-chart-outline', label: t('drawer.performance', 'My Performance'), guarded: true },
+    { id: 'inbox', iconName: 'mail-outline', label: t('drawer.inbox', 'Inbox'), guarded: true },
+    { id: 'account', iconName: 'person-outline', label: t('drawer.profile', 'My Profile'), guarded: true },
+    { id: 'support', iconName: 'headset-outline', label: t('drawer.support', 'Support') },
   ];
 
   const handleNavigate = (item: MenuItem) => {
     if (item.guarded && hasActiveOrder) {
-      Alert.alert('Viaje activo', 'No puedes salir de la pantalla de inicio mientras estas en un viaje.');
+      Alert.alert(t('drawer.activeTripTitle', 'Active trip'), t('drawer.activeTripMessage', 'You cannot leave the home screen while you are on a trip.'));
       return;
     }
     onNavigate(item.id);
@@ -174,7 +175,7 @@ function DrawerMenuComponent({
 
             <View style={styles.experienceCard}>
               <View style={styles.experienceHeaderRow}>
-                <Text style={styles.experienceEyebrow}>Tu experiencia</Text>
+                <Text style={styles.experienceEyebrow}>{t('drawer.experience', 'YOUR EXPERIENCE')}</Text>
                 {!stats && !hasError ? (
                   <ActivityIndicator size="small" color="#1C1C1E" />
                 ) : (
@@ -193,16 +194,12 @@ function DrawerMenuComponent({
                 ))}
               </View>
               <Text style={[styles.experienceSubtitle, hasError && styles.errorText]}>
-                {hasError ? 'Sin datos disponibles' : `Basado en ${stats?.ratedTrips ?? '--'} viajes calificados`}
+                {hasError ? t('drawer.noData', 'No data available') : t('drawer.basedOnTrips', 'Based on {{count}} rated trips', { count: Number(stats?.ratedTrips ?? 0) })}
               </Text>
               <View style={styles.experienceStatsRow}>
                 <View style={styles.experienceStatChip}>
                   <Text style={styles.experienceStatValue}>{stats?.completed ?? '--'}</Text>
-                  <Text style={styles.experienceStatLabel}>finalizados</Text>
-                </View>
-                <View style={styles.experienceStatChip}>
-                  <Text style={styles.experienceStatValue}>{stats?.totalHistory ?? '--'}</Text>
-                  <Text style={styles.experienceStatLabel}>en historial</Text>
+                  <Text style={styles.experienceStatLabel}>{t('drawer.completed', 'completed')}</Text>
                 </View>
               </View>
             </View>
@@ -236,7 +233,7 @@ function DrawerMenuComponent({
               style={styles.logoutButton}
               onPress={() => {
                 if (hasActiveOrder) {
-                  Alert.alert('Viaje activo', 'No puedes cerrar sesion mientras estas en un viaje activo.');
+                  Alert.alert(t('drawer.activeTripTitle', 'Active trip'), t('drawer.activeTripLogoutMessage', 'You cannot sign out while you are on a trip.'));
                   return;
                 }
                 onSignOut();
@@ -246,7 +243,7 @@ function DrawerMenuComponent({
               <View style={styles.logoutIcon}>
                 <Icon name="log-out-outline" size={22} color="#FF3B30" />
               </View>
-              <Text style={styles.logoutLabel}>Cerrar sesion</Text>
+              <Text style={styles.logoutLabel}>{t('drawer.logout', 'Sign out')}</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>

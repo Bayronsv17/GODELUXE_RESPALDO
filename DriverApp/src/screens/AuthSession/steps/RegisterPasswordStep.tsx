@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { C } from '../../../theme/colors';
 import { styles } from '../styles';
@@ -23,14 +24,15 @@ export function RegisterPasswordStep({
   onTogglePassword,
   onRegister,
 }: RegisterPasswordStepProps) {
+  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.wizardTitle}>Crea tu Contraseña</Text>
+      <Text style={styles.wizardTitle}>{t('auth.createPassword', 'Create your password')}</Text>
 
       <View style={styles.passwordRow}>
         <TextInput
           style={[styles.wizardLargeInput, { flex: 1, borderBottomWidth: 0, marginBottom: 0 }]}
-          placeholder="Contraseña"
+          placeholder={t('auth.password', 'Password')}
           placeholderTextColor={C.textMuted}
           value={password}
           onChangeText={onPasswordChange}
@@ -43,7 +45,7 @@ export function RegisterPasswordStep({
       </View>
       <View style={styles.cleanDivider} />
 
-      <Text style={styles.helperText}>Debe contener al menos 8 caracteres.</Text>
+      <Text style={styles.helperText}>{t('auth.passwordHelper', 'Must contain at least 8 characters.')}</Text>
 
       <View style={styles.spacer} />
       {errorNode}
@@ -53,7 +55,7 @@ export function RegisterPasswordStep({
         onPress={onRegister}
         disabled={!password || loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Siguiente</Text>}
+        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('registration.next', 'Next')}</Text>}
       </TouchableOpacity>
     </>
   );

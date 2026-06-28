@@ -1,9 +1,10 @@
-import React, { useRef, useState, useEffect } from 'react';
+﻿import React, { useRef, useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Animated, PanResponder, Modal, Easing } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOrderStore } from '../../store/useOrderStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
+import { useTranslation } from 'react-i18next';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
@@ -14,17 +15,7 @@ interface Props {
   onTriggerSOS?: () => void;
 }
 
-// Frases cercanas, naturales y motivacionales para nuestros conductores
-const VIP_PHRASES = [
-  "¡Venga, a sumar buenas ganancias hoy!",
-  "Ponte cómodo y disfruta el camino",
-  "La ciudad está activa, ¡vamos con todo!",
-  "Buscando el mejor viaje para ti...",
-  "Ojos en el camino, mente en tus metas",
-  "Que sea un turno excelente y muy seguro",
-  "Listo para mover a la ciudad, ¡mucho éxito!",
-  "Esperando al pasajero ideal...",
-];
+
 
 // Cuánto se mueve el card hacia abajo cuando está colapsado (oculta estadísticas y botón)
 const COLLAPSED_OFFSET = 170;
@@ -189,23 +180,23 @@ const SearchStatusCard: React.FC<{ quote: string }> = ({ quote }) => {
           <Text style={styles.darkCardBrand}>GO DELUXE</Text>
         </View>
         <View style={styles.searchTitleRow}>
-          <Text style={styles.darkCardTitle}>Buscando viajes...</Text>
+          <Text style={styles.darkCardTitle}>{quote}</Text>
           <ActivityIndicator color="#F6D365" size="small" style={styles.searchSpinner} />
         </View>
-        <Text style={styles.darkCardSub}>{quote}</Text>
       </View>
     </View>
   );
 };
 
 export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS }) => {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const authUser = useAuthStore(state => state.authUser);
   const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
 
-  const quote = useRef(VIP_PHRASES[Math.floor(Math.random() * VIP_PHRASES.length)]).current;
+  const quote = t('online.searchingTrips', 'Buscando viajes...');
 
   const translateY = useRef(new Animated.Value(0)).current;
   const isCollapsed = useRef(false);
@@ -344,7 +335,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         onPress={openSafetyModal}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="Centro de seguridad"
+        accessibilityLabel={t('online.safetyCenter', 'Safety center')}
       >
         <Icon name="shield-checkmark" size={22} color="#111111" />
         {unreadSupportCount > 0 && (
@@ -363,7 +354,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         ]}
       >
 
-        {/* Área de cabecera arrastrable / clicable (Handle + Buscando viajes) */}
+        {/* Área de cabecera arrastrable / clicable (Handle + Buscando {t('online.trips', 'VIAJES')}) */}
         <View style={styles.headerPressArea} {...panResponder.panHandlers}>
           <View style={styles.handleContainer}>
             <View style={styles.handle} />
@@ -379,17 +370,17 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
           <View style={styles.statStrip}>
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>${totalEarnings.toFixed(2)}</Text>
-              <Text style={styles.statStripLabel}>GANANCIAS</Text>
+              <Text style={styles.statStripLabel}>{t('online.earnings', 'GANANCIAS')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>{totalTrips}</Text>
-              <Text style={styles.statStripLabel}>VIAJES</Text>
+              <Text style={styles.statStripLabel}>{t('online.trips', 'VIAJES')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
               <Text style={styles.statStripValue}>{totalHours}h</Text>
-              <Text style={styles.statStripLabel}>EN TURNO</Text>
+              <Text style={styles.statStripLabel}>{t('online.onShift', 'EN TURNO')}</Text>
             </View>
           </View>
 
@@ -402,13 +393,13 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             {loading ? (
               <ActivityIndicator color="#ffffff" size="small" />
             ) : (
-              <Text style={styles.buttonText}>FINALIZAR TURNO</Text>
+              <Text style={styles.buttonText}>{t('online.endShift', 'FINALIZAR TURNO')}</Text>
             )}
           </TouchableOpacity>
         </View>
       </Animated.View>
 
-      {/* MODAL CENTRO DE SEGURIDAD */}
+      {/* MODAL {t('online.safetyCenter', 'Centro de Seguridad')} */}
       <Modal
         visible={showSafetyModal}
         transparent={true}
@@ -424,10 +415,10 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                   <Icon name="shield-checkmark" size={24} color="#FFFFFF" />
                 </View>
                 <View>
-                  <Text style={styles.modalTitle}>Centro de Seguridad</Text>
+                  <Text style={styles.modalTitle}>{t('online.safetyCenter', 'Centro de Seguridad')}</Text>
                   <View style={styles.modalBadge}>
                     <View style={styles.activeDot} />
-                    <Text style={styles.modalBadgeText}>SISTEMA DE ASISTENCIA VIP</Text>
+                    <Text style={styles.modalBadgeText}>{t('online.vipSystem', 'SISTEMA DE ASISTENCIA VIP')}</Text>
                   </View>
                 </View>
               </View>
@@ -437,7 +428,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             </View>
 
             <Text style={styles.modalSubtitle}>
-              Herramientas de protección activa para tu tranquilidad en cada viaje.
+              {t('online.safetyTools', 'Herramientas de protección activa para tu tranquilidad en cada viaje.')}
             </Text>
 
             {/* Opciones de Seguridad */}
@@ -452,13 +443,13 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                   <Icon name="call" size={22} color="#ffffff" />
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Activar SOS 911</Text>
-                  <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
+                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>{t('online.activateSOS', 'Activar SOS 911')}</Text>
+                  <Text style={styles.optionDescription}>{t('online.sosDesc', 'Asistencia policial y médica inmediata')}</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#e11d48" />
               </TouchableOpacity>
 
-              {/* 2. Soporte GO DELUXE 24/7 */}
+              {/* 2. {t('online.support', 'Soporte GO DELUXE 24/7')} */}
               <TouchableOpacity
                 style={styles.safetyOptionCard}
                 onPress={() => {
@@ -476,8 +467,8 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                   )}
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
-                  <Text style={styles.optionDescription}>Línea prioritaria para incidentes de plataforma</Text>
+                  <Text style={styles.optionTitle}>{t('online.support', 'Soporte GO DELUXE 24/7')}</Text>
+                  <Text style={styles.optionDescription}>{t('online.supportDesc', 'Línea prioritaria para incidentes de plataforma')}</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#0f172a" />
               </TouchableOpacity>
@@ -505,9 +496,9 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             </View>
 
             {/* Texto */}
-            <Text style={styles.sosTitle}>¿Activar SOS 911?</Text>
+            <Text style={styles.sosTitle}>¿{t('online.activateSOS', 'Activar SOS 911')}?</Text>
             <Text style={styles.sosSubtitle}>
-              Esto alertará a servicios de emergencia.{`\n`}Úsalo solo en situaciones reales de peligro.
+              {t('online.sosConfirmMessage', 'This will alert emergency services.\nUse it only in real danger situations.')}
             </Text>
 
             {/* Divider */}
@@ -520,7 +511,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                 onPress={closeSOSConfirm}
                 activeOpacity={0.8}
               >
-                <Text style={styles.sosBtnCancelText}>Cancelar</Text>
+                <Text style={styles.sosBtnCancelText}>{t('online.cancel', 'Cancelar')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.sosBtnActivate}
@@ -532,7 +523,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                 activeOpacity={0.85}
               >
                 <Icon name="call" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.sosBtnActivateText}>ACTIVAR</Text>
+                <Text style={styles.sosBtnActivateText}>{t('online.activate', 'ACTIVAR')}</Text>
               </TouchableOpacity>
             </View>
           </Animated.View>

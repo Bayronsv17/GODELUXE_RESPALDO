@@ -7,10 +7,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useTranslation } from 'react-i18next';
 
 const BANNER_HEIGHT = 38;
 
 export function OfflineBanner() {
+  const { t } = useTranslation();
   const [isOffline, setIsOffline] = useState(false);
   const [wasOffline, setWasOffline] = useState(false); // para mostrar "Reconectado"
   const slideAnim = useRef(new Animated.Value(-BANNER_HEIGHT)).current;
@@ -57,7 +59,7 @@ export function OfflineBanner() {
       ]}
       accessibilityLiveRegion="polite"
       accessibilityRole="alert"
-      accessibilityLabel={isReconnected ? 'Conexión restaurada' : 'Sin conexión a internet'}
+      accessibilityLabel={isReconnected ? t('offlineBanner.restored', 'Connection restored') : t('offlineBanner.offline', 'No internet connection')}
     >
       <Icon
         name={isReconnected ? 'wifi-check' : 'wifi-off'}
@@ -66,7 +68,7 @@ export function OfflineBanner() {
         importantForAccessibility="no"
       />
       <Text style={styles.bannerText}>
-        {isReconnected ? 'Conexión restaurada' : 'Sin conexión — reconectando...'}
+        {isReconnected ? t('offlineBanner.restored', 'Connection restored') : t('offlineBanner.reconnecting', 'No connection - reconnecting...')}
       </Text>
     </Animated.View>
   );

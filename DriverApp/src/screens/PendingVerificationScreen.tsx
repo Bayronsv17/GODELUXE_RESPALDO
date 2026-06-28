@@ -14,6 +14,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { fetchProviderStatus, fetchFullProviderAccount } from '../services/providerOnboardingService';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
+import { useTranslation } from 'react-i18next';
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
+    const { t } = useTranslation();
     const { authUser } = useAuthStore();
     const { driverAccount, setDriverAccount } = useDriverStore();
     const [checking, setChecking] = useState(false);
@@ -94,15 +96,15 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                         <Icon name="shield-search" size={70} color="#1C1C1E" />
                     </Animated.View>
                     
-                    <Text style={styles.title}>Validando Documentos</Text>
+                    <Text style={styles.title}>{t('pending.title', 'Validating documents')}</Text>
                     <Text style={styles.message}>
-                        Hemos recibido tu información. Nuestro equipo está revisando tus documentos para asegurar la calidad de <Text style={{fontWeight: '700'}}>GODELUXE</Text>.
+                        {t('pending.message', 'We received your information. Our team is reviewing your documents to protect GO DELUXE quality.')}
                     </Text>
                     
                     <View style={styles.divider} />
                     
                     <Text style={styles.subMessage}>
-                        Te notificaremos en cuanto tu cuenta sea aprobada para comenzar a generar ganancias.
+                        {t('pending.subMessage', 'We will notify you as soon as your account is approved so you can start earning.')}
                     </Text>
                 </View>
 
@@ -116,14 +118,14 @@ export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
                     ) : (
                         <>
                             <Icon name="refresh" size={20} color="#FFF" style={{ marginRight: 8 }} />
-                            <Text style={styles.refreshBtnText}>Verificar estado ahora</Text>
+                            <Text style={styles.refreshBtnText}>{t('pending.refresh', 'Check status now')}</Text>
                         </>
                     )}
                 </TouchableOpacity>
             </View>
 
             <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
-                <Text style={styles.signOutBtnText}>Cerrar sesión</Text>
+                <Text style={styles.signOutBtnText}>{t('pending.signOut', 'Sign out')}</Text>
             </TouchableOpacity>
 
         </SafeAreaView>

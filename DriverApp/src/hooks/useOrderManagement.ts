@@ -1,5 +1,6 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
 import { Alert } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import {
     updateDriverCar,
@@ -153,6 +154,7 @@ interface UseOrderManagementProps {
 }
 
 export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTier, travelInfoDistance, clearTravelInfo, driverLocation, driverId }: UseOrderManagementProps) {
+    const { t } = useTranslation();
     const {
         driverStatus,
         setDriverStatus,
@@ -550,8 +552,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
         if (activeOrder) {
             Alert.alert(
-                'Viaje activo',
-                'No puedes cambiar tu disponibilidad ni desconectarte mientras tienes un viaje activo.'
+                t('orderAlerts.activeTripTitle', 'Active trip'),
+                t('orderAlerts.activeTripAvailability', 'You cannot change availability or disconnect while you have an active trip.')
             );
             return;
         }
@@ -597,8 +599,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         if (!currentCar) {
             const reason = describeAppSyncError(carRecoveryError, 'driverId no disponible');
             Alert.alert(
-                'Error de perfil',
-                `No pudimos encontrar ni crear un perfil para tu vehículo. Motivo: ${reason}`
+                t('orderAlerts.profileErrorTitle', 'Profile error'),
+                t('orderAlerts.profileErrorMessage', { reason })
             );
             return;
         }
@@ -607,8 +609,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         const driverAccount = useDriverStore.getState().driverAccount;
         if (nextActive && driverAccount?.isBlocked) {
             Alert.alert(
-                'Cuenta restringida',
-                'Regulariza tu balance pendiente para volver a recibir viajes.'
+                t('orderAlerts.restrictedTitle', 'Restricted account'),
+                t('orderAlerts.restrictedBalance', 'Settle your pending balance to receive trips again.')
             );
             return;
         }
@@ -649,7 +651,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setCar(previousCar);
             setDriverStatus(previousStatus);
             if (!nextActive) stopGpsTimer();
-            Alert.alert('Error de conexión', 'No pudimos actualizar tu estado de disponibilidad en tiempo real. Verifica tu conexión a internet e inténtalo de nuevo.');
+            Alert.alert(t('orderAlerts.availabilityErrorTitle', 'Connection error'), t('orderAlerts.availabilityErrorMessage', 'We could not update your availability in real time. Check your internet connection and try again.'));
         } finally {
             setIsTogglingAvailability(false);
         }
@@ -723,15 +725,15 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             if (isTaken) {
                 setOrdersQueue(ordersQueue.filter((o) => o.id !== selectedOrder.id));
                 Alert.alert(
-                    'Viaje no disponible',
-                    'Lo sentimos, este viaje ya fue aceptado por otro conductor o fue cancelado.'
+                    t('orderAlerts.unavailableTitle', 'Trip unavailable'),
+                    t('orderAlerts.unavailableMessage', 'Sorry, this trip was already accepted by another driver or was canceled.')
                 );
             } else {
                 const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
                     isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
-                    ? 'No pudimos confirmar la aceptación del viaje con el servidor. El cliente todavía no ve este cambio. Revisa tu conexión e inténtalo de nuevo.'
-                    : 'Ocurrió un error al aceptar el viaje. Inténtalo nuevamente.';
-                Alert.alert('No se pudo aceptar el viaje', message);
+                    ? t('orderAlerts.acceptSyncError', 'We could not confirm trip acceptance with the server. The client does not see this change yet. Check your connection and try again.')
+                    : t('orderAlerts.acceptErrorFallback', 'An error occurred while accepting the trip. Try again.');
+                Alert.alert(t('orderAlerts.acceptErrorTitle', 'Could not accept trip'), message);
             }
         } finally {
             isAcceptingRef.current = false;
@@ -825,8 +827,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setActiveOrder(previousOrder);
             setDriverStatus(previousStatus);
             Alert.alert(
-                'No se pudo actualizar el viaje',
-                'No logramos confirmar con el servidor que ya llegaste. El pasajero aún no verá ese cambio.'
+                t('orderAlerts.updateTripTitle', 'Could not update trip'),
+                t('orderAlerts.arrivedErrorMessage', 'We could not confirm with the server that you arrived. The passenger will not see that change yet.')
             );
         }
     };
@@ -878,8 +880,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             setActiveOrder(previousOrder);
             setDriverStatus(previousStatus);
             Alert.alert(
-                'No se pudo iniciar el viaje',
-                'No logramos confirmar con el servidor que el viaje comenzó. El pasajero aún no verá ese cambio.'
+                t('orderAlerts.startErrorTitle', 'Could not start trip'),
+                t('orderAlerts.startErrorMessage', 'We could not confirm with the server that the trip started. The passenger will not see that change yet.')
             );
         }
     };
@@ -1007,13 +1009,13 @@ try {
                                 let finalPaymentStatus = 'FAILED_CAPTURE';
                                 if (result.success) {
                                     finalPaymentStatus = 'SUCCEEDED';
-                                    // Registrar balance semanal. El depósito se procesa por job semanal.
+                                    // Registrar balance semanal. El depï¿½sito se procesa por job semanal.
                                     fetchAuthSession().then(session => {
                                         const driverToken = session.tokens?.idToken?.toString();
                                         if (driverToken) {
                                             settleWalletTrip(driverToken, completedId).then(settlement => {
                                                 if (settlement.isBlocked) {
-                                                    Alert.alert('Cuenta restringida', 'Tu balance superó el límite permitido. Regulariza tu cuenta para volver a recibir viajes.');
+                                                    Alert.alert(t('orderAlerts.restrictedTitle', 'Restricted account'), t('orderAlerts.pendingBalanceMessage', 'Your account exceeded the allowed cash fee limit. Settle your balance to receive trips again.'));
                                                 }
                                             }).catch(err => {
                                                 void 0;
@@ -1025,9 +1027,9 @@ try {
                                     void 0;
 
                                     Alert.alert(
-                                        'Cobro Automático Fallido',
-                                        'No fue posible procesar el cobro automático de este viaje con tarjeta. El viaje se completó pero el pago quedará bajo revisión.\nMotivo: ' + (result.error || 'Desconocido'),
-                                        [{ text: 'Entendido' }]
+                                        t('orderAlerts.autoChargeFailedTitle', 'Automatic charge failed'),
+                                        t('orderAlerts.autoChargeFailedMessage', { reason: result.error || t('orderAlerts.unknown', 'Unknown') }),
+                                        [{ text: t('auth.understood', 'Got it') }]
                                     );
                                 }
 
@@ -1052,9 +1054,9 @@ try {
                             if (settlement.isBlocked) {
                                 setDriverStatus('OFFLINE');
                                 Alert.alert(
-                                    'Balance pendiente',
-                                    'Tu cuenta superó el límite permitido de comisiones en efectivo. Regulariza tu balance para volver a recibir viajes.',
-                                    [{ text: 'Entendido' }]
+                                    t('orderAlerts.pendingBalanceTitle', 'Pending balance'),
+                                    t('orderAlerts.pendingBalanceMessage', 'Your account exceeded the allowed cash fee limit. Settle your balance to receive trips again.'),
+                                    [{ text: t('auth.understood', 'Got it') }]
                                 );
                             }
                         }).catch(err => {
@@ -1075,8 +1077,8 @@ try {
         } catch (error) {
             void 0;
             Alert.alert(
-                'No se pudo completar el viaje',
-                'No logramos cerrar el viaje en el servidor. No se aplicarán cambios visibles al cliente hasta que se confirme la operación.'
+                t('orderAlerts.completeErrorTitle', 'Could not complete trip'),
+                t('orderAlerts.completeErrorMessage', 'We could not close the trip on the server. No visible client changes will apply until the operation is confirmed.')
             );
         }
     };
@@ -1121,13 +1123,13 @@ try {
         } catch (error) {
             void 0;
             Alert.alert(
-                'No se pudo cancelar el viaje',
-                'No logramos actualizar la cancelación en el servidor. El cliente todavía no verá este cambio.'
+                t('orderAlerts.cancelErrorTitle', 'Could not cancel trip'),
+                t('orderAlerts.cancelErrorMessage', 'We could not update the cancellation on the server. The client will not see this change yet.')
             );
         }
     };
 
-    // -- Suscripción: nuevas órdenes --------------------------------------------
+    // -- Suscripciï¿½n: nuevas ï¿½rdenes --------------------------------------------
     useEffect(() => {
         if (!isOnline || !car || !!activeOrder || !isNetworkConnected) {
             orderDiagnostics('subscription_new_orders_not_started', {
@@ -1329,14 +1331,6 @@ try {
             car.id,
             (updated) => {
                 const currentStatus = useOrderStore.getState().driverStatus;
-                const togglingAvailability = useOrderStore.getState().isTogglingAvailability;
-                if (!activeOrder && updated.isActive === true && currentStatus === 'OFFLINE' && !togglingAvailability) {
-                    setCar({ ...updated, isActive: false });
-                    void updateDriverCar({ id: updated.id, isActive: false }, { allowOfflineQueue: false }).catch((err) => {
-                        void 0;
-                    });
-                    return;
-                }
 
                 setCar(updated);
                 if (!activeOrder && updated.isActive !== undefined) {

@@ -11,6 +11,7 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { S3Image } from '../components/S3Image';
 import { useDriverStore } from '../store/useDriverStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 import { normalizeServiceType } from '../constants/driverConstants';
 
 interface Props {
@@ -19,6 +20,7 @@ interface Props {
 }
 
 export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
+    const { t } = useTranslation();
     const { driverAccount: user } = useDriverStore();
     const insets = useSafeAreaInsets();
 
@@ -57,21 +59,21 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
     }
 
     const infoRows = [
-        { icon: 'call', label: 'Teléfono', value: user.phone },
-        { icon: 'location', label: 'Ciudad', value: user.city },
+        { icon: 'call', label: t('profile.phone', 'Phone'), value: user.phone },
+        { icon: 'location', label: t('profile.city', 'City'), value: user.city },
         { icon: 'card', label: 'CURP', value: user.curp },
     ];
 
     const vehicleRows = [
-        { icon: 'car', label: 'Modelo', value: user.vehicleModel },
-        { icon: 'pricetag', label: 'Placa', value: user.vehiclePlate },
-        { icon: 'ribbon', label: 'Categoría', value: normalizeServiceType(user.vehicleTier) ?? user.vehicleTier },
+        { icon: 'car', label: t('profile.model', 'Model'), value: user.vehicleModel },
+        { icon: 'pricetag', label: t('profile.plate', 'Plate'), value: user.vehiclePlate },
+        { icon: 'ribbon', label: t('profile.category', 'Category'), value: normalizeServiceType(user.vehicleTier) ?? user.vehicleTier },
     ];
 
     const docRows = [
-        { icon: 'document-text', label: 'Licencia de conducir', uri: user.documents?.licensePhotoUri },
-        { icon: 'document-attach', label: 'Tarjeta de circulación', uri: user.documents?.circulationCardPhotoUri },
-        { icon: 'person-circle', label: 'Foto de perfil', uri: user.documents?.profilePhotoUri },
+        { icon: 'document-text', label: t('profile.license', 'Driver license'), uri: user.documents?.licensePhotoUri },
+        { icon: 'document-attach', label: t('profile.circulationCard', 'Vehicle registration card'), uri: user.documents?.circulationCardPhotoUri },
+        { icon: 'person-circle', label: t('profile.profilePhoto', 'Profile photo'), uri: user.documents?.profilePhotoUri },
     ];
 
     const isApproved = user.status === 'APPROVED';
@@ -85,7 +87,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                 <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
                     <Icon name="arrow-back" size={22} color="#1C1C1E" />
                 </TouchableOpacity>
-                <Text style={styles.headerTitle}>Mi Perfil</Text>
+                <Text style={styles.headerTitle}>{t('profile.title', 'My Profile')}</Text>
                 <View style={{ width: 40 }} />
             </View>
 
@@ -115,7 +117,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                     <View style={[styles.statusBadge, isApproved ? styles.statusBadgeApproved : styles.statusBadgePending]}>
                         <View style={[styles.statusDot, isApproved ? styles.statusDotApproved : styles.statusDotPending]} />
                         <Text style={[styles.statusText, isApproved ? styles.statusTextApproved : styles.statusTextPending]}>
-                            {isApproved ? 'Verificado' : 'Pendiente de Aprobación'}
+                            {isApproved ? t('profile.verified', 'Verified') : t('profile.pendingApproval', 'Pending Approval')}
                         </Text>
                     </View>
                 </View>
@@ -127,15 +129,15 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                             <Icon name="trending-up-outline" size={19} color="#1C1C1E" />
                         </View>
                         <View style={{ flex: 1 }}>
-                            <Text style={styles.vipLabel}>MULTIPLICADOR</Text>
-                            <Text style={styles.vipSubtitle}>Factor aplicado a la tarifa base</Text>
+                            <Text style={styles.vipLabel}>{t('profile.multiplier', 'MULTIPLIER')}</Text>
+                            <Text style={styles.vipSubtitle}>{t('profile.multiplierDesc', 'Factor applied to the base fare')}</Text>
                         </View>
                     </View>
                     <Text style={styles.vipValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
                 </View>
 
                 {/* Personal Info Card */}
-                <Text style={styles.sectionHeader}>INFORMACIÓN PERSONAL</Text>
+                <Text style={styles.sectionHeader}>{t('profile.personalInfo', 'PERSONAL INFORMATION')}</Text>
                 <View style={styles.infoGroupCard}>
                     {infoRows.map((row, index) => (
                         <View key={row.label} style={styles.infoRow}>
@@ -144,14 +146,14 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                             </View>
                             <View style={[styles.infoTextContainer, index < infoRows.length - 1 && styles.rowBorder]}>
                                 <Text style={styles.infoLabel}>{row.label}</Text>
-                                <Text style={styles.infoValue}>{row.value || 'No proporcionado'}</Text>
+                                <Text style={styles.infoValue}>{row.value || t('profile.notProvided', 'Not provided')}</Text>
                             </View>
                         </View>
                     ))}
                 </View>
 
                 {/* Vehicle Info Card */}
-                <Text style={styles.sectionHeader}>VEHÍCULO ASOCIADO</Text>
+                <Text style={styles.sectionHeader}>{t('profile.vehicle', 'ASSOCIATED VEHICLE')}</Text>
                 <View style={styles.infoGroupCard}>
                     {vehicleRows.map((row, index) => (
                         <View key={row.label} style={styles.infoRow}>
@@ -160,14 +162,14 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                             </View>
                             <View style={[styles.infoTextContainer, index < vehicleRows.length - 1 && styles.rowBorder]}>
                                 <Text style={styles.infoLabel}>{row.label}</Text>
-                                <Text style={styles.infoValue}>{row.value || 'No proporcionado'}</Text>
+                                <Text style={styles.infoValue}>{row.value || t('profile.notProvided', 'Not provided')}</Text>
                             </View>
                         </View>
                     ))}
                 </View>
 
                 {/* Documents Card */}
-                <Text style={styles.sectionHeader}>DOCUMENTACIÓN</Text>
+                <Text style={styles.sectionHeader}>{t('profile.documentation', 'DOCUMENTATION')}</Text>
                 <View style={styles.infoGroupCard}>
                     {docRows.map((doc, index) => (
                         <View key={doc.label} style={styles.infoRow}>
@@ -179,7 +181,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                                 <View style={[styles.docBadge, doc.uri ? styles.docBadgeOk : styles.docBadgeMissing]}>
                                     <Icon name={doc.uri ? 'checkmark-sharp' : 'close-sharp'} size={11} color={doc.uri ? '#34C759' : '#FF3B30'} />
                                     <Text style={[styles.docBadgeText, doc.uri ? styles.docBadgeTextOk : styles.docBadgeTextMissing]}>
-                                        {doc.uri ? 'Subido' : 'Pendiente'}
+                                        {doc.uri ? t('profile.uploaded', 'Uploaded') : t('profile.pending', 'Pending')}
                                     </Text>
                                 </View>
                             </View>
@@ -191,7 +193,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                 <View style={styles.supportNotice}>
                     <Icon name="lock-closed" size={16} color="#8E8E93" />
                     <Text style={styles.supportNoticeText}>
-                        Para modificar tus datos o actualizar los documentos oficiales del vehículo, por favor comunícate con el canal de soporte.
+                        {t('profile.supportNotice', 'To modify your information or update official vehicle documents, please contact the support channel.')}
                     </Text>
                 </View>
 
@@ -203,7 +205,7 @@ export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
                         activeOpacity={0.7}
                     >
                         <Icon name="trash-outline" size={18} color="#FFFFFF" />
-                        <Text style={styles.deleteText}>Eliminar mi cuenta</Text>
+                        <Text style={styles.deleteText}>{t('profile.deleteAccount', 'Delete my account')}</Text>
                     </TouchableOpacity>
                 )}
             </ScrollView>

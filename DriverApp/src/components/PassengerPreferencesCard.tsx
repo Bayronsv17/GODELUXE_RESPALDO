@@ -2,21 +2,22 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useTranslation } from 'react-i18next';
 import { PassengerPreference } from '../types';
 
 type PreferenceConfig = {
   icon: string;
-  label: string;
+  labelKey: string;
 };
 
 const PREFERENCE_CONFIG: Partial<Record<PassengerPreference, PreferenceConfig>> = {
-  quiet_ride: { icon: 'volume-off', label: 'Viaje callado' },
-  needs_assistance: { icon: 'wheelchair-accessibility', label: 'Requiere ayuda' },
-  cold_ac: { icon: 'snowflake', label: 'Clima frio' },
-  warm_ac: { icon: 'weather-sunny', label: 'Clima calido' },
-  no_music: { icon: 'music-off', label: 'Sin musica' },
-  pet_friendly: { icon: 'paw', label: 'Viaja con mascota' },
-  luggage: { icon: 'bag-suitcase', label: 'Equipaje' },
+  quiet_ride: { icon: 'volume-off', labelKey: 'preferences.quietRide' },
+  needs_assistance: { icon: 'wheelchair-accessibility', labelKey: 'preferences.needsAssistance' },
+  cold_ac: { icon: 'snowflake', labelKey: 'preferences.coldAc' },
+  warm_ac: { icon: 'weather-sunny', labelKey: 'preferences.warmAc' },
+  no_music: { icon: 'music-off', labelKey: 'preferences.noMusic' },
+  pet_friendly: { icon: 'paw', labelKey: 'preferences.petFriendly' },
+  luggage: { icon: 'bag-suitcase', labelKey: 'preferences.luggage' },
 };
 
 interface Props {
@@ -32,6 +33,7 @@ export default function PassengerPreferencesCard({
   autoDismissMs = 6000,
   onDismiss,
 }: Props) {
+  const { t } = useTranslation();
   const [visible, setVisible] = useState(true);
   const translateY = useRef(new Animated.Value(-24)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -84,13 +86,13 @@ export default function PassengerPreferencesCard({
       <View style={styles.card}>
         <View style={styles.header}>
           <Text style={styles.title}>
-            {passengerName ? `Preferencias de ${passengerName}` : 'Preferencias del pasajero'}
+            {passengerName ? t('preferences.titleWithName', { name: passengerName }) : t('preferences.title', 'Passenger preferences')}
           </Text>
           <TouchableOpacity
             style={styles.closeButton}
             onPress={handleDismiss}
             accessibilityRole="button"
-            accessibilityLabel="Cerrar preferencias del pasajero"
+            accessibilityLabel={t('preferences.closeLabel', 'Close passenger preferences')}
           >
             <Icon name="close" size={20} color="#8E8E93" />
           </TouchableOpacity>
@@ -104,7 +106,7 @@ export default function PassengerPreferencesCard({
             return (
               <View key={preference} style={styles.chip}>
                 <MaterialCommunityIcon name={config.icon} size={16} color="#4F46E5" />
-                <Text style={styles.chipText}>{config.label}</Text>
+                <Text style={styles.chipText}>{t(config.labelKey)}</Text>
               </View>
             );
           })}

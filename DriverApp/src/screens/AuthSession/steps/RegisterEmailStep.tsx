@@ -1,5 +1,6 @@
 import React from 'react';
 import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import { C } from '../../../theme/colors';
 import { styles } from '../styles';
 
@@ -18,9 +19,10 @@ export function RegisterEmailStep({
   onEmailChange,
   onNext,
 }: RegisterEmailStepProps) {
+  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.wizardTitle}>Ingresa tu Correo</Text>
+      <Text style={styles.wizardTitle}>{t('auth.enterEmail', 'Enter your email')}</Text>
 
       <TextInput
         style={styles.wizardLargeInput}
@@ -42,7 +44,7 @@ export function RegisterEmailStep({
         onPress={onNext}
         disabled={!email || loading}
       >
-        <Text style={styles.primaryButtonText}>Siguiente</Text>
+        <Text style={styles.primaryButtonText}>{t('registration.next', 'Next')}</Text>
       </TouchableOpacity>
     </>
   );

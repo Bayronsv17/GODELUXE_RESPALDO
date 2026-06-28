@@ -1,10 +1,11 @@
-import React, { useState, useRef } from 'react';
+﻿import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform, Modal, Alert, Animated, Easing, ActivityIndicator } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
 import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
+import { useTranslation } from 'react-i18next';
 import { Order } from '../../types';
 import { useChatStore } from '../../store/useChatStore';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -44,6 +45,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   onOpenSupportChat,
   onTriggerSOS,
 }) => {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [showSafetyModal, setShowSafetyModal] = useState(false);
   const safetySlideAnim = useRef(new Animated.Value(350)).current;
@@ -88,16 +90,16 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
   const isPickupPhase = status === 'PICKING_UP_CLIENT' || status === 'ACCEPTED';
   const canCancelTrip = status !== 'STARTED';
-  const floatingBaseBottom = (bottomCardHeight || (canCancelTrip ? 390 : 330)) + 16;
-  const phaseLabel = isPickupPhase ? 'Recoger pasajero' : status === 'ARRIVED' ? 'Pasajero abordando' : 'En viaje';
+  const floatingBaseBottom = (bottomCardHeight || (canCancelTrip ? 390 : 330)) + 24;
+  const phaseLabel = isPickupPhase ? t('trip.pickupPassenger', 'Pick up passenger') : status === 'ARRIVED' ? t('trip.passengerBoarding', 'Passenger boarding') : t('trip.onTrip', 'On trip');
   const destinationLabel = isPickupPhase
-    ? (order.originAddress || 'Punto de recogida')
-    : (order.destAddress || 'Destino');
+    ? (order.originAddress || t('trip.pickupPoint', 'Pickup point'))
+    : (order.destAddress || t('trip.destination', 'Destination'));
   const nextActionLabel = isPickupPhase
-    ? 'Dirígete al punto de recogida'
+    ? t('trip.goToPickup', 'Head to the pickup point')
     : status === 'ARRIVED'
-      ? 'Confirma cuando el pasajero aborde'
-      : 'Lleva al pasajero a destino';
+      ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
+      : t('trip.takeToDestination', 'Take the passenger to destination');
 
   const handleContact = () => {
     markRead(order.id); // limpiar badge al abrir el chat
@@ -114,12 +116,12 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             onPress={() => handleAction(onArrived)}
             disabled={isProcessing}
             accessibilityRole="button"
-            accessibilityLabel="Marcar llegada"
+            accessibilityLabel={t('trip.markArrived', 'Mark arrival')}
           >
             {isProcessing ? (
               <ActivityIndicator color="white" />
             ) : (
-              <Text style={[T.h3, styles.buttonText]}>YA LLEGUÉ</Text>
+              <Text style={[T.h3, styles.buttonText]}>{t('trip.arrived', 'I ARRIVED')}</Text>
             )}
           </TouchableOpacity>
         );
@@ -130,12 +132,12 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             onPress={() => handleAction(onStart)}
             disabled={isProcessing}
             accessibilityRole="button"
-            accessibilityLabel="Iniciar viaje"
+            accessibilityLabel={t('trip.startTripLabel', 'Start trip')}
           >
             {isProcessing ? (
               <ActivityIndicator color="white" />
             ) : (
-              <Text style={[T.h3, styles.buttonText]}>INICIAR VIAJE</Text>
+              <Text style={[T.h3, styles.buttonText]}>{t('trip.startTrip', 'START TRIP')}</Text>
             )}
           </TouchableOpacity>
         );
@@ -147,12 +149,12 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             onPress={() => handleAction(onComplete)}
             disabled={isProcessing}
             accessibilityRole="button"
-            accessibilityLabel="Finalizar viaje"
+            accessibilityLabel={t('trip.finishTripLabel', 'Finish trip')}
           >
             {isProcessing ? (
               <ActivityIndicator color="white" />
             ) : (
-              <Text style={[T.h3, styles.buttonText]}>FINALIZAR</Text>
+              <Text style={[T.h3, styles.buttonText]}>{t('trip.finish', 'FINISH')}</Text>
             )}
           </TouchableOpacity>
         );
@@ -166,7 +168,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
           style={styles.menuButton}
           onPress={onOpenMenu}
           accessibilityRole="button"
-          accessibilityLabel="Abrir menú"
+          accessibilityLabel={t('trip.openMenu', 'Open menu')}
         >
           <Text style={styles.menuIcon}>☰</Text>
         </TouchableOpacity>
@@ -191,7 +193,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         onPress={onCenterMap}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="Mi ubicación"
+        accessibilityLabel={t('trip.myLocation', 'My location')}
       >
         <Icon name="navigate" size={20} color="#111111" style={{ transform: [{ rotate: '45deg' }] }} />
       </TouchableOpacity>
@@ -202,7 +204,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
         onPress={openSafetyModal}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="Centro de seguridad"
+        accessibilityLabel={t('trip.safetyCenter', 'Safety center')}
       >
         <Icon name="shield-checkmark" size={22} color="#111111" />
         {unreadSupportCount > 0 && (
@@ -228,10 +230,10 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                   <Icon name="shield-checkmark" size={24} color="#FFFFFF" />
                 </View>
                 <View>
-                  <Text style={styles.modalTitle}>Centro de Seguridad</Text>
+                  <Text style={styles.modalTitle}>{t('trip.safetyCenter', 'Safety center')}</Text>
                   <View style={styles.modalBadge}>
                     <View style={styles.activeDot} />
-                    <Text style={styles.modalBadgeText}>SISTEMA DE ASISTENCIA VIP</Text>
+                    <Text style={styles.modalBadgeText}>{t('trip.safetySystem', 'VIP ASSISTANCE SYSTEM')}</Text>
                   </View>
                 </View>
               </View>
@@ -241,7 +243,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             </View>
 
             <Text style={styles.modalSubtitle}>
-              Herramientas de protección activa para tu tranquilidad en cada viaje.
+              {t('trip.safetySubtitle', 'Active protection tools for your peace of mind on every trip.')}
             </Text>
 
             {/* Opciones de Seguridad */}
@@ -252,12 +254,12 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                 style={[styles.safetyOptionCard, styles.emergencyCard]}
                 onPress={() => {
                   Alert.alert(
-                    "Activar SOS 911",
-                    "¿Estás seguro de que deseas activar la alerta SOS de emergencia?",
+                    t('trip.activateSOS', 'Activate SOS 911'),
+                    t('trip.activateSOSMessage', 'Are you sure you want to activate the emergency SOS alert?'),
                     [
-                      { text: "Cancelar", style: "cancel" },
+                      { text: t('app.cancel', 'Cancel'), style: "cancel" },
                       {
-                        text: "Activar",
+                        text: t('trip.activate', 'Activate'),
                         style: "destructive",
                         onPress: () => {
                           void 0;
@@ -274,8 +276,8 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                   <Icon name="call" size={22} color="#ffffff" />
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>Activar SOS 911</Text>
-                  <Text style={styles.optionDescription}>Asistencia policial y médica inmediata</Text>
+                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>{t('trip.activateSOS', 'Activate SOS 911')}</Text>
+                  <Text style={styles.optionDescription}>{t('trip.sosDesc', 'Immediate police and medical assistance')}</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#e11d48" />
               </TouchableOpacity>
@@ -298,8 +300,8 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
                   )}
                 </View>
                 <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>Soporte GO DELUXE 24/7</Text>
-                  <Text style={styles.optionDescription}>Línea prioritaria para incidentes de plataforma</Text>
+                  <Text style={styles.optionTitle}>{t('trip.supportTitle', 'GO DELUXE Support 24/7')}</Text>
+                  <Text style={styles.optionDescription}>{t('trip.supportDesc', 'Priority line for platform incidents')}</Text>
                 </View>
                 <Icon name="chevron-forward" size={20} color="#0f172a" />
               </TouchableOpacity>
@@ -320,8 +322,8 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
               <Icon name="person" size={20} color={C.textSecond} />
             </View>
             <View>
-              <Text style={[T.label, styles.riderLabel]}>Pasajero</Text>
-              <Text style={[T.h3, styles.riderName]}>{order.passengerUsername || 'Usuario'}</Text>
+              <Text style={[T.label, styles.riderLabel]}>{t('trip.passenger', 'Passenger')}</Text>
+              <Text style={[T.h3, styles.riderName]}>{order.passengerUsername || t('trip.userFallback', 'User')}</Text>
             </View>
           </View>
           <View style={styles.contactButtonWrap}>
@@ -329,8 +331,8 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
               style={styles.contactButton}
               onPress={handleContact}
               accessibilityRole="button"
-              accessibilityLabel="Contactar pasajero"
-              accessibilityHint="Abre el chat con el pasajero"
+              accessibilityLabel={t('trip.contactPassenger', 'Contact passenger')}
+              accessibilityHint={t('trip.contactPassengerHint', 'Open chat with the passenger')}
             >
               <Icon name="chatbubble-ellipses" size={24} color={C.gold} accessible={false} />
             </TouchableOpacity>
@@ -348,16 +350,16 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
           <View style={styles.tripPlanRow}>
             <View style={[styles.tripDot, styles.pickupDot]} />
             <View style={styles.tripPlanTextWrap}>
-              <Text style={styles.tripPlanLabel}>Recogida</Text>
-              <Text style={styles.tripPlanText} numberOfLines={1}>{order.originAddress || 'Punto de recogida'}</Text>
+              <Text style={styles.tripPlanLabel}>{t('trip.pickup', 'Pickup')}</Text>
+              <Text style={styles.tripPlanText} numberOfLines={1}>{order.originAddress || t('trip.pickupPoint', 'Pickup point')}</Text>
             </View>
           </View>
           <View style={styles.tripConnector} />
           <View style={styles.tripPlanRow}>
             <View style={[styles.tripDot, styles.destinationDot]} />
             <View style={styles.tripPlanTextWrap}>
-              <Text style={styles.tripPlanLabel}>Destino</Text>
-              <Text style={styles.tripPlanText} numberOfLines={1}>{order.destAddress || 'Destino'}</Text>
+              <Text style={styles.tripPlanLabel}>{t('trip.destination', 'Destination')}</Text>
+              <Text style={styles.tripPlanText} numberOfLines={1}>{order.destAddress || t('trip.destination', 'Destination')}</Text>
             </View>
           </View>
         </View>
@@ -367,11 +369,11 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             style={styles.navActionButton}
             onPress={onNavigate}
             accessibilityRole="button"
-            accessibilityLabel="Navegar"
-            accessibilityHint="Abre la navegación en Google Maps hacia el destino"
+            accessibilityLabel={t('trip.navigateLabel', 'Navigate')}
+            accessibilityHint={t('trip.navigateHint', 'Open Google Maps navigation to the destination')}
           >
             <Icon name="navigate-circle-outline" size={24} color="white" accessible={false} />
-            <Text style={styles.navActionText} accessible={false}>NAVEGAR</Text>
+            <Text style={styles.navActionText} accessible={false}>{t('trip.navigate', 'NAVIGATE')}</Text>
           </TouchableOpacity>
 
           {renderMainButton()}
@@ -382,10 +384,10 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
             style={styles.cancelTripButton}
             onPress={onCancel}
             accessibilityRole="button"
-            accessibilityLabel="Cancelar viaje"
+            accessibilityLabel={t('trip.cancelTrip', 'Cancel trip')}
           >
             <Icon name="close-circle-outline" size={18} color="#DC2626" />
-            <Text style={styles.cancelTripText}>Cancelar viaje</Text>
+            <Text style={styles.cancelTripText}>{t('trip.cancelTrip', 'Cancel trip')}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -686,8 +688,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
-    elevation: 8,
-    zIndex: 10,
+    elevation: 20,
+    zIndex: 20,
   },
   floatingPillBtn: {
     position: 'absolute',
@@ -704,8 +706,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
-    elevation: 8,
-    zIndex: 10,
+    elevation: 20,
+    zIndex: 20,
     gap: 8,
   },
   floatingPillText: {
@@ -737,8 +739,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
-    elevation: 8,
-    zIndex: 10,
+    elevation: 20,
+    zIndex: 20,
   },
 
   modalOverlay: {

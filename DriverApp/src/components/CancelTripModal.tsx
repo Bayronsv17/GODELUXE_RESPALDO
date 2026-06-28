@@ -7,24 +7,25 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useTranslation } from 'react-i18next';
 
 const BEFORE_PICKUP_REASONS = [
-    'No puedo llegar al punto de recogida',
-    'Direccion incorrecta',
-    'Emergencia personal',
-    'Problema con el vehiculo',
-    'El pasajero solicito cancelacion',
-    'Otro',
+    'cannotReachPickup',
+    'wrongAddress',
+    'personalEmergency',
+    'vehicleIssue',
+    'riderCanceled',
+    'other',
 ];
 
 const AT_PICKUP_REASONS = [
-    'El pasajero no se presento',
-    'No pude contactar al pasajero',
-    'El pasajero solicito cancelacion',
-    'La ubicacion de recogida es insegura',
-    'Emergencia personal',
-    'Problema con el vehiculo',
-    'Otro',
+    'noShow',
+    'cannotContact',
+    'riderCanceled',
+    'unsafePickup',
+    'personalEmergency',
+    'vehicleIssue',
+    'other',
 ];
 
 interface Props {
@@ -40,15 +41,16 @@ export default function CancelTripModal({
     onDismiss,
     phase = 'beforePickup',
 }: Props) {
+    const { t } = useTranslation();
     const [selected, setSelected] = useState<string | null>(null);
     const reasons = phase === 'atPickup' ? AT_PICKUP_REASONS : BEFORE_PICKUP_REASONS;
     const subtitle = phase === 'atPickup'
-        ? 'Selecciona el motivo. El pasajero sera notificado y el viaje se cerrara.'
-        : 'Selecciona el motivo. Cancelar puede afectar la experiencia del pasajero.';
+        ? t('cancelTrip.atPickupSubtitle', 'Select the reason. The passenger will be notified and the trip will close.')
+        : t('cancelTrip.beforePickupSubtitle', 'Select the reason. Canceling may affect the passenger experience.');
 
     const handleConfirm = () => {
         if (!selected) return;
-        onConfirm(selected);
+        onConfirm(t(`cancelTrip.reasons.${selected}`, selected));
         setSelected(null);
     };
 
@@ -71,36 +73,38 @@ export default function CancelTripModal({
                         <View style={styles.warningIcon}>
                             <Icon name="alert-circle" size={24} color="#EF4444" />
                         </View>
-                        <Text style={styles.title}>Cancelar viaje</Text>
+                        <Text style={styles.title}>{t('cancelTrip.title', 'Cancel trip')}</Text>
                         <Text style={styles.subtitle}>{subtitle}</Text>
                     </View>
 
                     <View style={styles.warningBox}>
                         <Icon name="information-outline" size={18} color="#B45309" />
                         <Text style={styles.warningText}>
-                            Revisa que no puedas continuar antes de cancelar. Esta accion no se puede deshacer.
+                            {t('cancelTrip.warning', 'Make sure you cannot continue before canceling. This action cannot be undone.')}
                         </Text>
                     </View>
 
                     <View style={styles.reasons}>
-                        {reasons.map(reason => (
+                        {reasons.map(reason => {
+                            const reasonLabel = t(`cancelTrip.reasons.${reason}`, reason);
+                            return (
                             <TouchableOpacity
                                 key={reason}
                                 style={[styles.reasonRow, selected === reason && styles.reasonRowSelected]}
                                 onPress={() => setSelected(reason)}
                                 activeOpacity={0.75}
                                 accessibilityRole="radio"
-                                accessibilityLabel={reason}
+                                accessibilityLabel={reasonLabel}
                                 accessibilityState={{ checked: selected === reason }}
                             >
                                 <View style={[styles.radio, selected === reason && styles.radioSelected]} accessible={false}>
                                     {selected === reason && <View style={styles.radioDot} />}
                                 </View>
                                 <Text style={[styles.reasonText, selected === reason && styles.reasonTextSelected]} accessible={false}>
-                                    {reason}
+                                    {reasonLabel}
                                 </Text>
                             </TouchableOpacity>
-                        ))}
+                        )})}
                     </View>
 
                     <View style={styles.actions}>
@@ -109,10 +113,10 @@ export default function CancelTripModal({
                             onPress={handleDismiss}
                             activeOpacity={0.8}
                             accessibilityRole="button"
-                            accessibilityLabel="Volver"
-                            accessibilityHint="Cierra este dialogo y regresa a la pantalla del viaje"
+                            accessibilityLabel={t('cancelTrip.backLabel', 'Back')}
+                            accessibilityHint={t('cancelTrip.backHint', 'Close this dialog and return to the trip screen')}
                         >
-                            <Text style={styles.btnSecondaryText} accessible={false}>Volver al viaje</Text>
+                            <Text style={styles.btnSecondaryText} accessible={false}>{t('cancelTrip.back', 'Back to trip')}</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={[styles.btnDanger, !selected && styles.btnDisabled]}
@@ -120,12 +124,12 @@ export default function CancelTripModal({
                             disabled={!selected}
                             activeOpacity={0.8}
                             accessibilityRole="button"
-                            accessibilityLabel="Confirmar cancelacion"
-                            accessibilityHint={selected ? `Cancelar el viaje con el motivo: ${selected}` : 'Selecciona un motivo antes de continuar'}
+                            accessibilityLabel={t('cancelTrip.confirmLabel', 'Confirm cancellation')}
+                            accessibilityHint={selected ? t('cancelTrip.confirmHintSelected', { reason: t(`cancelTrip.reasons.${selected}`, selected) }) : t('cancelTrip.confirmHintMissing', 'Select a reason before continuing')}
                             accessibilityState={{ disabled: !selected }}
                         >
                             <Icon name="close-circle" size={16} color="#fff" accessible={false} />
-                            <Text style={styles.btnDangerText} accessible={false}>Confirmar</Text>
+                            <Text style={styles.btnDangerText} accessible={false}>{t('cancelTrip.confirm', 'Confirm')}</Text>
                         </TouchableOpacity>
                     </View>
                 </View>

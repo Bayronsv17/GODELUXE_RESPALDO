@@ -1,8 +1,7 @@
-import React, { useCallback, useRef, useEffect, useState } from 'react';
+﻿import React, { useCallback, useRef, useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import AnalyticsDashboardScreen from '../screens/AnalyticsDashboardScreen';
 import ChatScreen from '../screens/ChatScreen';
-import EarningsHistoryScreen from '../screens/EarningsHistoryScreen';
 import HomeScreen from '../screens/HomeScreen';
 import InboxScreen from '../screens/InboxScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';
@@ -95,15 +94,6 @@ export function DriverShell({
           onClosed={handleOverlayClosed}
         >
           <InboxScreen activeOrder={activeOrder} onBack={requestCloseOverlay} />
-        </ScreenOverlay>
-      )}
-
-      {(overlay.showHistory || closingOverlayRoute === 'earnings') && (
-        <ScreenOverlay
-          closing={closingOverlayRoute === 'earnings'}
-          onClosed={handleOverlayClosed}
-        >
-          <EarningsHistoryScreen onClose={requestCloseOverlay} />
         </ScreenOverlay>
       )}
 

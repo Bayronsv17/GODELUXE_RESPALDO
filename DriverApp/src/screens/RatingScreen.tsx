@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
     View,
     Text,
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
+    const { t } = useTranslation();
     const [score, setScore] = useState(0);
     const [hoveredScore, setHoveredScore] = useState(0);
     const [comment, setComment] = useState('');
@@ -31,7 +33,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
         ]).start();
     }, []);
 
-    const starLabel = ['', '¡Muy malo!', 'Malo', 'Regular', 'Bueno', '¡Excelente!'];
+    const starLabel = ['', t('rating.veryBad', '¡Muy malo!'), t('rating.bad', 'Malo'), t('rating.regular', 'Regular'), t('rating.good', 'Bueno'), t('rating.excellent', '¡Excelente!')];
     const activeScore = score;
 
     return (
@@ -43,9 +45,9 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                     <Icon name="person-outline" size={40} color={C.textPrimary} />
                 </View>
 
-                <Text style={styles.title}>Califica a tu pasajero</Text>
+                <Text style={styles.title}>{t('rating.title', 'Califica a tu pasajero')}</Text>
                 {riderName && <Text style={styles.riderName}>{riderName}</Text>}
-                <Text style={styles.subtitle}>¿Cómo fue tu experiencia?</Text>
+                <Text style={styles.subtitle}>{t('rating.subtitle', '¿Cómo fue tu experiencia?')}</Text>
 
                 {/* Stars */}
                 <View style={styles.starsRow}>
@@ -67,7 +69,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                 {/* Comment */}
                 <TextInput
                     style={styles.commentInput}
-                    placeholder="Comentario opcional..."
+                    placeholder={t('rating.commentPlaceholder', 'Comentario opcional...')}
                     placeholderTextColor="#8E8E93"
                     value={comment}
                     onChangeText={setComment}
@@ -83,11 +85,11 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                     activeOpacity={0.85}
                 >
                     <Icon name="send-outline" size={16} color="#FFFFFF" />
-                    <Text style={styles.btnPrimaryText}>Enviar calificación</Text>
+                    <Text style={styles.btnPrimaryText}>{t('rating.sendRating', 'Enviar calificación')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity onPress={onSkip} activeOpacity={0.7} style={styles.skipBtn}>
-                    <Text style={styles.skipText}>Saltar por ahora</Text>
+                    <Text style={styles.skipText}>{t('rating.skip', 'Saltar por ahora')}</Text>
                 </TouchableOpacity>
 
             </Animated.View>
