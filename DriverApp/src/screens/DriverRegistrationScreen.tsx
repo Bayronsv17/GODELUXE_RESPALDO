@@ -11,6 +11,8 @@ import {
   Alert,
   Animated,
   Image,
+  Keyboard,
+  Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,10 +21,117 @@ import { launchImageLibrary } from 'react-native-image-picker';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
+import { closeSession } from '../services/authService';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
 import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 import { saveSecureData } from '../utils/secureStorage';
+
+const PHONE_LENGTH = 10;
+const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
+const VEHICLE_YEARS = Array.from({ length: 2027 - 1980 + 1 }, (_, index) => String(2027 - index));
+
+type PhoneNumberInputProps = {
+  value: string;
+  onChangeText: (value: string) => void;
+};
+
+type VehicleYearPickerProps = {
+  value: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  onSelect: (value: string) => void;
+};
+
+function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
+  const inputRef = React.useRef<TextInput>(null);
+
+  const handleChangeText = (text: string) => {
+    onChangeText(text.replace(/\D/g, '').slice(0, PHONE_LENGTH));
+  };
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      style={styles.phoneDigitsWrap}
+      onPress={() => inputRef.current?.focus()}
+    >
+      <View style={styles.phoneDigitsRow}>
+        {Array.from({ length: PHONE_LENGTH }, (_, index) => {
+          const digit = value[index];
+          const isActive = index === Math.min(value.length, PHONE_LENGTH - 1);
+
+          return (
+            <React.Fragment key={index}>
+              <View style={[styles.phoneDigitSlot, isActive && styles.phoneDigitSlotActive]}>
+                <Text style={[styles.phoneDigitText, !digit && styles.phoneDigitPlaceholder]}>
+                  {digit || '0'}
+                </Text>
+              </View>
+              {(index === 2 || index === 5) && <View style={styles.phoneDigitGap} />}
+            </React.Fragment>
+          );
+        })}
+      </View>
+      <TextInput
+        ref={inputRef}
+        style={styles.phoneHiddenInput}
+        value={value}
+        onChangeText={handleChangeText}
+        keyboardType="number-pad"
+        textContentType="telephoneNumber"
+        autoComplete="tel"
+        maxLength={PHONE_LENGTH}
+        autoFocus
+        caretHidden
+      />
+    </TouchableOpacity>
+  );
+}
+
+function VehicleYearPicker({ value, isOpen, onToggle, onSelect }: VehicleYearPickerProps) {
+  return (
+    <View>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        style={[styles.yearSelect, isOpen && styles.yearSelectOpen]}
+        onPress={onToggle}
+      >
+        <Text style={[styles.yearSelectText, !value && styles.yearSelectPlaceholder]}>
+          {value || 'Selecciona el año'}
+        </Text>
+        <Icon name={isOpen ? 'chevron-up' : 'chevron-down'} size={20} color="#8E8E93" />
+      </TouchableOpacity>
+
+      {isOpen && (
+        <ScrollView
+          style={styles.yearDropdown}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator
+        >
+          {VEHICLE_YEARS.map((year) => {
+            const isSelected = year === value;
+
+            return (
+              <TouchableOpacity
+                key={year}
+                activeOpacity={0.75}
+                style={[styles.yearOption, isSelected && styles.yearOptionSelected]}
+                onPress={() => onSelect(year)}
+              >
+                <Text style={[styles.yearOptionText, isSelected && styles.yearOptionTextSelected]}>
+                  {year}
+                </Text>
+                {isSelected && <Icon name="checkmark" size={18} color="#1C1C1E" />}
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
 
 
 export default function DriverRegistrationScreen() {
@@ -33,6 +142,7 @@ export default function DriverRegistrationScreen() {
 
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isExiting, setIsExiting] = useState(false);
 
   // Validaciones con RegEx
   const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
@@ -66,6 +176,8 @@ export default function DriverRegistrationScreen() {
   const [licenseNumberText, setLicenseNumberText] = useState('');
   const [autoColor, setAutoColor] = useState('');
   const [selectedTier, setSelectedTier] = useState<VehicleTier>('Go Taxi');
+  const [isYearPickerOpen, setIsYearPickerOpen] = useState(false);
+  const canonicalSelectedTier = normalizeServiceType(selectedTier) ?? 'Go Taxi';
 
   const isStep3Valid =
     vehicleBrand.trim().length >= 2 &&
@@ -99,7 +211,35 @@ export default function DriverRegistrationScreen() {
   // Navigation
   const handleNext = () => setStep(step + 1);
   const handleBack = () => { if (step > 1) setStep(step - 1); };
-  const handleExit = () => setAuthUser(null);
+  const openCurpLookup = async () => {
+    try {
+      const supported = await Linking.canOpenURL(CURP_LOOKUP_URL);
+      if (!supported) {
+        throw new Error('Unsupported URL');
+      }
+      await Linking.openURL(CURP_LOOKUP_URL);
+    } catch {
+      Alert.alert(
+        'No se pudo abrir el enlace',
+        `Intenta abrir ${CURP_LOOKUP_URL} desde tu navegador.`,
+      );
+    }
+  };
+  const handleExit = async () => {
+    if (isSubmitting || isExiting) return;
+    setIsExiting(true);
+    Keyboard.dismiss();
+    try {
+      await AsyncStorage.removeItem('@registration_draft');
+      await closeSession();
+    } catch {
+      // A stale Cognito session should not keep the user trapped in onboarding.
+    } finally {
+      setDriverAccount(null);
+      setAuthUser(null);
+      setIsExiting(false);
+    }
+  };
 
   // Autoguardado y Carga de datos
   React.useEffect(() => {
@@ -160,7 +300,9 @@ export default function DriverRegistrationScreen() {
           if (localData.licensePhotoUri) setLicensePhotoUri(localData.licensePhotoUri);
           if (localData.profilePhotoUri) setProfilePhotoUri(localData.profilePhotoUri);
           if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
-          if (localData.selectedTier) setSelectedTier(localData.selectedTier);
+          if (localData.selectedTier) {
+            setSelectedTier(normalizeServiceType(localData.selectedTier) ?? 'Go Taxi');
+          }
           
           if (localData.step) setStep(localData.step);
         }
@@ -178,6 +320,7 @@ export default function DriverRegistrationScreen() {
         vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
         licenseNumberText, autoColor, inePhotoUri,
         licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
+        selectedTier: canonicalSelectedTier,
         step
       };
       await AsyncStorage.setItem('@registration_draft', JSON.stringify(draft));
@@ -188,7 +331,7 @@ export default function DriverRegistrationScreen() {
     vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
     licenseNumberText, autoColor, inePhotoUri,
     licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
-    selectedTier,
+    canonicalSelectedTier,
     step
   ]);
 
@@ -230,10 +373,10 @@ export default function DriverRegistrationScreen() {
         vehicleModel: vehicleModel.trim(),
         vehicleYear: vehicleYear.trim(),
         vehiclePlate: vehiclePlate.trim(),
-        vehicleTier: selectedTier,
+        vehicleTier: canonicalSelectedTier,
         licenseNumberText: licenseNumberText.trim(),
         autoColor: autoColor.trim(),
-        earningsMultiplier: TIER_MOCK_DATA[selectedTier].multiplier,
+        earningsMultiplier: TIER_MOCK_DATA[canonicalSelectedTier].multiplier,
         documents: {
           profilePhotoUri,
           licensePhotoUri,
@@ -282,7 +425,7 @@ export default function DriverRegistrationScreen() {
         ) : (
           <View style={{width: 40}} />
         )}
-        <TouchableOpacity onPress={handleExit} style={styles.iconBtn}>
+        <TouchableOpacity onPress={handleExit} style={styles.iconBtn} disabled={isExiting}>
           <Icon name="close" size={26} color="#1C1C1E" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Registrarse</Text>
@@ -326,16 +469,7 @@ export default function DriverRegistrationScreen() {
                   <Text style={styles.countryCodeText}>🇲🇽 +52</Text>
                   <Icon name="chevron-down" size={16} color="#1C1C1E" />
                 </View>
-                <TextInput
-                  style={styles.largePhoneInput}
-                  placeholder="000 000 0000"
-                  placeholderTextColor="#C7C7CC"
-                  keyboardType="phone-pad"
-                  maxLength={10}
-                  value={cellphone}
-                  onChangeText={setCellphone}
-                  autoFocus
-                />
+                <PhoneNumberInput value={cellphone} onChangeText={setCellphone} />
               </View>
               
               <TouchableOpacity style={styles.termsRow} onPress={() => setAcceptedTerms(!acceptedTerms)}>
@@ -378,7 +512,9 @@ export default function DriverRegistrationScreen() {
                   placeholder="ABCD123456HXXXXX00"
                   placeholderTextColor="#C7C7CC"
                 />
-                <Text style={styles.linkText}>Para encontrar tu CURP da click en la siguiente liga</Text>
+                <TouchableOpacity activeOpacity={0.7} onPress={openCurpLookup}>
+                  <Text style={styles.linkText}>Para encontrar tu CURP da click en la siguiente liga</Text>
+                </TouchableOpacity>
               </View>
 
             </View>
@@ -389,7 +525,15 @@ export default function DriverRegistrationScreen() {
 
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>Año del vehículo</Text>
-                <TextInput style={styles.cleanInput} keyboardType="number-pad" maxLength={4} value={vehicleYear} onChangeText={setVehicleYear} />
+                <VehicleYearPicker
+                  value={vehicleYear}
+                  isOpen={isYearPickerOpen}
+                  onToggle={() => setIsYearPickerOpen((current) => !current)}
+                  onSelect={(year) => {
+                    setVehicleYear(year);
+                    setIsYearPickerOpen(false);
+                  }}
+                />
               </View>
 
               <View style={styles.inputGroup}>
@@ -433,7 +577,7 @@ export default function DriverRegistrationScreen() {
               <View style={styles.tierList}>
                 {CANONICAL_DRIVER_SERVICES.map((key) => {
                   const item = TIER_MOCK_DATA[key];
-                  const isActive = selectedTier === key;
+                  const isActive = canonicalSelectedTier === key;
                   return (
                     <TouchableOpacity
                       key={key}
@@ -627,7 +771,45 @@ const styles = StyleSheet.create({
   phoneInputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 12, marginBottom: 24 },
   countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, marginRight: 16, gap: 6 },
   countryCodeText: { color: '#1C1C1E', fontSize: 16, fontWeight: '600' },
-  largePhoneInput: { flex: 1, fontSize: 24, color: '#1C1C1E', fontWeight: '700', padding: 0, margin: 0 },
+  phoneDigitsWrap: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  phoneDigitsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  phoneDigitSlot: {
+    width: 17,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: 'transparent',
+  },
+  phoneDigitSlotActive: {
+    borderBottomColor: '#1C1C1E',
+  },
+  phoneDigitText: {
+    color: '#1C1C1E',
+    fontSize: 23,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  phoneDigitPlaceholder: {
+    color: '#C7C7CC',
+  },
+  phoneDigitGap: {
+    width: 8,
+  },
+  phoneHiddenInput: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+  },
   termsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
   checkbox: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: '#C7C7CC', marginRight: 12, alignItems: 'center', justifyContent: 'center' },
   checkboxActive: { backgroundColor: '#1C1C1E', borderColor: '#1C1C1E' },
@@ -648,6 +830,54 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E5EA',
+  },
+  yearSelect: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E5EA',
+    paddingBottom: 8,
+  },
+  yearSelectOpen: {
+    borderBottomColor: '#1C1C1E',
+  },
+  yearSelectText: {
+    color: '#1C1C1E',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  yearSelectPlaceholder: {
+    color: '#8E8E93',
+    fontWeight: '400',
+  },
+  yearDropdown: {
+    maxHeight: 216,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+  },
+  yearOption: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
+  },
+  yearOptionSelected: {
+    backgroundColor: '#F5F5F5',
+  },
+  yearOptionText: {
+    color: '#1C1C1E',
+    fontSize: 17,
+  },
+  yearOptionTextSelected: {
+    fontWeight: '700',
   },
   linkText: {
     color: '#FF6A00',

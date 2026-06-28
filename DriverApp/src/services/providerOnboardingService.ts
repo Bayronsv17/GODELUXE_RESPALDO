@@ -58,6 +58,8 @@ const ensureUser = async (sessionUser: AuthSessionUser) => {
 
 export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, account: DriverAccount) => {
   const accountWithUploadedDocuments = await uploadProviderDocumentsIfNeeded(sessionUser, account);
+  const vehicleTier = normalizeServiceType(accountWithUploadedDocuments.vehicleTier) ?? account.vehicleTier;
+  const earningsMultiplier = TIER_MOCK_DATA[vehicleTier].multiplier;
 
   await ensureUser(sessionUser);
 
@@ -77,7 +79,8 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     vehicleModel: account.vehicleModel,
     vehicleYear: account.vehicleYear,
     vehiclePlate: accountWithUploadedDocuments.vehiclePlate,
-    vehicleTier: accountWithUploadedDocuments.vehicleTier,
+    vehicleTier,
+    earningsMultiplier,
     profilePhotoUri: accountWithUploadedDocuments.documents.profilePhotoUri,
     licensePhotoUri: accountWithUploadedDocuments.documents.licensePhotoUri,
     inePhotoUri: accountWithUploadedDocuments.documents.inePhotoUri,
