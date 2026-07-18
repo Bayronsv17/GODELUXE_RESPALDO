@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Delayed, verified order reoffers for GoDeluxe drivers
+
+Parameters:
+  FunctionName:
+    Type: String
+    Default: godeluxe-order-push
+  DeclineStreamArn:
+    Type: String
+    Description: Latest stream ARN of the DriverOrderDecline DynamoDB table
+
+Resources:
+  ReofferDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: godeluxe-order-reoffer-dlq
+      MessageRetentionPeriod: 1209600
+
+  ReofferQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: godeluxe-order-reoffer
+      VisibilityTimeout: 60
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ReofferDeadLetterQueue.Arn
+        maxReceiveCount: 4
+
+  ReofferQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !Ref FunctionName
+      EventSourceArn: !GetAtt ReofferQueue.Arn
+      Enabled: true
+      BatchSize: 1
+
+  DeclineStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      FunctionName: !Ref FunctionName
+      EventSourceArn: !Ref DeclineStreamArn
+      Enabled: true
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 3
+
+Outputs:
+  ReofferQueueUrl:
+    Value: !Ref ReofferQueue
+  ReofferQueueArn:
+    Value: !GetAtt ReofferQueue.Arn
+  ReofferDeadLetterQueueUrl:
+    Value: !Ref ReofferDeadLetterQueue

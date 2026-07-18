@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { Image, ImageProps, ActivityIndicator, View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, ImageProps, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getUrl } from 'aws-amplify/storage';
 
@@ -8,27 +8,37 @@ interface S3ImageProps extends Omit<ImageProps, 'source'> {
   fallbackInitials?: string;
 }
 
-// Caché en memoria para evitar regenerar URLs firmadas innecesariamente en la misma sesión
-const urlCache = new Map<string, { url: string; expiresAt: number }>();
-const CACHE_TTL_MS = 45 * 60 * 1000; // 45 minutos (S3 suele durar 60 min por defecto)
+type CachedUrl = { url: string; expiresAt: number };
+
+const urlCache = new Map<string, CachedUrl>();
 const CACHE_KEY_S3 = 's3_image_urls_cache';
+const URL_EXPIRY_SAFETY_MS = 60 * 1000;
 let diskCacheLoaded = false;
+
+const isDirectUri = (path: string) =>
+  path.startsWith('http://') || path.startsWith('https://') || path.startsWith('file://') || path.startsWith('content://');
+
+const getValidCachedUrl = (path: string): string | null => {
+  const cached = urlCache.get(path);
+  return cached && cached.expiresAt > Date.now() ? cached.url : null;
+};
 
 const loadDiskCache = async () => {
   if (diskCacheLoaded) return;
+
   try {
     const data = await AsyncStorage.getItem(CACHE_KEY_S3);
-    if (data) {
-      const parsed = JSON.parse(data) as Record<string, { url: string; expiresAt: number }>;
-      const now = Date.now();
-      for (const [key, val] of Object.entries(parsed)) {
-        if (val.expiresAt > now) {
-          urlCache.set(key, val);
-        }
+    if (!data) return;
+
+    const parsed = JSON.parse(data) as Record<string, CachedUrl>;
+    const now = Date.now();
+    for (const [key, value] of Object.entries(parsed)) {
+      if (value.url && value.url !== 'FAILED' && value.expiresAt > now) {
+        urlCache.set(key, value);
       }
     }
   } catch {
-    // Cache hydration is best effort.
+    // Persisted cache is optional and must never block image rendering.
   } finally {
     diskCacheLoaded = true;
   }
@@ -36,47 +46,24 @@ const loadDiskCache = async () => {
 
 const saveDiskCache = async () => {
   try {
-    const obj: Record<string, { url: string; expiresAt: number }> = {};
     const now = Date.now();
-    for (const [key, val] of urlCache.entries()) {
-      if (val.expiresAt > now) {
-        obj[key] = val;
-      }
+    const cacheToPersist: Record<string, CachedUrl> = {};
+    for (const [key, value] of urlCache.entries()) {
+      if (value.expiresAt > now) cacheToPersist[key] = value;
     }
-    await AsyncStorage.setItem(CACHE_KEY_S3, JSON.stringify(obj));
+    await AsyncStorage.setItem(CACHE_KEY_S3, JSON.stringify(cacheToPersist));
   } catch {
-    // Disk cache persistence is best effort.
+    // Persisted cache is best effort only.
   }
 };
 
-/**
- * Componente para renderizar imágenes almacenadas en S3 mediante una URL firmada.
- * Incluye un sistema de caché en memoria para mejorar el rendimiento.
- */
+/** Renders an S3 object through a fresh, short-lived URL signed by Cognito. */
 export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials, ...props }) => {
-  // Obtener valor inicial de caché síncronamente para evitar parpadeos en el montaje
-  const getInitialState = () => {
-    if (!path) return { initialUri: null, initialLoading: false };
-    
-    if (path.startsWith('http') || path.startsWith('file://') || path.startsWith('content://')) {
-      return { initialUri: path, initialLoading: false };
-    }
-    
-    const cached = urlCache.get(path);
-    const now = Date.now();
-    if (cached && cached.expiresAt > now) {
-      if (cached.url === 'FAILED') {
-        return { initialUri: null, initialLoading: false };
-      }
-      return { initialUri: cached.url, initialLoading: false };
-    }
-    
-    return { initialUri: null, initialLoading: true };
-  };
-
-  const { initialUri, initialLoading } = getInitialState();
-  const [uri, setUri] = useState<string | null>(initialUri);
-  const [loading, setLoading] = useState(initialLoading);
+  const initialCachedUrl = path && !isDirectUri(path) ? getValidCachedUrl(path) : null;
+  const [uri, setUri] = useState<string | null>(path && isDirectUri(path) ? path : initialCachedUrl);
+  const [loading, setLoading] = useState(Boolean(path) && !isDirectUri(path) && !initialCachedUrl);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const [retriedPath, setRetriedPath] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -90,8 +77,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         return;
       }
 
-      // 1. Si es una URL externa o local, usarla directamente
-      if (path.startsWith('http') || path.startsWith('file://') || path.startsWith('content://')) {
+      if (isDirectUri(path)) {
         if (isMounted) {
           setUri(path);
           setLoading(false);
@@ -99,74 +85,47 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         return;
       }
 
-      // 2. Si el caché de disco no se ha cargado, cargarlo de inmediato
-      if (!diskCacheLoaded) {
-        await loadDiskCache();
-      }
+      if (!diskCacheLoaded) await loadDiskCache();
 
-      // 3. Revisar si la tenemos en el caché y si aún es válida
-      const cached = urlCache.get(path);
-      const now = Date.now();
-      if (cached && cached.expiresAt > now) {
+      const cachedUrl = getValidCachedUrl(path);
+      if (cachedUrl) {
         if (isMounted) {
-          setUri(cached.url === 'FAILED' ? null : cached.url);
+          setUri(cachedUrl);
           setLoading(false);
         }
         return;
       }
 
-      // 4. Si no está en caché o expiró, pedir una nueva firma a AWS usando la API nativa de path de Amplify v6
       try {
-        if (isMounted) setLoading(true);
-        void 0;
-
-        // En Amplify v6 con configuración Gen 1 (amplifyconfiguration.json),
-        // se debe usar "key" con "accessLevel: 'guest'" en lugar de "path".
-        // Removemos el prefijo "public/" si existe, ya que "accessLevel: 'guest'" lo añade automáticamente.
-        const cleanKey = path.startsWith('public/') ? path.substring(7) : path;
+        if (isMounted) {
+          setUri(null);
+          setLoading(true);
+        }
 
         const result = await getUrl({
-          key: cleanKey,
-          options: {
-            accessLevel: 'guest',
-            expiresIn: 3600, // 1 hora
-          },
+          path,
+          options: { expiresIn: 3600 },
         } as any);
-
-        void 0;
+        const expiresAt = Math.max(Date.now(), result.expiresAt.getTime() - URL_EXPIRY_SAFETY_MS);
         const newUrl = result.url.toString();
 
-        // Guardar en el caché global de memoria
-        urlCache.set(path, {
-          url: newUrl,
-          expiresAt: now + CACHE_TTL_MS,
-        });
-
-        // Guardar en la caché de disco persistentemente
+        urlCache.set(path, { url: newUrl, expiresAt });
         void saveDiskCache();
 
-        if (isMounted) {
-          setUri(newUrl);
-        }
+        if (isMounted) setUri(newUrl);
       } catch {
         if (isMounted) setUri(null);
-        
-        // Cachear el fallo durante 5 minutos para evitar llamadas repetidas
-        urlCache.set(path, {
-          url: 'FAILED',
-          expiresAt: now + 300000,
-        });
       } finally {
         if (isMounted) setLoading(false);
       }
     };
 
-    resolvePath();
+    void resolvePath();
 
     return () => {
       isMounted = false;
     };
-  }, [path]);
+  }, [path, refreshToken]);
 
   if (loading && !uri) {
     return (
@@ -179,9 +138,7 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
   if (!uri) {
     return (
       <View style={[style, styles.errorPlaceholder]}>
-        {fallbackInitials ? (
-          <Text style={styles.fallbackText}>{fallbackInitials}</Text>
-        ) : null}
+        {fallbackInitials ? <Text style={styles.fallbackText}>{fallbackInitials}</Text> : null}
       </View>
     );
   }
@@ -189,17 +146,23 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
   return (
     <Image
       {...props}
-      source={{
-        uri,
-      }}
+      source={{ uri }}
       style={style}
-      onError={() => {
+      onError={(event) => {
+        props.onError?.(event);
+
+        if (!isDirectUri(path) && retriedPath !== path) {
+          urlCache.delete(path);
+          void saveDiskCache();
+          setRetriedPath(path);
+          setUri(null);
+          setLoading(true);
+          setRefreshToken((value) => value + 1);
+          return;
+        }
+
         setUri(null);
-        // También marcar como fallido en la caché para evitar reintento inmediato
-        urlCache.set(path, {
-          url: 'FAILED',
-          expiresAt: Date.now() + 300000,
-        });
+        setLoading(false);
       }}
     />
   );
@@ -208,12 +171,12 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
 const styles = StyleSheet.create({
   loaderContainer: {
     alignItems: 'center',
+    backgroundColor: '#1E1E1E',
     justifyContent: 'center',
-    backgroundColor: '#1E1E1E', // Color oscuro acorde al tema de la app
   },
   errorPlaceholder: {
-    backgroundColor: '#2C2C2E',
     alignItems: 'center',
+    backgroundColor: '#2C2C2E',
     justifyContent: 'center',
   },
   fallbackText: {

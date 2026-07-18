@@ -1,0 +1,207 @@
+import React from 'react';
+import ReactTestRenderer from 'react-test-renderer';
+import { StyleSheet, Text, TouchableOpacity } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import DriverRegistrationScreen from '../src/screens/DriverRegistrationScreen';
+
+let mockDriverAccount: any = null;
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, fallback?: string | Record<string, unknown>) => {
+      if (key === 'registration.uploadingDocumentsProgress' && typeof fallback === 'object') {
+        return `Uploading ${fallback.completed}/${fallback.total}`;
+      }
+      return typeof fallback === 'string' ? fallback : key;
+    },
+  }),
+}));
+
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    SafeAreaView: ({ children, ...props }: any) => <View {...props}>{children}</View>,
+    useSafeAreaInsets: () => ({ top: 24, right: 0, bottom: 32, left: 0 }),
+  };
+});
+
+jest.mock('../src/store/useDriverStore', () => ({
+  useDriverStore: () => ({
+    driverAccount: mockDriverAccount,
+    setDriverAccount: jest.fn(),
+  }),
+}));
+
+jest.mock('../src/store/useAuthStore', () => ({
+  useAuthStore: () => ({
+    authUser: { userId: 'driver-1', email: 'driver@example.com' },
+    setAuthUser: jest.fn(),
+  }),
+}));
+
+jest.mock('../src/services/authService', () => ({
+  closeSession: jest.fn(),
+}));
+
+jest.mock('../src/services/providerOnboardingService', () => ({
+  submitProviderOnboarding: jest.fn(),
+}));
+
+jest.mock('../src/services/documentUploadService', () => ({
+  uploadProviderDocumentsIfNeeded: jest.fn(),
+}));
+
+jest.mock('../src/utils/secureStorage', () => ({
+  saveSecureData: jest.fn(),
+}));
+
+describe('DriverRegistrationScreen responsive layout', () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockDriverAccount = null;
+    await AsyncStorage.clear();
+  });
+
+  it('reserves scroll space for the measured footer height', () => {
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+
+    ReactTestRenderer.act(() => {
+      renderer = ReactTestRenderer.create(<DriverRegistrationScreen />);
+    });
+
+    const root = renderer!.root;
+    const footer = root.findByProps({ testID: 'registration-footer' });
+
+    ReactTestRenderer.act(() => {
+      footer.props.onLayout({ nativeEvent: { layout: { height: 92 } } });
+    });
+
+    const scroll = root.findByProps({ testID: 'registration-scroll' });
+    const scrollContentStyle = StyleSheet.flatten(scroll.props.contentContainerStyle);
+
+    expect(root.findByProps({ testID: 'registration-safe-screen' })).toBeTruthy();
+    expect(scrollContentStyle.paddingBottom).toBe(116);
+  });
+
+  it('shows document upload progress while the final registration submit is running', async () => {
+    const { uploadProviderDocumentsIfNeeded } = require('../src/services/documentUploadService');
+    const { submitProviderOnboarding } = require('../src/services/providerOnboardingService');
+    let resolveUpload: ((account: any) => void) | undefined;
+
+    await AsyncStorage.setItem('@registration_draft', JSON.stringify({
+      cellphone: '1234567890',
+      lastName: 'Lovelace',
+      firstName: 'Ada',
+      city: 'CDMX',
+      curp: 'LOAA000101HDFABC09',
+      vehicleBrand: 'Tesla',
+      vehicleModel: 'Model 3',
+      vehicleYear: '2024',
+      vehiclePlate: 'ABC1234',
+      licenseNumberText: 'LIC12345',
+      autoColor: 'Black',
+      selectedTier: 'Go Deluxe',
+      inePhotoUri: 'file:///ine.jpg',
+      licensePhotoUri: 'file:///license.jpg',
+      profilePhotoUri: 'file:///profile.jpg',
+      circulationCardPhotoUri: 'file:///circulation.jpg',
+      step: 5,
+    }));
+
+    uploadProviderDocumentsIfNeeded.mockImplementation(async (_user: any, account: any, options: any) => {
+      options.onProgress({ completed: 1, total: 4 });
+      return new Promise((resolve) => {
+        resolveUpload = resolve;
+      });
+    });
+    submitProviderOnboarding.mockResolvedValue({ providerId: 'driver-1' });
+
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<DriverRegistrationScreen />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const root = renderer!.root;
+    const submitButton = root
+      .findByProps({ testID: 'registration-footer' })
+      .findAllByType(TouchableOpacity)
+      .find((button: any) => button.props.disabled === false);
+
+    expect(submitButton).toBeTruthy();
+
+    await ReactTestRenderer.act(async () => {
+      submitButton!.props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const hasProgressLabel = root
+      .findAllByType(Text)
+      .some((node) => node.props.children === 'Uploading 1/4');
+    const hasLegacyUploadingLabel = root
+      .findAllByType(Text)
+      .some((node) => node.props.children === 'Uploading documents...');
+
+    expect(hasProgressLabel).toBe(true);
+    expect(hasLegacyUploadingLabel).toBe(false);
+
+    await ReactTestRenderer.act(async () => {
+      resolveUpload?.({
+        documents: {
+          inePhotoUri: 'protected/providers/driver-1/ine.jpg',
+          licensePhotoUri: 'protected/providers/driver-1/license.jpg',
+          profilePhotoUri: 'protected/providers/driver-1/profile.jpg',
+          circulationCardPhotoUri: 'protected/providers/driver-1/circulation.jpg',
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  });
+
+  it('clears previously stored document paths after a rejection and requires four new files', async () => {
+    mockDriverAccount = {
+      userId: 'driver-1',
+      phone: '+521234567890',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      city: 'CDMX',
+      curp: 'LOAA000101HDFABC09',
+      vehicleBrand: 'Tesla',
+      vehicleModel: 'Model 3',
+      vehicleYear: '2024',
+      vehiclePlate: 'ABC1234',
+      licenseNumberText: 'LIC12345',
+      autoColor: 'Black',
+      vehicleTier: 'Go Deluxe',
+      status: 'REJECTED',
+      documents: {
+        inePhotoUri: 'public/providers/driver-1/ine-old.jpg',
+        licensePhotoUri: 'public/providers/driver-1/license-old.jpg',
+        profilePhotoUri: 'public/providers/driver-1/profile-old.jpg',
+        circulationCardPhotoUri: 'public/providers/driver-1/circulation-old.jpg',
+      },
+    };
+
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<DriverRegistrationScreen />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const root = renderer!.root;
+    for (let index = 0; index < 4; index += 1) {
+      await ReactTestRenderer.act(async () => {
+        root.findByProps({ testID: 'registration-footer' }).findByType(TouchableOpacity).props.onPress();
+        await Promise.resolve();
+      });
+    }
+
+    expect(root.findAllByType(Text).some((node) => node.props.children === 'Document uploaded')).toBe(false);
+    expect(root.findByProps({ testID: 'registration-footer' }).findByType(TouchableOpacity).props.disabled).toBe(true);
+  });
+});

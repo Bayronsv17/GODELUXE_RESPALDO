@@ -1,6 +1,6 @@
 import 'react-native-get-random-values';
 import 'react-native-url-polyfill/auto';
-import React from 'react';
+import React, { useCallback } from 'react';
 import { Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -15,6 +15,8 @@ import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 import AuthSessionScreen from './screens/AuthSessionScreen';
 import DriverRegistrationScreen from './screens/DriverRegistrationScreen';
 import { useDriverBootstrap } from './hooks/useDriverBootstrap';
+import { OnboardingExitReason } from './screens/OnboardingScreen';
+import { markDriverOnboardingCompleted } from './services/onboardingService';
 
 let StripeProvider: React.ComponentType<any> = ({ children }: any) => <>{children}</>;
 try {
@@ -55,11 +57,26 @@ function AppContent() {
     isHydrating,
     isLoadingProfile,
     isUnlocked,
-    refreshPendingStatus,
     setAlertConfig,
     setShowOnboarding,
     showOnboarding,
   } = useDriverBootstrap();
+
+  const handleOnboardingExit = useCallback((reason: OnboardingExitReason) => {
+    if (reason === 'closed') {
+      setShowOnboarding(false);
+      return;
+    }
+
+    if (!authUser?.userId) {
+      setShowOnboarding(false);
+      return;
+    }
+
+    markDriverOnboardingCompleted(authUser.userId)
+      .catch(() => undefined)
+      .finally(() => setShowOnboarding(false));
+  }, [authUser?.userId, setShowOnboarding]);
 
   const renderSplashScreen = () => (
     <View style={styles.splashContainer}>
@@ -87,7 +104,6 @@ function AppContent() {
     if (driverAccount.status === 'PENDING_APPROVAL') {
       return (
         <PendingVerificationScreen
-          onRefresh={refreshPendingStatus}
           onSignOut={handleSignOut}
         />
       );
@@ -100,7 +116,7 @@ function AppContent() {
           driverAccount={driverAccount}
           hasOnboarding={showOnboarding}
           onDeleteAccount={handleDeleteAccount}
-          onFinishOnboarding={() => setShowOnboarding(false)}
+          onExitOnboarding={handleOnboardingExit}
           onSignOut={handleSignOut}
         />
       );

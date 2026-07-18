@@ -44,7 +44,9 @@ export function RegisterEmailStep({
         onPress={onNext}
         disabled={!email || loading}
       >
-        <Text style={styles.primaryButtonText}>{t('registration.next', 'Next')}</Text>
+        <Text style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+          {t('registration.next', 'Next')}
+        </Text>
       </TouchableOpacity>
     </>
   );

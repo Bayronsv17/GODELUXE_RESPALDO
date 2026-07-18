@@ -21,19 +21,31 @@ jest.mock('aws-amplify/api', () => ({
 }));
 
 jest.mock('aws-amplify/auth', () => ({
+  autoSignIn: jest.fn(),
+  confirmSignIn: jest.fn(),
   confirmResetPassword: jest.fn(),
   fetchAuthSession: jest.fn(async () => ({})),
   getCurrentUser: jest.fn(),
   resetPassword: jest.fn(),
   signIn: jest.fn(),
-  signOut: jest.fn(),
+  signOut: jest.fn(async () => undefined),
   signUp: jest.fn(),
   confirmSignUp: jest.fn(),
   resendSignUpCode: jest.fn(),
   deleteUser: jest.fn(),
 }));
 
+jest.mock('aws-amplify/auth/cognito', () => ({
+  cognitoUserPoolsTokenProvider: {
+    getTokens: jest.fn(async () => null),
+    tokenOrchestrator: {
+      setTokens: jest.fn(),
+    },
+  },
+}));
+
 jest.mock('aws-amplify/storage', () => ({
+  downloadData: jest.fn(() => ({ result: Promise.resolve({ body: { blob: async () => new Blob() } }) })),
   getUrl: jest.fn(),
   uploadData: jest.fn(() => ({ result: Promise.resolve({}) })),
 }));

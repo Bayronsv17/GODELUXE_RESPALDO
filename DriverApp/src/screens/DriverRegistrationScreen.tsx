@@ -9,20 +9,20 @@ import {
   ScrollView,
   TextInput,
   Alert,
-  Animated,
   Image,
   Keyboard,
   Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useTranslation } from 'react-i18next';
+import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
 import { useDriverStore } from '../store/useDriverStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { DriverAccount, VehicleTier } from '../types';
 import { closeSession } from '../services/authService';
+import { releaseDriverSession } from '../services/driverSessionService';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
 import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
@@ -42,6 +42,7 @@ const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
 type PhoneNumberInputProps = {
   value: string;
   onChangeText: (value: string) => void;
+  editable?: boolean;
 };
 
 type VehicleYearPickerProps = {
@@ -52,7 +53,19 @@ type VehicleYearPickerProps = {
   onSelect: (value: string) => void;
 };
 
-function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
+const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
+  for (const candidate of candidates) {
+    const digits = candidate?.replace(/\D/g, '') ?? '';
+    const localNumber = digits.startsWith('52') ? digits.slice(2) : digits;
+    if (/^\d{10}$/.test(localNumber)) return `+52${localNumber}`;
+  }
+  return '';
+};
+
+const formatMexicanPhone = (phone: string) =>
+  phone.replace(/^\+52/, '').replace(/(\d{3})(\d{3})(\d{4})/, '$1 $2 $3');
+
+function PhoneNumberInput({ value, onChangeText, editable = true }: PhoneNumberInputProps) {
   const inputRef = React.useRef<TextInput>(null);
 
   const handleChangeText = (text: string) => {
@@ -63,7 +76,7 @@ function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
     <TouchableOpacity
       activeOpacity={0.85}
       style={styles.phoneDigitsWrap}
-      onPress={() => inputRef.current?.focus()}
+      onPress={() => editable && inputRef.current?.focus()}
     >
       <View style={styles.phoneDigitsRow}>
         {Array.from({ length: PHONE_LENGTH }, (_, index) => {
@@ -91,7 +104,8 @@ function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
         textContentType="telephoneNumber"
         autoComplete="tel"
         maxLength={PHONE_LENGTH}
-        autoFocus
+        autoFocus={editable}
+        editable={editable}
         caretHidden
       />
     </TouchableOpacity>
@@ -145,14 +159,17 @@ function VehicleYearPicker({ value, placeholder, isOpen, onToggle, onSelect }: V
 
 export default function DriverRegistrationScreen() {
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
   
   const { driverAccount, setDriverAccount } = useDriverStore();
   const { authUser, setAuthUser } = useAuthStore();
+  const verifiedPhone = getVerifiedMexicanPhone(authUser?.phone, authUser?.username, authUser?.email);
+  const verifiedCellphone = verifiedPhone.replace(/^\+52/, '');
 
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitProgressLabel, setSubmitProgressLabel] = useState('');
   const [isExiting, setIsExiting] = useState(false);
+  const [footerHeight, setFooterHeight] = useState(0);
 
   // Validaciones con RegEx
   const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
@@ -162,9 +179,13 @@ export default function DriverRegistrationScreen() {
   const regexPlate = /^[A-Z0-9-]{6,10}$/;
 
   // Step 1: Phone
-  const [cellphone, setCellphone] = useState('');
+  const [cellphone, setCellphone] = useState(verifiedCellphone);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const isStep1Valid = regexPhone.test(cellphone) && acceptedTerms;
+
+  React.useEffect(() => {
+    if (verifiedCellphone) setCellphone(verifiedCellphone);
+  }, [verifiedCellphone]);
 
   // Step 2: Datos de la persona
   const [lastName, setLastName] = useState('');
@@ -202,11 +223,6 @@ export default function DriverRegistrationScreen() {
   const [profilePhotoUri, setProfilePhotoUri] = useState('');
   const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
 
-  const [ineBase64, setIneBase64] = useState('');
-  const [licenseBase64, setLicenseBase64] = useState('');
-  const [profileBase64, setProfileBase64] = useState('');
-  const [circulationBase64, setCirculationBase64] = useState('');
-
   const uploadedDocsCount = [
     inePhotoUri,
     licensePhotoUri,
@@ -241,6 +257,7 @@ export default function DriverRegistrationScreen() {
     Keyboard.dismiss();
     try {
       await AsyncStorage.removeItem('@registration_draft');
+      await releaseDriverSession().catch(() => undefined);
       await closeSession();
     } catch {
       // A stale Cognito session should not keep the user trapped in onboarding.
@@ -260,11 +277,11 @@ export default function DriverRegistrationScreen() {
         
         void 0;
 
-        // REGLA DE ORO (Estilo Uber/Didi): 
-        // Si estamos RECHAZADOS, la verdad absoluta es lo que diga AWS (driverAccount).
+        // Después de un rechazo se conservan los datos del perfil, pero nunca
+        // las rutas de documentos anteriores: deben seleccionarse cuatro fotos nuevas.
         if (driverAccount?.status === 'REJECTED') {
-          void 0;
-          setCellphone(driverAccount.phone?.replace('+52', '') || '');
+          await AsyncStorage.removeItem('@registration_draft');
+          setCellphone(verifiedCellphone || driverAccount.phone?.replace('+52', '') || '');
           setLastName(driverAccount.lastName || '');
           setFirstName(driverAccount.firstName || '');
           setCity(driverAccount.city || '');
@@ -278,23 +295,19 @@ export default function DriverRegistrationScreen() {
           
           setVehiclePlate(driverAccount.vehiclePlate || '');
           
-          // RE-CARGA DE DOCUMENTOS: Si ya existen en AWS, los ponemos en el estado
-          if (driverAccount.documents?.profilePhotoUri) setProfilePhotoUri(driverAccount.documents.profilePhotoUri);
-          if (driverAccount.documents?.licensePhotoUri) setLicensePhotoUri(driverAccount.documents.licensePhotoUri);
-          if (driverAccount.documents?.inePhotoUri) setInePhotoUri(driverAccount.documents.inePhotoUri);
-          if (driverAccount.documents?.circulationCardPhotoUri) setCirculationCardPhotoUri(driverAccount.documents.circulationCardPhotoUri);
+          setInePhotoUri('');
+          setLicensePhotoUri('');
+          setProfilePhotoUri('');
+          setCirculationCardPhotoUri('');
           
           setSelectedTier(normalizeServiceType(driverAccount.vehicleTier) ?? 'Go Taxi');
           
-          if (localData?.autoColor) setAutoColor(localData.autoColor);
-          if (localData?.licenseNumberText) setLicenseNumberText(localData.licenseNumberText);
-          
-          return; // Salimos, ya llenamos con AWS
+          return;
         }
 
         // Si no estamos rechazados, usamos el borrador normal (flujo de registro inicial)
         if (localData) {
-          setCellphone(localData.cellphone || '');
+          setCellphone(verifiedCellphone || localData.cellphone || '');
           setLastName(localData.lastName || '');
           setFirstName(localData.firstName || '');
           setCity(localData.city || '');
@@ -316,12 +329,10 @@ export default function DriverRegistrationScreen() {
           
           if (localData.step) setStep(localData.step);
         }
-      } catch (e) {
-        void 0;
-      }
+      } catch {}
     };
     loadSavedData();
-  }, [driverAccount]);
+  }, [driverAccount, verifiedCellphone]);
 
   React.useEffect(() => {
     const saveData = async () => {
@@ -346,34 +357,30 @@ export default function DriverRegistrationScreen() {
   ]);
 
   const pickDocumentImage = async (field: 'ine' | 'license' | 'profile' | 'circulation') => {
-    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1, includeBase64: true });
+    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
     if (result.didCancel || !result.assets || result.assets.length === 0) return;
     const uri = result.assets[0].uri || '';
-    const base64 = result.assets[0].base64 || '';
     if (!uri) return;
 
     if (field === 'ine') {
       setInePhotoUri(uri);
-      setIneBase64(base64);
     } else if (field === 'license') {
       setLicensePhotoUri(uri);
-      setLicenseBase64(base64);
     } else if (field === 'profile') {
       setProfilePhotoUri(uri);
-      setProfileBase64(base64);
     } else if (field === 'circulation') {
       setCirculationCardPhotoUri(uri);
-      setCirculationBase64(base64);
     }
   };
 
   const submitRegistration = async () => {
     if (!authUser || !isStep5Valid) return;
     setIsSubmitting(true);
+    setSubmitProgressLabel(t('registration.preparingDocuments', 'Preparing documents...'));
     try {
       const account: DriverAccount = {
         userId: authUser.userId,
-        phone: `+52${cellphone}`,
+        phone: authUser.phone || `+52${cellphone}`,
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         city: city.trim(),
@@ -399,16 +406,22 @@ export default function DriverRegistrationScreen() {
 
       // 1. Subir archivos a S3 si es necesario
       const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account, {
-        profilePhotoUri: profileBase64,
-        licensePhotoUri: licenseBase64,
-        inePhotoUri: ineBase64,
-        circulationCardPhotoUri: circulationBase64,
+        onProgress: ({ completed, total }) => {
+          if (total > 0 && completed > 0) {
+            setSubmitProgressLabel(t('registration.uploadingDocumentsProgress', {
+              completed,
+              total,
+            }));
+          }
+        },
       });
 
       // 2. Registrar/Actualizar en AppSync
+      setSubmitProgressLabel(t('registration.savingRegistration', 'Saving registration...'));
       await submitProviderOnboarding(authUser, accountWithS3Links);
 
       // Limpiar borrador tras éxito
+      setSubmitProgressLabel(t('registration.finishingRegistration', 'Finishing...'));
       await AsyncStorage.removeItem('@registration_draft');
       
       const finalPayload = { ...accountWithS3Links, status: 'PENDING_APPROVAL' } as DriverAccount;
@@ -422,6 +435,7 @@ export default function DriverRegistrationScreen() {
       Alert.alert(t('registration.registrationErrorTitle', 'Registration error'), gqlError);
     } finally {
       setIsSubmitting(false);
+      setSubmitProgressLabel('');
     }
   };
 
@@ -438,25 +452,29 @@ export default function DriverRegistrationScreen() {
         <TouchableOpacity onPress={handleExit} style={styles.iconBtn} disabled={isExiting}>
           <Icon name="close" size={26} color="#1C1C1E" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t('registration.signUp', 'Sign up')}</Text>
+        <Text style={styles.headerTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>Registro de conductor</Text>
       </View>
     </View>
   );
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+    <EdgeToEdgeScreen style={styles.root} keyboardAvoiding={false} testID="registration-safe-screen">
       <TopHeader />
       
       {/* ── Barra de Progreso VIP ────────────────── */}
       <View style={styles.progressContainer}>
         <View style={styles.progressTrack}>
-          <Animated.View style={[styles.progressBar, { width: `${(step / 5) * 100}%` }]} />
+          <View style={[styles.progressBar, { width: `${(step / 5) * 100}%` }]} />
         </View>
         <Text style={styles.progressText}>{t('registration.stepCounter', { step })}</Text>
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          testID="registration-scroll"
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: footerHeight + 24 }]}
+          keyboardShouldPersistTaps="handled"
+        >
           
           {driverAccount?.status === 'REJECTED' && (
             <View style={styles.rejectionBanner}>
@@ -472,22 +490,34 @@ export default function DriverRegistrationScreen() {
 
           {step === 1 && (
             <View style={styles.stepBlock}>
-              <Text style={styles.mainTitle}>{t('registration.enterPhone', 'Enter your phone')}</Text>
+              <Text style={styles.mainTitle}>{verifiedPhone ? 'Tu número está verificado' : 'Ingresa tu número celular'}</Text>
 
-              <View style={styles.phoneInputRow}>
+              {verifiedPhone ? (
+                <View style={styles.verifiedPhoneRow}>
+                  <View style={styles.verifiedPhoneIcon}>
+                    <Icon name="checkmark" size={18} color="#FFFFFF" />
+                  </View>
+                  <View>
+                    <Text style={styles.verifiedPhoneNumber}>+52 {formatMexicanPhone(verifiedPhone)}</Text>
+                    <Text style={styles.verifiedPhoneCaption}>Número verificado por SMS</Text>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.phoneInputRow}>
                 <View style={styles.countryCodeBox}>
                   <Text style={styles.countryCodeText}>🇲🇽 +52</Text>
                   <Icon name="chevron-down" size={16} color="#1C1C1E" />
                 </View>
-                <PhoneNumberInput value={cellphone} onChangeText={setCellphone} />
-              </View>
+                  <PhoneNumberInput value={cellphone} onChangeText={setCellphone} />
+                </View>
+              )}
               
               <TouchableOpacity style={styles.termsRow} onPress={() => setAcceptedTerms(!acceptedTerms)}>
                 <View style={[styles.checkbox, acceptedTerms && styles.checkboxActive]}>
                   {acceptedTerms && <Icon name="checkmark" size={14} color="#FFF" />}
                 </View>
                 <Text style={styles.termsText}>
-                  {t('registration.phoneTermsShort', 'I have read and accept the Terms and Conditions')}
+                  He leído y acepto los Términos y condiciones
                 </Text>
               </TouchableOpacity>
             </View>
@@ -627,9 +657,9 @@ export default function DriverRegistrationScreen() {
           {step === 5 && (
             <View style={styles.stepBlock}>
               <View style={styles.docHeaderTitleRow}>
-                 <Text style={styles.docMainTitle}>{t('registration.requiredDocuments', 'Required documents')}</Text>
+                 <Text style={styles.docMainTitle} numberOfLines={2}>{t('registration.requiredDocuments', 'Required documents')}</Text>
                  <View style={{ flex: 1, minWidth: 10 }} />
-                 <Text style={styles.docCounterText}>
+                 <Text style={styles.docCounterText} numberOfLines={1}>
                     <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 4 {t('registration.files', 'files')}
                  </Text>
               </View>
@@ -637,7 +667,7 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('ine')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>{t('registration.officialId', 'Official ID (INE/IFE)')}</Text>
+                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.officialId', 'Official ID (INE/IFE)')}</Text>
                   {!inePhotoUri ? <Text style={styles.docItemPending}>{t('registration.uploadFirst', 'We suggest uploading this first.')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
@@ -646,7 +676,7 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('license')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>{t('registration.license', 'Driver license')}</Text>
+                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.license', 'Driver license')}</Text>
                   {!licensePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
@@ -655,7 +685,7 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('profile')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>{t('registration.profilePhotoTitle', 'Profile photo')}</Text>
+                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.profilePhotoTitle', 'Profile photo')}</Text>
                   {!profilePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
@@ -664,7 +694,7 @@ export default function DriverRegistrationScreen() {
               <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('circulation')}>
                 <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
                 <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle}>{t('registration.circulationCard', 'Valid vehicle registration card')}</Text>
+                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.circulationCard', 'Valid vehicle registration card')}</Text>
                   {!circulationCardPhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
                 </View>
                 <Icon name="chevron-forward" size={18} color="#C7C7CC" />
@@ -679,28 +709,32 @@ export default function DriverRegistrationScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <View style={styles.bottomFixedWrap}>
+      <View
+        testID="registration-footer"
+        style={styles.bottomFixedWrap}
+        onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
+      >
         {step === 1 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep1Valid && styles.disabledBtn]} disabled={!isStep1Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep1Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
+            <Text style={[styles.mainBtnText, !isStep1Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
         
         {step === 2 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep2Valid && styles.disabledBtn]} disabled={!isStep2Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep2Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
+            <Text style={[styles.mainBtnText, !isStep2Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
         {step === 3 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep3Valid && styles.disabledBtn]} disabled={!isStep3Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
+            <Text style={[styles.mainBtnText, !isStep3Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
         {step === 4 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep4Valid && styles.disabledBtn]} disabled={!isStep4Valid} onPress={handleNext}>
-            <Text style={[styles.mainBtnText, !isStep4Valid && styles.disabledBtnText]}>{t('registration.nextStep', 'Next step')}</Text>
+            <Text style={[styles.mainBtnText, !isStep4Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
 
@@ -710,14 +744,19 @@ export default function DriverRegistrationScreen() {
             disabled={!isStep5Valid || isSubmitting} 
             onPress={submitRegistration}
           >
-            <Text style={[styles.mainBtnText, (!isStep5Valid || isSubmitting) && styles.disabledBtnText]}>
-              {isSubmitting ? t('registration.uploadingDocuments', 'Uploading documents...') : t('registration.finishRegistration', 'Finish registration')}
+            <Text
+              style={[styles.mainBtnText, (!isStep5Valid || isSubmitting) && styles.disabledBtnText]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.82}
+            >
+              {isSubmitting ? (submitProgressLabel || t('registration.preparingDocuments', 'Preparing documents...')) : t('registration.finishRegistration', 'Finish registration')}
             </Text>
           </TouchableOpacity>
         )}
       </View>
 
-    </View>
+    </EdgeToEdgeScreen>
   );
 }
 
@@ -735,6 +774,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   iconBtn: {
     padding: 8,
@@ -744,6 +785,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1C1C1E',
     marginLeft: 8,
+    flex: 1,
+    minWidth: 0,
   },
   scrollContent: {
     flexGrow: 1,
@@ -779,9 +822,13 @@ const styles = StyleSheet.create({
   },
 
   mainTitle: { fontSize: 26, fontWeight: '700', color: '#1C1C1E', marginBottom: 32 },
-  phoneInputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 12, marginBottom: 24 },
-  countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, marginRight: 16, gap: 6 },
-  countryCodeText: { color: '#1C1C1E', fontSize: 16, fontWeight: '600' },
+  phoneInputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 12, marginBottom: 24, minWidth: 0 },
+  verifiedPhoneRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 18, marginBottom: 24 },
+  verifiedPhoneIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#15803D', alignItems: 'center', justifyContent: 'center' },
+  verifiedPhoneNumber: { color: '#1C1C1E', fontSize: 18, fontWeight: '700' },
+  verifiedPhoneCaption: { color: '#6E6E73', fontSize: 13, marginTop: 3 },
+  countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 10, paddingVertical: 9, borderRadius: 20, marginRight: 10, gap: 4, flexShrink: 0 },
+  countryCodeText: { color: '#1C1C1E', fontSize: 14, fontWeight: '600' },
   phoneDigitsWrap: {
     flex: 1,
     minWidth: 0,
@@ -793,7 +840,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   phoneDigitSlot: {
-    width: 17,
+    width: 13,
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
@@ -805,7 +852,7 @@ const styles = StyleSheet.create({
   },
   phoneDigitText: {
     color: '#1C1C1E',
-    fontSize: 23,
+    fontSize: 19,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -813,7 +860,7 @@ const styles = StyleSheet.create({
     color: '#C7C7CC',
   },
   phoneDigitGap: {
-    width: 8,
+    width: 4,
   },
   phoneHiddenInput: {
     position: 'absolute',
@@ -956,6 +1003,7 @@ const styles = StyleSheet.create({
   },
   tierInfo: {
     flex: 1,
+    minWidth: 0,
     marginRight: 12,
   },
   tierHeaderRow: {
@@ -1000,12 +1048,12 @@ const styles = StyleSheet.create({
   radioInner: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#1C1C1E' },
 
   docHeaderTitleRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 20 },
-  docMainTitle: { fontSize: 20, fontWeight: '700', color: '#1C1C1E', flexWrap: 'nowrap' },
-  docCounterText: { fontSize: 16, fontWeight: '600', color: '#6b7280', flexWrap: 'nowrap' },
+  docMainTitle: { fontSize: 20, fontWeight: '700', color: '#1C1C1E', flex: 1, minWidth: 0 },
+  docCounterText: { fontSize: 16, fontWeight: '600', color: '#6b7280', flexShrink: 0 },
   
   docItemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
   docItemIconBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F3F4F6', alignItems: 'center', justifyContent: 'center', marginRight: 16 },
-  docItemInfo: { flex: 1 },
+  docItemInfo: { flex: 1, minWidth: 0 },
   docItemTitle: { color: '#1C1C1E', fontSize: 16, fontWeight: '700', marginBottom: 2 },
   docItemNeutral: { color: '#8E8E93', fontSize: 14 },
   docItemPending: { color: '#FF6A00', fontSize: 14 },
@@ -1017,7 +1065,7 @@ const styles = StyleSheet.create({
   bottomFixedWrap: {
     paddingHorizontal: 24,
     paddingTop: 16,
-    paddingBottom: Platform.OS === 'ios' ? 0 : 20,
+    paddingBottom: 16,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: '#f3f4f6',
@@ -1042,6 +1090,8 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '700',
+    flexShrink: 1,
+    textAlign: 'center',
   },
   disabledBtnText: {
     color: '#D1D5DB',

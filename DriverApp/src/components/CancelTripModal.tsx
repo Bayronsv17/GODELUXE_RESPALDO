@@ -5,9 +5,12 @@ import {
     Text,
     TouchableOpacity,
     View,
+    ScrollView,
+    useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const BEFORE_PICKUP_REASONS = [
     'cannotReachPickup',
@@ -42,6 +45,8 @@ export default function CancelTripModal({
     phase = 'beforePickup',
 }: Props) {
     const { t } = useTranslation();
+    const { height } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
     const [selected, setSelected] = useState<string | null>(null);
     const reasons = phase === 'atPickup' ? AT_PICKUP_REASONS : BEFORE_PICKUP_REASONS;
     const subtitle = phase === 'atPickup'
@@ -68,7 +73,21 @@ export default function CancelTripModal({
             accessibilityViewIsModal
         >
             <View style={styles.overlay}>
-                <View style={styles.sheet}>
+                <View
+                    testID="cancel-trip-sheet"
+                    style={[
+                        styles.sheet,
+                        {
+                            maxHeight: height - Math.max(insets.top, 12),
+                            paddingBottom: Math.max(insets.bottom, 16),
+                        },
+                    ]}
+                >
+                    <ScrollView
+                        contentContainerStyle={styles.sheetContent}
+                        showsVerticalScrollIndicator={false}
+                        bounces={false}
+                    >
                     <View style={styles.header}>
                         <View style={styles.warningIcon}>
                             <Icon name="alert-circle" size={24} color="#EF4444" />
@@ -132,6 +151,7 @@ export default function CancelTripModal({
                             <Text style={styles.btnDangerText} accessible={false}>{t('cancelTrip.confirm', 'Confirm')}</Text>
                         </TouchableOpacity>
                     </View>
+                    </ScrollView>
                 </View>
             </View>
         </Modal>
@@ -148,9 +168,12 @@ const styles = StyleSheet.create({
         backgroundColor: '#FFFFFF',
         borderTopLeftRadius: 28,
         borderTopRightRadius: 28,
-        paddingBottom: 36,
         borderTopWidth: 1,
         borderColor: '#E5E5EA',
+        overflow: 'hidden',
+    },
+    sheetContent: {
+        paddingBottom: 4,
     },
     header: {
         alignItems: 'center',

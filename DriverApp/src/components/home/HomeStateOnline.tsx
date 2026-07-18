@@ -1,286 +1,149 @@
 ﻿import React, { useRef, useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Animated, PanResponder, Modal, Easing } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Animated, PanResponder, Easing, useWindowDimensions, AccessibilityInfo, LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOrderStore } from '../../store/useOrderStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useTranslation } from 'react-i18next';
-import Icon from 'react-native-vector-icons/Ionicons';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { AppIcon } from '../ui/AppIcon';
+import { SafetyCenterSheet } from './SafetyCenterSheet';
 
 interface Props {
   onDisconnect: () => void;
   loading?: boolean;
   onOpenSupportChat?: () => void;
   onTriggerSOS?: () => void;
+  currentArea?: string;
 }
 
 
 
-// Cuánto se mueve el card hacia abajo cuando está colapsado (oculta estadísticas y botón)
-const COLLAPSED_OFFSET = 170;
 // JS driver here is safer under Fabric when these cards mount/unmount rapidly.
 const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
+const COLLAPSED_VISIBLE_HEIGHT = 88;
 
-
-// Borde giratorio 360° alrededor de la tarjeta
-const SpinningBorder: React.FC<{ width: number; height: number }> = ({ width, height }) => {
-  const rotation = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(0)).current;
+const SearchPulse: React.FC<{ reduceMotion: boolean }> = ({ reduceMotion }) => {
+  const progress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const spinLoop = Animated.loop(
-      Animated.timing(rotation, {
-        toValue: 1,
-        duration: 3200,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 1300,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 0,
-          duration: 1300,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ])
-    );
+    if (reduceMotion) {
+      progress.stopAnimation();
+      progress.setValue(0);
+      return;
+    }
 
-    spinLoop.start();
-    pulseLoop.start();
+    const loop = Animated.loop(
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 1400,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
 
     return () => {
-      spinLoop.stop();
-      pulseLoop.stop();
-      rotation.stopAnimation();
-      pulse.stopAnimation();
+      loop.stop();
+      progress.stopAnimation();
     };
-  }, [pulse, rotation]);
+  }, [progress, reduceMotion]);
 
-  const runnerWidth = 92;
-  const runnerHeight = 42;
-  const maxX = Math.max(width - runnerWidth - 10, 10);
-  const maxY = Math.max(height - runnerHeight - 8, 8);
-  const topX = rotation.interpolate({
-    inputRange: [0, 0.25],
-    outputRange: [10, maxX],
-    extrapolate: 'clamp',
-  });
-  const rightY = rotation.interpolate({
-    inputRange: [0.25, 0.5],
-    outputRange: [8, maxY],
-    extrapolate: 'clamp',
-  });
-  const bottomX = rotation.interpolate({
-    inputRange: [0.5, 0.75],
-    outputRange: [maxX, 10],
-    extrapolate: 'clamp',
-  });
-  const leftY = rotation.interpolate({
-    inputRange: [0.75, 1],
-    outputRange: [maxY, 8],
-    extrapolate: 'clamp',
-  });
-  const topOpacity = rotation.interpolate({
-    inputRange: [0, 0.24, 0.26, 1],
-    outputRange: [1, 1, 0, 0],
-    extrapolate: 'clamp',
-  });
-  const rightOpacity = rotation.interpolate({
-    inputRange: [0, 0.24, 0.26, 0.49, 0.51, 1],
-    outputRange: [0, 0, 1, 1, 0, 0],
-    extrapolate: 'clamp',
-  });
-  const bottomOpacity = rotation.interpolate({
-    inputRange: [0, 0.49, 0.51, 0.74, 0.76, 1],
-    outputRange: [0, 0, 1, 1, 0, 0],
-    extrapolate: 'clamp',
-  });
-  const leftOpacity = rotation.interpolate({
-    inputRange: [0, 0.74, 0.76, 1],
-    outputRange: [0, 0, 1, 1],
-    extrapolate: 'clamp',
-  });
-  const glowOpacity = pulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.22, 0.5],
-  });
+  const dotOpacity = (offset: number) => reduceMotion
+    ? 0.72
+    : progress.interpolate({
+        inputRange: [0, Math.max(0.01, offset), Math.min(0.99, offset + 0.18), 1],
+        outputRange: [0.28, 0.28, 1, 0.28],
+        extrapolate: 'clamp',
+      });
 
-  // Tamaño del cuadrado que rota (diagonal del rectángulo para cubrir todas las esquinas)
   return (
-    <View
-      style={[
-        StyleSheet.absoluteFillObject,
-        { borderRadius: 22, overflow: 'hidden' },
-      ]}
-      pointerEvents="none"
-    >
-      <Animated.View style={[styles.searchCardGlow, { opacity: glowOpacity }]} />
-      <Animated.View style={[styles.searchRunnerSoftHorizontal, { opacity: topOpacity, transform: [{ translateX: topX }] }]} />
-      <Animated.View style={[styles.searchRunnerHorizontal, { opacity: topOpacity, transform: [{ translateX: topX }] }]} />
-      <Animated.View style={[styles.searchRunnerSoftVertical, { opacity: rightOpacity, right: 0, transform: [{ translateY: rightY }] }]} />
-      <Animated.View style={[styles.searchRunnerVertical, { opacity: rightOpacity, right: 0, transform: [{ translateY: rightY }] }]} />
-      <Animated.View style={[styles.searchRunnerSoftHorizontal, { opacity: bottomOpacity, bottom: 0, transform: [{ translateX: bottomX }] }]} />
-      <Animated.View style={[styles.searchRunnerHorizontal, { opacity: bottomOpacity, bottom: 0, transform: [{ translateX: bottomX }] }]} />
-      <Animated.View style={[styles.searchRunnerSoftVertical, { opacity: leftOpacity, left: 0, transform: [{ translateY: leftY }] }]} />
-      <Animated.View style={[styles.searchRunnerVertical, { opacity: leftOpacity, left: 0, transform: [{ translateY: leftY }] }]} />
-      {/* Capa interior que oculta el centro, dejando solo el borde visible */}
-      <Animated.View
-        style={[
-          styles.searchNeonRunner,
-          {
-            position: 'absolute',
-            width: 82,
-            height: 5,
-            left: 0,
-            top: 0,
-            opacity: 0,
-            borderRadius: 999,
-            transform: [{ translateX: topX }],
-            // Gradiente simulado: mitad dorada, mitad transparente
-            backgroundColor: '#F6D365',
-            borderWidth: 0,
-            borderTopColor: '#F6D365',
-            borderRightColor: '#F6D365',
-            borderBottomColor: 'transparent',
-            borderLeftColor: 'transparent',
-          },
-        ]}
-      />
-      {/* Capa de máscara interior para dejar solo el borde del card */}
-      <Animated.View
-        style={[
-          styles.searchNeonRunnerSoft,
-          {
-            opacity: 0,
-            transform: [{ translateX: topX }],
-          },
-        ]}
-      />
+    <View style={styles.searchPulse} pointerEvents="none" accessibilityElementsHidden>
+      {[0, 0.22, 0.44].map((offset, index) => (
+        <Animated.View key={index} style={[styles.searchPulseDot, { opacity: dotOpacity(offset) }]} />
+      ))}
     </View>
   );
 };
 
-
-
-const SearchStatusCard: React.FC<{ quote: string }> = ({ quote }) => {
-  return (
-    <View style={styles.searchStatusCardWrapper}>
-      <View style={styles.darkStatusCard}>
-        <View style={styles.darkCardDecorCircle} />
-        <View style={styles.darkCardHeaderRow}>
-          <Text style={styles.darkCardBrand}>GO DELUXE</Text>
-        </View>
-        <View style={styles.searchTitleRow}>
-          <Text style={styles.darkCardTitle}>{quote}</Text>
-          <ActivityIndicator color="#F6D365" size="small" style={styles.searchSpinner} />
-        </View>
-      </View>
-    </View>
-  );
-};
-
-export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS }) => {
+export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS, currentArea }) => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
   const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const authUser = useAuthStore(state => state.authUser);
   const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
-
-  const quote = t('online.searchingTrips', 'Buscando viajes...');
+  const fallbackCollapsedOffset = Math.min(190, Math.max(132, Math.round(height * 0.26)));
+  const sheetMaxHeight = Math.max(260, height - insets.top - insets.bottom - 88);
+  const isNarrowScreen = width < 360;
 
   const translateY = useRef(new Animated.Value(0)).current;
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const collapsedOffset = sheetHeight > 0
+    ? Math.max(0, sheetHeight - COLLAPSED_VISIBLE_HEIGHT)
+    : fallbackCollapsedOffset;
+  const collapsedOffsetRef = useRef(collapsedOffset);
   const isCollapsed = useRef(false);
+  const reduceMotionRef = useRef(false);
   const dragStartY = useRef(0);
   const [showSafetyModal, setShowSafetyModal] = useState(false);
-  const safetySlideAnim = useRef(new Animated.Value(350)).current;
-  const [showSOSConfirm, setShowSOSConfirm] = useState(false);
-  const sosScaleAnim = useRef(new Animated.Value(0)).current;
-  const sosPulse = useRef(new Animated.Value(1)).current;
-  const sosPulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  collapsedOffsetRef.current = collapsedOffset;
+  reduceMotionRef.current = reduceMotion;
 
-  const openSafetyModal = () => {
-    setShowSafetyModal(true);
-    safetySlideAnim.setValue(350);
-    Animated.spring(safetySlideAnim, {
-      toValue: 0,
-      tension: 110,
-      friction: 14,
-      useNativeDriver: false,
-    }).start();
-  };
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
+      if (mounted) setReduceMotion(enabled);
+    }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
 
-  const closeSafetyModal = () => {
-    Animated.timing(safetySlideAnim, {
-      toValue: 350,
-      duration: 220,
-      easing: Easing.bezier(0.25, 1, 0.5, 1),
-      useNativeDriver: false,
-    }).start(() => {
-      setShowSafetyModal(false);
-    });
-  };
-
-  const openSOSConfirm = () => {
-    setShowSOSConfirm(true);
-    sosScaleAnim.setValue(0);
-    Animated.spring(sosScaleAnim, {
-      toValue: 1,
-      tension: 140,
-      friction: 10,
-      useNativeDriver: false,
-    }).start();
-
-    sosPulseLoopRef.current?.stop();
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(sosPulse, { toValue: 1.15, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
-        Animated.timing(sosPulse, { toValue: 1, duration: 600, easing: Easing.inOut(Easing.ease), useNativeDriver: false }),
-      ])
-    );
-    sosPulseLoopRef.current = pulseLoop;
-    pulseLoop.start();
-  };
-
-  const closeSOSConfirm = () => {
-    sosPulseLoopRef.current?.stop();
-    sosPulseLoopRef.current = null;
-    sosPulse.stopAnimation();
-    Animated.timing(sosScaleAnim, {
-      toValue: 0,
-      duration: 180,
-      easing: Easing.in(Easing.cubic),
-      useNativeDriver: false,
-    }).start(() => setShowSOSConfirm(false));
-  };
+  useEffect(() => {
+    if (isCollapsed.current && sheetHeight > 0) {
+      translateY.setValue(collapsedOffset);
+    }
+  }, [collapsedOffset, sheetHeight, translateY]);
 
   useEffect(() => {
     return () => {
-      sosPulseLoopRef.current?.stop();
       translateY.stopAnimation();
-      safetySlideAnim.stopAnimation();
-      sosScaleAnim.stopAnimation();
-      sosPulse.stopAnimation();
     };
-  }, [safetySlideAnim, sosPulse, sosScaleAnim, translateY]);
+  }, [translateY]);
 
   const snapToExpanded = () => {
     isCollapsed.current = false;
+    setCollapsed(false);
+    if (reduceMotionRef.current) {
+      translateY.setValue(0);
+      return;
+    }
     Animated.spring(translateY, { toValue: 0, ...SPRING }).start();
   };
 
   const snapToCollapsed = () => {
     isCollapsed.current = true;
-    Animated.spring(translateY, { toValue: COLLAPSED_OFFSET, ...SPRING }).start();
+    setCollapsed(true);
+    if (reduceMotionRef.current) {
+      translateY.setValue(collapsedOffsetRef.current);
+      return;
+    }
+    Animated.spring(translateY, { toValue: collapsedOffsetRef.current, ...SPRING }).start();
+  };
+
+  const toggleSheet = () => {
+    if (isCollapsed.current) snapToExpanded();
+    else snapToCollapsed();
+  };
+
+  const handleSheetLayout = (event: LayoutChangeEvent) => {
+    const nextHeight = Math.round(event.nativeEvent.layout.height);
+    setSheetHeight(previousHeight => previousHeight === nextHeight ? previousHeight : nextHeight);
   };
 
   const panResponder = useRef(
@@ -293,7 +156,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
       },
       onPanResponderMove: (_, { dy }) => {
         const next = dragStartY.current + dy;
-        translateY.setValue(Math.max(0, Math.min(COLLAPSED_OFFSET, next)));
+        translateY.setValue(Math.max(0, Math.min(collapsedOffsetRef.current, next)));
       },
       onPanResponderRelease: (_, { dy, vy }) => {
         // Si fue un toque simple sin arrastrar (tap)
@@ -310,7 +173,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         const currentVal = dragStartY.current + dy;
         const shouldCollapse =
           vy > 0.5 ||                                       // swipe rápido hacia abajo
-          (vy > -0.3 && currentVal > COLLAPSED_OFFSET / 2); // pasó la mitad sin velocidad fuerte hacia arriba
+          (vy > -0.3 && currentVal > collapsedOffsetRef.current / 2); // pasó la mitad sin velocidad fuerte hacia arriba
 
         if (shouldCollapse) {
           snapToCollapsed();
@@ -332,12 +195,12 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
       {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
       <TouchableOpacity
         style={[styles.floatingCircleBtn, { top: insets.top + 66 }]}
-        onPress={openSafetyModal}
+        onPress={() => setShowSafetyModal(true)}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel={t('online.safetyCenter', 'Safety center')}
+        accessibilityLabel={t('safetyCenter.title', 'Safety center')}
       >
-        <Icon name="shield-checkmark" size={22} color="#111111" />
+        <AppIcon name="health-and-safety" size={22} color="#111111" testID="online-safety-icon" />
         {unreadSupportCount > 0 && (
           <View style={styles.badgeContainer}>
             <Text style={styles.badgeText}>{unreadSupportCount}</Text>
@@ -347,188 +210,154 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
 
       {/* TARJETA INFERIOR (BOTTOM SHEET DRAGGABLE) */}
       <Animated.View
+        testID="online-bottom-sheet"
+        onLayout={handleSheetLayout}
         style={[
           styles.bottomCard,
           { paddingBottom: Math.max(insets.bottom, 20) },
+          { maxHeight: sheetMaxHeight },
+          isNarrowScreen && styles.bottomCardNarrow,
           { transform: [{ translateY }] }
         ]}
       >
 
-        {/* Área de cabecera arrastrable / clicable (Handle + Buscando {t('online.trips', 'VIAJES')}) */}
-        <View style={styles.headerPressArea} {...panResponder.panHandlers}>
+        {/* Cabecera siempre visible: también funciona como control accesible del panel. */}
+        <View
+          testID="online-sheet-header"
+          style={styles.headerPressArea}
+          accessibilityRole="button"
+          accessibilityLabel={collapsed
+            ? t('online.expandPanel', 'Expand online details')
+            : t('online.collapsePanel', 'Collapse online details')}
+          accessibilityHint={t('online.panelHint', 'Shows your status, activity and shift controls')}
+          accessibilityState={{ expanded: !collapsed }}
+          accessibilityActions={[{ name: collapsed ? 'expand' : 'collapse' }]}
+          onAccessibilityTap={toggleSheet}
+          onAccessibilityAction={event => {
+            if (event.nativeEvent.actionName === 'expand') snapToExpanded();
+            if (event.nativeEvent.actionName === 'collapse') snapToCollapsed();
+          }}
+          {...panResponder.panHandlers}
+        >
           <View style={styles.handleContainer}>
             <View style={styles.handle} />
           </View>
 
-          {/* Tarjeta de estado oscura premium estilo cliente */}
-          <SearchStatusCard quote={quote} />
+          <View style={styles.compactStatusRow}>
+            <View style={styles.onlineDotHalo}>
+              <View style={styles.onlineDot} />
+            </View>
+            <View style={styles.compactStatusText}>
+              <Text style={styles.onlineStatusLabel}>{t('online.onlineStatus', 'ONLINE')}</Text>
+              <Text style={styles.compactSearchLabel} numberOfLines={1}>
+                {t('online.searchingCompact', 'Searching for trips')}
+              </Text>
+            </View>
+            <SearchPulse reduceMotion={reduceMotion} />
+            <AppIcon
+              name={collapsed ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
+              size={24}
+              color="#6B7280"
+              testID={`online-icon-arrow-${collapsed ? 'up' : 'down'}`}
+            />
+          </View>
         </View>
 
-        {/* Contenido Colapsable (Estadísticas y Botón Desconectar) */}
-        <View style={styles.collapsibleContent}>
+        <Animated.View
+          style={[
+            styles.searchStatusCard,
+            {
+              opacity: translateY.interpolate({
+                inputRange: [0, Math.max(1, collapsedOffset * 0.58), Math.max(2, collapsedOffset)],
+                outputRange: [1, 0.25, 0],
+                extrapolate: 'clamp',
+              }),
+            },
+          ]}
+          pointerEvents="none"
+        >
+          <View style={styles.goldAccent} />
+          <View style={styles.searchStatusBody}>
+            <View style={styles.searchTitleRow}>
+              <Text style={styles.searchTitle} numberOfLines={2}>
+                {t('online.searchingNextTrip', 'Searching for your next trip')}
+              </Text>
+              <SearchPulse reduceMotion={reduceMotion} />
+            </View>
+            <Text style={styles.searchDescription}>
+              {t('online.notifyNextTrip', 'We will notify you when a request arrives.')}
+            </Text>
+            {!!currentArea?.trim() && (
+              <View style={styles.areaRow} testID="online-current-area">
+                <AppIcon name="place" size={16} color="#D4AF37" testID="online-icon-place" />
+                <Text style={styles.areaText} numberOfLines={1}>{currentArea.trim()}</Text>
+              </View>
+            )}
+          </View>
+        </Animated.View>
+
+        {/* Contenido colapsable: estadísticas y salida de turno. */}
+        <Animated.View
+          style={[
+            styles.collapsibleContent,
+            {
+              opacity: translateY.interpolate({
+                inputRange: [0, Math.max(1, collapsedOffset * 0.42), Math.max(2, collapsedOffset)],
+                outputRange: [1, 0.15, 0],
+                extrapolate: 'clamp',
+              }),
+            },
+          ]}
+          pointerEvents={collapsed ? 'none' : 'auto'}
+        >
           {/* Strip de estadísticas unificado */}
           <View style={styles.statStrip}>
             <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue}>${totalEarnings.toFixed(2)}</Text>
-              <Text style={styles.statStripLabel}>{t('online.earnings', 'GANANCIAS')}</Text>
+              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>${totalEarnings.toFixed(2)}</Text>
+              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.earnings', 'GANANCIAS')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue}>{totalTrips}</Text>
-              <Text style={styles.statStripLabel}>{t('online.trips', 'VIAJES')}</Text>
+              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalTrips}</Text>
+              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.trips', 'VIAJES')}</Text>
             </View>
             <View style={styles.statStripDivider} />
             <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue}>{totalHours}h</Text>
-              <Text style={styles.statStripLabel}>{t('online.onShift', 'EN TURNO')}</Text>
+              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalHours}h</Text>
+              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.onShift', 'EN TURNO')}</Text>
             </View>
           </View>
 
           <TouchableOpacity
-            style={styles.disconnectButton}
+            testID="end-shift-button"
+            style={[styles.disconnectButton, loading && styles.disconnectButtonDisabled]}
             onPress={onDisconnect}
             disabled={loading}
             activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={t('online.endShift', 'END SHIFT')}
+            accessibilityState={{ disabled: !!loading, busy: !!loading }}
           >
             {loading ? (
-              <ActivityIndicator color="#ffffff" size="small" />
+              <ActivityIndicator color="#111111" size="small" />
             ) : (
-              <Text style={styles.buttonText}>{t('online.endShift', 'FINALIZAR TURNO')}</Text>
+              <>
+                <AppIcon name="power-settings-new" size={20} color="#111111" testID="online-icon-power" />
+                <Text style={styles.buttonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('online.endShift', 'FINALIZAR TURNO')}</Text>
+              </>
             )}
           </TouchableOpacity>
-        </View>
+        </Animated.View>
       </Animated.View>
 
-      {/* MODAL {t('online.safetyCenter', 'Centro de Seguridad')} */}
-      <Modal
+      <SafetyCenterSheet
         visible={showSafetyModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={closeSafetyModal}
-      >
-        <View style={styles.modalOverlay}>
-          <Animated.View style={[styles.safetyModalContainer, { paddingBottom: Math.max(insets.bottom, 24), transform: [{ translateY: safetySlideAnim }] }]}>
-            {/* Header del Modal */}
-            <View style={styles.modalHeader}>
-              <View style={styles.modalHeaderLeft}>
-                <View style={styles.shieldIconBg}>
-                  <Icon name="shield-checkmark" size={24} color="#FFFFFF" />
-                </View>
-                <View>
-                  <Text style={styles.modalTitle}>{t('online.safetyCenter', 'Centro de Seguridad')}</Text>
-                  <View style={styles.modalBadge}>
-                    <View style={styles.activeDot} />
-                    <Text style={styles.modalBadgeText}>{t('online.vipSystem', 'SISTEMA DE ASISTENCIA VIP')}</Text>
-                  </View>
-                </View>
-              </View>
-              <TouchableOpacity onPress={closeSafetyModal} style={styles.closeModalBtn}>
-                <Icon name="close" size={22} color="#0f172a" />
-              </TouchableOpacity>
-            </View>
+        onClose={() => setShowSafetyModal(false)}
+        onConfirmSOS={onTriggerSOS}
+        onOpenSupport={onOpenSupportChat}
+        unreadSupportCount={unreadSupportCount}
+      />
 
-            <Text style={styles.modalSubtitle}>
-              {t('online.safetyTools', 'Herramientas de protección activa para tu tranquilidad en cada viaje.')}
-            </Text>
-
-            {/* Opciones de Seguridad */}
-            <View style={styles.safetyOptionsList}>
-
-              <TouchableOpacity
-                style={[styles.safetyOptionCard, styles.emergencyCard]}
-                onPress={openSOSConfirm}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.optionIconBox, styles.emergencyIconBox]}>
-                  <Icon name="call" size={22} color="#ffffff" />
-                </View>
-                <View style={styles.optionTextContainer}>
-                  <Text style={[styles.optionTitle, styles.emergencyTitle]}>{t('online.activateSOS', 'Activar SOS 911')}</Text>
-                  <Text style={styles.optionDescription}>{t('online.sosDesc', 'Asistencia policial y médica inmediata')}</Text>
-                </View>
-                <Icon name="chevron-forward" size={20} color="#e11d48" />
-              </TouchableOpacity>
-
-              {/* 2. {t('online.support', 'Soporte GO DELUXE 24/7')} */}
-              <TouchableOpacity
-                style={styles.safetyOptionCard}
-                onPress={() => {
-                  closeSafetyModal();
-                  onOpenSupportChat?.();
-                }}
-                activeOpacity={0.8}
-              >
-                <View style={[styles.optionIconBox, styles.supportIconBox]}>
-                  <Icon name="headset" size={22} color="#FFFFFF" />
-                  {unreadSupportCount > 0 && (
-                    <View style={styles.innerBadgeContainer}>
-                      <Text style={styles.badgeText}>{unreadSupportCount}</Text>
-                    </View>
-                  )}
-                </View>
-                <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>{t('online.support', 'Soporte GO DELUXE 24/7')}</Text>
-                  <Text style={styles.optionDescription}>{t('online.supportDesc', 'Línea prioritaria para incidentes de plataforma')}</Text>
-                </View>
-                <Icon name="chevron-forward" size={20} color="#0f172a" />
-              </TouchableOpacity>
-
-            </View>
-          </Animated.View>
-        </View>
-      </Modal>
-
-      {/* MODAL CONFIRMACIÓN SOS 911 — diseño premium de emergencia */}
-      <Modal
-        visible={showSOSConfirm}
-        transparent
-        animationType="fade"
-        onRequestClose={closeSOSConfirm}
-      >
-        <View style={styles.sosOverlay}>
-          <Animated.View style={[styles.sosCard, { transform: [{ scale: sosScaleAnim }] }]}>
-            {/* Icono pulsante */}
-            <View style={styles.sosIconWrapper}>
-              <Animated.View style={[styles.sosPulseRing, { transform: [{ scale: sosPulse }], opacity: sosPulse.interpolate({ inputRange: [1, 1.15], outputRange: [0.35, 0] }) }]} />
-              <View style={styles.sosIconCircle}>
-                <Icon name="call" size={32} color="#ffffff" />
-              </View>
-            </View>
-
-            {/* Texto */}
-            <Text style={styles.sosTitle}>¿{t('online.activateSOS', 'Activar SOS 911')}?</Text>
-            <Text style={styles.sosSubtitle}>
-              {t('online.sosConfirmMessage', 'This will alert emergency services.\nUse it only in real danger situations.')}
-            </Text>
-
-            {/* Divider */}
-            <View style={styles.sosDivider} />
-
-            {/* Botones */}
-            <View style={styles.sosBtnRow}>
-              <TouchableOpacity
-                style={styles.sosBtnCancel}
-                onPress={closeSOSConfirm}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.sosBtnCancelText}>{t('online.cancel', 'Cancelar')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.sosBtnActivate}
-                onPress={() => {
-                  closeSOSConfirm();
-                  setShowSafetyModal(false);
-                  onTriggerSOS?.();
-                }}
-                activeOpacity={0.85}
-              >
-                <Icon name="call" size={16} color="#ffffff" style={{ marginRight: 6 }} />
-                <Text style={styles.sosBtnActivateText}>{t('online.activate', 'ACTIVAR')}</Text>
-              </TouchableOpacity>
-            </View>
-          </Animated.View>
-        </View>
-      </Modal>
     </View>
   );
 });
@@ -538,183 +367,102 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     zIndex: 10,
   },
-  darkStatusCard: {
-    backgroundColor: '#111111',
-    borderRadius: 19,
-    paddingHorizontal: 20,
-    paddingVertical: 20,
-    position: 'relative',
-    overflow: 'hidden',
-    width: '100%',
-  },
-  searchStatusCardWrapper: {
-    width: '100%',
-    marginBottom: 12,
-    borderRadius: 22,
-    padding: 2.5,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#CFAE3E',
-    shadowColor: '#111111',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
-    elevation: 4,
-  },
-  searchTitleRow: {
+  compactStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginTop: 10,
+    minHeight: 48,
+    paddingBottom: 8,
   },
-  searchSpinner: {
-    transform: [{ scale: 0.82 }],
-  },
-  spinningCardWrapper: {
-    width: '100%',
-    marginBottom: 12,
-    borderRadius: 22,
-    padding: 2.5,
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#CFAE3E',
-    shadowColor: '#F6D365',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    elevation: 4,
-  },
-  searchCardGlow: {
-    ...StyleSheet.absoluteFillObject,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#F6D365',
-    backgroundColor: '#CFAE3E',
-  },
-  searchNeonRunner: {
-    position: 'absolute',
-    width: 82,
-    height: 5,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    shadowColor: '#F6D365',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.95,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  searchNeonRunnerSoft: {
-    position: 'absolute',
-    width: 112,
-    height: 13,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    opacity: 0.28,
-  },
-  searchRunnerHorizontal: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: 92,
-    height: 5,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    shadowColor: '#F6D365',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
-    elevation: 10,
-  },
-  searchRunnerSoftHorizontal: {
-    position: 'absolute',
-    top: -4,
-    left: 0,
-    width: 118,
-    height: 14,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    opacity: 0.24,
-  },
-  searchRunnerVertical: {
-    position: 'absolute',
-    top: 0,
-    width: 5,
-    height: 42,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    shadowColor: '#F6D365',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
-    elevation: 10,
-  },
-  searchRunnerSoftVertical: {
-    position: 'absolute',
-    top: 0,
-    width: 14,
-    height: 64,
-    borderRadius: 999,
-    backgroundColor: '#F6D365',
-    opacity: 0.24,
-  },
-  darkCardDecorCircle: {
-    position: 'absolute',
-    right: -40,
-    bottom: -40,
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    backgroundColor: '#1e293b',
-    opacity: 0.45,
-  },
-  darkCardHeaderRow: {
-    flexDirection: 'row',
+  onlineDotHalo: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EAF7EF',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  darkCardBrand: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: 0.6,
-  },
-  darkCardTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#ffffff',
-    letterSpacing: -0.4,
-    marginBottom: 4,
-    textAlign: 'left',
-  },
-  darkCardSub: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#94a3b8',
-    lineHeight: 18,
-    textAlign: 'left',
-  },
-  onlineBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#064e3b',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 20,
-    alignSelf: 'flex-start',
-    marginTop: 10,
-    gap: 6,
+    justifyContent: 'center',
+    marginRight: 10,
   },
   onlineDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#10b981',
+    backgroundColor: '#2E7D32',
   },
-  onlineBadgeText: {
-    color: '#34d399',
-    fontSize: 11,
+  compactStatusText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  onlineStatusLabel: {
+    color: '#2E7D32',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+    lineHeight: 14,
+  },
+  compactSearchLabel: {
+    color: '#1C1B1F',
+    fontSize: 14,
     fontWeight: '700',
+    lineHeight: 19,
+  },
+  searchPulse: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+  },
+  searchPulseDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#D4AF37',
+  },
+  searchStatusCard: {
+    flexDirection: 'row',
+    backgroundColor: '#171717',
+    borderRadius: 18,
+    marginBottom: 12,
+    minHeight: 116,
+    overflow: 'hidden',
+  },
+  goldAccent: {
+    width: 3,
+    backgroundColor: '#D4AF37',
+  },
+  searchStatusBody: {
+    flex: 1,
+    paddingHorizontal: 17,
+    paddingVertical: 16,
+  },
+  searchTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  searchTitle: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: '800',
+    letterSpacing: -0.35,
+  },
+  searchDescription: {
+    color: '#B8B5AC',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 5,
+  },
+  areaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 10,
+  },
+  areaText: {
+    flex: 1,
+    color: '#E8E5DE',
+    fontSize: 12,
+    fontWeight: '600',
   },
   floatingCircleBtn: {
     position: 'absolute',
@@ -740,17 +488,20 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: '#ffffff',
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     paddingHorizontal: 20,
-    paddingTop: 10,
+    paddingTop: 8,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.12,
-    shadowRadius: 24,
-    elevation: 20,
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    elevation: 14,
     borderTopWidth: 1,
     borderTopColor: '#f1f5f9',
+  },
+  bottomCardNarrow: {
+    paddingHorizontal: 16,
   },
   headerPressArea: {
     width: '100%',
@@ -758,13 +509,14 @@ const styles = StyleSheet.create({
   handleContainer: {
     width: '100%',
     alignItems: 'center',
-    marginBottom: 12,
+    minHeight: 24,
+    justifyContent: 'center',
   },
   handle: {
-    width: 48,
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: '#e2e8f0',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D8D5CD',
   },
   statusRow: {
     flexDirection: 'row',
@@ -808,12 +560,12 @@ const styles = StyleSheet.create({
   statStrip: {
     flexDirection: 'row',
     width: '100%',
-    backgroundColor: '#f8fafc',
-    borderRadius: 16,
+    backgroundColor: '#FAF9F6',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    marginBottom: 14,
-    paddingVertical: 14,
+    borderColor: '#E8E5DE',
+    marginBottom: 12,
+    paddingVertical: 12,
   },
   statStripItem: {
     flex: 1,
@@ -821,44 +573,48 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statStripValue: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#1C1B1F',
     letterSpacing: -0.5,
+    maxWidth: '100%',
   },
   statStripLabel: {
     fontSize: 9,
     fontWeight: '700',
-    color: '#94a3b8',
+    color: '#77737B',
     letterSpacing: 0.8,
     marginTop: 3,
+    maxWidth: '100%',
+    textAlign: 'center',
   },
   statStripDivider: {
     width: 1,
     height: '60%',
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#E8E5DE',
     alignSelf: 'center',
   },
   disconnectButton: {
-    backgroundColor: '#111111',
+    backgroundColor: '#FFFFFF',
     width: '100%',
-    height: 48,
+    minHeight: 50,
     borderRadius: 14,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 6,
-    shadowColor: '#111111',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 6,
+    gap: 8,
+    marginBottom: 4,
+    borderWidth: 1.5,
+    borderColor: '#1C1B1F',
+  },
+  disconnectButtonDisabled: {
+    opacity: 0.55,
   },
   buttonText: {
-    color: '#ffffff',
-    fontSize: 14,
+    color: '#111111',
+    fontSize: 13,
     fontWeight: '800',
-    letterSpacing: 1.2,
+    letterSpacing: 0.9,
   },
 
   modalOverlay: {

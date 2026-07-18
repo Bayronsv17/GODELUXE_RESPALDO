@@ -3,7 +3,13 @@
   STRIPE_PUBLISHABLE_KEY: '',
 }), { virtual: true });
 
-import { orderToWalletTransaction, resolveWalletPaymentMethod } from '../src/services/walletService';
+import {
+  canLoadPayoutHistory,
+  fetchStripeAccount,
+  fetchWalletTripsPage,
+  orderToWalletTransaction,
+  resolveWalletPaymentMethod,
+} from '../src/services/walletService';
 
 const baseOrder = {
   id: 'order-1',
@@ -82,5 +88,87 @@ describe('walletService payment method resolution', () => {
     const tx = orderToWalletTransaction(baseOrder);
 
     expect(tx.paymentMethod).toBe('PENDING');
+  });
+});
+
+describe('wallet payout history access', () => {
+  it('loads payout history for an existing account even when it is not active', () => {
+    expect(canLoadPayoutHistory({
+      accountId: 'acct_test_pending',
+      status: 'PENDING_VERIFICATION',
+      chargesEnabled: false,
+      payoutsEnabled: false,
+    })).toBe(true);
+  });
+
+  it('does not request payout history before a Stripe account exists', () => {
+    expect(canLoadPayoutHistory({
+      status: 'NOT_CONNECTED',
+      chargesEnabled: false,
+      payoutsEnabled: false,
+    })).toBe(false);
+  });
+});
+
+describe('wallet REST error semantics', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('keeps a valid NOT_CONNECTED response distinct from a server failure', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ status: 'NOT_CONNECTED' }),
+    })) as jest.Mock;
+
+    await expect(fetchStripeAccount('token')).resolves.toMatchObject({
+      status: 'NOT_CONNECTED',
+      chargesEnabled: false,
+      payoutsEnabled: false,
+    });
+  });
+
+  it('throws an HTTP error instead of pretending Stripe is disconnected', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: 'Stripe unavailable' }),
+    })) as jest.Mock;
+
+    await expect(fetchStripeAccount('token')).rejects.toThrow('Stripe unavailable');
+  });
+
+  it('omits fromDate when loading the All history query', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ items: [], nextToken: null, hasMore: false }),
+    })) as jest.Mock;
+
+    await fetchWalletTripsPage('token', { limit: 11 });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.not.stringContaining('fromDate='),
+      expect.any(Object),
+    );
+  });
+
+  it('forwards AbortSignal to wallet requests', async () => {
+    const controller = new AbortController();
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ status: 'NOT_CONNECTED' }),
+    })) as jest.Mock;
+
+    await fetchStripeAccount('token', { signal: controller.signal });
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ signal: controller.signal }),
+    );
   });
 });

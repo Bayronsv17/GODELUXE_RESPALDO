@@ -1,1612 +1,1095 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    View,
-    Text,
-    StyleSheet,
-    TouchableOpacity,
-    FlatList,
-    ActivityIndicator,
-    Modal,
-    RefreshControl,
-    StatusBar,
-    AppState,
-    SafeAreaView,
+  AccessibilityInfo,
+  ActivityIndicator,
+  Animated,
+  FlatList,
+  Modal,
+  Pressable,
+  RefreshControl,
+  StatusBar,
+  StyleProp,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  ViewStyle,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
-import Icon from 'react-native-vector-icons/Ionicons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { AppIcon } from '../components/ui/AppIcon';
+import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
+import { useWalletData, WalletLoadStatus } from '../hooks/useWalletData';
+import { generateOnboardingLink, StripeConnectAccount, WalletTransaction } from '../services/walletService';
+import { getAuthBearerToken } from '../services/authService';
 import { useDriverStore } from '../store/useDriverStore';
 import { useOrderStore } from '../store/useOrderStore';
-import { useWalletStore } from '../store/useWalletStore';
-import { fetchCompletedOrdersPage } from '../services/amplifyDataService';
-import { getAuthBearerToken } from '../services/authService';
-import {
-    WalletTransaction,
-    StripeConnectAccount,
-    WalletBalance,
-    orderToWalletTransaction,
-    fetchStripeAccount,
-    fetchWalletBalance,
-    fetchWalletTripsPage,
-    fetchStripeTransactions,
-    generateOnboardingLink,
-    getUserIdFromToken,
-    subscribeToPayoutUpdates,
-    subscribeToProviderStripeUpdates,
-} from '../services/walletService';
+import { WalletDateFilter, WalletTabType } from '../store/useWalletStore';
 import { getAppLocale } from '../i18n';
 
-// â”€â”€â”€ Types & Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-type TabType = 'TRIPS' | 'PAYOUTS';
-type DateFilter = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL';
-
-const DATE_FILTER_LABELS: Record<DateFilter, string> = {
-    TODAY: 'wallet.today',
-    WEEK: 'wallet.days7',
-    MONTH: 'wallet.days30',
-    ALL: 'wallet.all',
-};
-
-const WALLET_PAGE_SIZE = 20;
-const WALLET_STRIPE_CACHE_MS = 5 * 60 * 1000;
-const WALLET_REQUEST_TIMEOUT_MS = 7000;
-
-const withTimeout = async <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(() => reject(new Error(`${label} tardo demasiado`)), ms);
-    });
-
-    try {
-        return await Promise.race([promise, timeout]);
-    } finally {
-        if (timeoutId) clearTimeout(timeoutId);
-    }
-};
-
-const getInitialHistoryFromDate = () => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    d.setHours(0, 0, 0, 0);
-    return d.toISOString();
-};
-
-/** Retorna el inicio del periodo segun el filtro */
-const filterStartDate = (filter: DateFilter): Date | null => {
-    const now = new Date();
-    switch (filter) {
-        case 'TODAY':
-            return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        case 'WEEK': {
-            const d = new Date(now);
-            d.setDate(d.getDate() - 6);
-            d.setHours(0, 0, 0, 0);
-            return d;
-        }
-        case 'MONTH': {
-            const d = new Date(now);
-            d.setDate(d.getDate() - 29);
-            d.setHours(0, 0, 0, 0);
-            return d;
-        }
-        default:
-            return null;
-    }
-};
-
-/** Formatea centavos MXN -> "$1,234.56" */
-const formatMXN = (cents: number, locale = getAppLocale()): string => {
-    const abs = Math.abs(cents / 100);
-    return `$${abs.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-};
-
-/** Formatea un ISO string a fecha legible */
-const formatDate = (iso: string, locale = getAppLocale()): string => {
-    const d = new Date(iso);
-    return d.toLocaleDateString(locale, {
-        day: 'numeric',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
-};
-
-/** Cabecera de grupo de fecha (HOY, AYER, 27 MAY...) */
-const formatGroupDate = (iso: string, locale = getAppLocale()): string => {
-    const d = new Date(iso);
-    const now = new Date();
-    const diffDays = Math.floor((now.getTime() - d.getTime()) / 86400000);
-    if (diffDays === 0) return 'wallet.todayHeader';
-    if (diffDays === 1) return 'wallet.yesterday';
-    return d.toLocaleDateString(locale, { day: 'numeric', month: 'short' }).toUpperCase();
-};
-
-/** Agrupa transacciones por fecha para SectionList-style render */
-type TxGroup = { date: string; data: WalletTransaction[] };
-const groupByDate = (txs: WalletTransaction[]): TxGroup[] => {
-    const map = new Map<string, WalletTransaction[]>();
-    for (const tx of txs) {
-        const key = formatGroupDate(tx.createdAt);
-        if (!map.has(key)) map.set(key, []);
-        map.get(key)!.push(tx);
-    }
-    return Array.from(map.entries()).map(([date, data]) => ({ date, data }));
-};
-
-// â”€â”€â”€ TabBar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-const TAB_CONFIG: { key: TabType; label: string; icon: string }[] = [
-    { key: 'TRIPS',   label: 'wallet.trips',  icon: 'car-outline' },
-    { key: 'PAYOUTS', label: 'wallet.payouts', icon: 'arrow-up-outline' },
+const DATE_FILTERS: Array<{ key: WalletDateFilter; translation: string }> = [
+  { key: 'TODAY', translation: 'wallet.today' },
+  { key: 'WEEK', translation: 'wallet.days7' },
+  { key: 'MONTH', translation: 'wallet.days30' },
+  { key: 'ALL', translation: 'wallet.all' },
 ];
 
-function TabBar({ active, onChange }: { active: TabType; onChange: (t: TabType) => void }) {
-    const { t } = useTranslation();
-    return (
-        <View style={tabStyles.wrapper}>
-            {TAB_CONFIG.map(({ key, label, icon }) => {
-                const isActive = active === key;
-                return (
-                    <TouchableOpacity
-                        key={key}
-                        style={tabStyles.tab}
-                        onPress={() => onChange(key)}
-                        activeOpacity={0.7}
-                    >
-                        <Icon
-                            name={icon}
-                            size={16}
-                            color={isActive ? '#1C1C1E' : '#AEAEB2'}
-                        />
-                        <Text style={[tabStyles.tabText, isActive && tabStyles.tabTextActive]}>
-                            {t(label)}
-                        </Text>
-                        {isActive && <View style={tabStyles.indicator} />}
-                    </TouchableOpacity>
-                );
-            })}
-        </View>
-    );
-}
-
-const tabStyles = StyleSheet.create({
-    wrapper: {
-        flexDirection: 'row',
-        padding: 4,
-        backgroundColor: '#F3F4F6',
-        borderRadius: 12,
-    },
-    tab: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 10,
-        gap: 6,
-        position: 'relative',
-        borderRadius: 9,
-    },
-    tabText: {
-        color: '#AEAEB2',
-        fontSize: 13,
-        fontWeight: '700',
-        letterSpacing: 0.1,
-    },
-    tabTextActive: { color: '#1C1C1E' },
-    indicator: {
-        position: 'absolute',
-        inset: 0,
-        borderRadius: 9,
-        backgroundColor: '#FFFFFF',
-        zIndex: -1,
-    },
-});
-
-// â”€â”€â”€ DateFilterBar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-function DateFilterBar({ active, onChange }: { active: DateFilter; onChange: (f: DateFilter) => void; }) {
-    const { t } = useTranslation();
-    return (
-        <View style={dfStyles.row}>
-            {(Object.keys(DATE_FILTER_LABELS) as DateFilter[]).map(f => {
-                const isActive = active === f;
-                return (
-                    <TouchableOpacity
-                        key={f}
-                        style={[dfStyles.chip, isActive && dfStyles.chipActive]}
-                        onPress={() => onChange(f)}
-                        activeOpacity={0.7}
-                    >
-                        <Text style={[dfStyles.chipText, isActive && dfStyles.chipTextActive]}>
-                            {t(DATE_FILTER_LABELS[f])}
-                        </Text>
-                    </TouchableOpacity>
-                );
-            })}
-        </View>
-    );
-}
-
-const dfStyles = StyleSheet.create({
-    row: {
-        flexDirection: 'row',
-        paddingTop: 10,
-        gap: 8,
-    },
-    chip: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: 44,
-        paddingHorizontal: 6,
-        paddingVertical: 10,
-        borderRadius: 12,
-        backgroundColor: '#F3F4F6',
-        borderWidth: 1,
-        borderColor: '#F3F4F6',
-    },
-    chipActive: {
-        backgroundColor: '#1C1C1E',
-        borderColor: '#1C1C1E',
-    },
-    chipText: { color: '#8E8E93', fontSize: 11, fontWeight: '800' },
-    chipTextActive: { color: '#FFFFFF' },
-});
-
-const txTypeConfig = (type: WalletTransaction['type']) => {
-    switch (type) {
-        case 'TRIP_EARNING': return { icon: 'car-outline', color: '#111111', bgColor: '#F4F4F5' };
-        case 'BONUS': return { icon: 'gift-outline', color: '#111111', bgColor: '#F4F4F5' };
-        case 'PAYOUT': return { icon: 'arrow-up-outline', color: '#111111', bgColor: '#F4F4F5' };
-        case 'FEE': return { icon: 'receipt-outline', color: '#111111', bgColor: '#F4F4F5' };
-        case 'ADJUSTMENT': return { icon: 'swap-horizontal-outline', color: '#111111', bgColor: '#F4F4F5' };
-        default: return { icon: 'cash-outline', color: '#6B7280', bgColor: '#F3F4F6' };
-    }
+const formatMXN = (cents: number, locale = getAppLocale()) => {
+  const sign = cents < 0 ? '-' : '';
+  return `${sign}$${Math.abs(cents / 100).toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 };
 
-// â”€â”€â”€ TransactionRow â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const formatDate = (iso: string, locale = getAppLocale()) =>
+  new Date(iso).toLocaleDateString(locale, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
-function TransactionRow({ item }: { item: WalletTransaction }) {
-    const { t } = useTranslation();
-    const cfg = txTypeConfig(item.type);
-    const isNegative = item.amount < 0;
-    const isPending = item.status === 'PENDING' || item.status === 'PROCESSING';
-    const methodConfig = item.paymentMethod === 'CARD'
-        ? { icon: 'card-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: t('wallet.card', 'Tarjeta') }
-        : item.paymentMethod === 'CASH'
-            ? { icon: 'cash-outline', color: '#111111', bgColor: '#F4F4F5', borderColor: '#E5E5EA', label: t('wallet.cash', 'Cash') }
-            : { icon: 'time-outline', color: '#6E6E73', bgColor: '#FFFFFF', borderColor: '#D1D1D6', label: t('wallet.processing', 'Processing') };
+const formatLastUpdated = (timestamp: number, t: any) => {
+  const minutes = Math.floor(Math.max(0, Date.now() - timestamp) / 60000);
+  if (minutes < 1) return t('wallet.updatedJustNow', 'Updated just now');
+  if (minutes < 60) return t('wallet.updatedMinutesAgo', 'Updated {{count}} min ago', { count: minutes });
+  return t('wallet.updatedHoursAgo', 'Updated {{count}} h ago', { count: Math.floor(minutes / 60) });
+};
 
-    return (
-        <View style={txStyles.row}>
-            <View style={[txStyles.iconBox, { backgroundColor: cfg.bgColor }]}>
-                <Icon name={cfg.icon} size={20} color={cfg.color} />
-            </View>
-            <View style={txStyles.info}>
-                <Text style={txStyles.description} numberOfLines={1}>
-                    {item.description
-                        ?.replace('Viaje', t('wallet.tripWord', 'Trip'))
-                        ?.replace('Ubicación actual', t('wallet.currentLoc', 'Current location'))
-                        ?.replace('Ubicacion actual', t('wallet.currentLoc', 'Current location'))}
-                </Text>
-                <View style={txStyles.rowMeta}>
-                    <Text style={txStyles.date}>{formatDate(item.createdAt)}</Text>
-                    {item.type === 'TRIP_EARNING' && item.paymentMethod && (
-                        <>
-                            <View style={txStyles.dotDivider} />
-                            <View style={[
-                                txStyles.methodBadge,
-                                {
-                                    backgroundColor: methodConfig.bgColor,
-                                    borderColor: methodConfig.borderColor,
-                                },
-                            ]}>
-                                <Icon
-                                    name={methodConfig.icon}
-                                    size={12}
-                                    color={methodConfig.color}
-                                />
-                                <Text style={[
-                                    txStyles.methodText,
-                                    { color: methodConfig.color }
-                                ]} numberOfLines={1}>
-                                    {methodConfig.label}
-                                </Text>
-                            </View>
-                        </>
-                    )}
-                </View>
-                {isPending && (
-                    <View style={txStyles.pendingBadge}>
-                        <Text style={txStyles.pendingText}>{t('wallet.pending', 'Pending')}</Text>
-                    </View>
-                )}
-            </View>
-            <View style={txStyles.amountCol}>
-                <Text style={[txStyles.amount, isNegative ? txStyles.amountNeg : txStyles.amountPos]} numberOfLines={1}>
-                    {isNegative ? '-' : '+'}{formatMXN(item.amount)}
-                </Text>
-                {item.fee > 0 && (
-                    <Text style={txStyles.fee}>-{formatMXN(item.fee)} {t('wallet.fee', 'fee')}</Text>
-                )}
-            </View>
+function WalletIcon({ name, size = 20, color = P.text }: { name: string; size?: number; color?: string }) {
+  return <AppIcon name={name} size={size} color={color} testID={`wallet-icon-${name}`} />;
+}
+
+function useSkeletonOpacity() {
+  const opacity = useRef(new Animated.Value(0.55)).current;
+
+  useEffect(() => {
+    let animation: Animated.CompositeAnimation | undefined;
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled().then(reduceMotion => {
+      if (cancelled || reduceMotion) {
+        return;
+      }
+      animation = Animated.loop(Animated.sequence([
+        Animated.timing(opacity, { toValue: 1, duration: 720, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.55, duration: 720, useNativeDriver: true }),
+      ]));
+      animation.start();
+    });
+    return () => {
+      cancelled = true;
+      animation?.stop();
+    };
+  }, [opacity]);
+
+  return opacity;
+}
+
+function SkeletonBlock({ style, opacity }: { style: StyleProp<ViewStyle>; opacity: Animated.Value }) {
+  return <Animated.View accessible={false} style={[styles.skeletonBlock, style, { opacity }]} />;
+}
+
+function WalletInitialSkeleton() {
+  const opacity = useSkeletonOpacity();
+  return (
+    <View testID="wallet-initial-skeleton" style={styles.initialSkeleton}>
+      <View style={styles.balanceCard}>
+        <SkeletonBlock opacity={opacity} style={styles.skeletonLabel} />
+        <SkeletonBlock opacity={opacity} style={styles.skeletonBalance} />
+        <SkeletonBlock opacity={opacity} style={styles.skeletonStatus} />
+        <SkeletonBlock opacity={opacity} style={styles.skeletonPayoutInfo} />
+      </View>
+      <View style={styles.connectCardSkeleton}>
+        <SkeletonBlock opacity={opacity} style={styles.skeletonConnectIcon} />
+        <View style={styles.flex}>
+          <SkeletonBlock opacity={opacity} style={styles.skeletonConnectTitle} />
+          <SkeletonBlock opacity={opacity} style={styles.skeletonConnectBody} />
         </View>
-    );
+      </View>
+      <View style={styles.navCard}>
+        <SkeletonBlock opacity={opacity} style={styles.skeletonTabs} />
+        <View style={styles.skeletonFilterRow}>
+          {DATE_FILTERS.map(filter => <SkeletonBlock key={filter.key} opacity={opacity} style={styles.skeletonFilter} />)}
+        </View>
+      </View>
+      <View style={styles.statsRow}>
+        {[0, 1, 2].map(index => <SkeletonBlock key={index} opacity={opacity} style={styles.skeletonStatCard} />)}
+      </View>
+      <WalletHistorySkeleton rows={3} />
+    </View>
+  );
 }
 
-const txStyles = StyleSheet.create({
-    row: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 14,
-        paddingVertical: 14,
-        backgroundColor: '#FFFFFF',
-        marginHorizontal: 20,
-        marginBottom: 12,
-        borderRadius: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.02,
-        shadowRadius: 6,
-        elevation: 1,
-        borderWidth: 1,
-        borderColor: '#F2F2F7',
-        minHeight: 82,
-    },
-    iconBox: {
-        width: 42,
-        height: 42,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 12,
-    },
-    info: { flex: 1, minWidth: 0, marginRight: 10, justifyContent: 'center' },
-    description: { color: '#1C1C1E', fontSize: 13, fontWeight: '700', marginBottom: 2, letterSpacing: 0 },
-    date: { color: '#8E8E93', fontSize: 11, flexShrink: 0 },
-    rowMeta: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        marginTop: 3,
-        rowGap: 4,
-    },
-    dotDivider: {
-        width: 3,
-        height: 3,
-        borderRadius: 1.5,
-        backgroundColor: '#AEAEB2',
-        marginHorizontal: 6,
-    },
-    methodBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        alignSelf: 'flex-start',
-        borderWidth: 1,
-        borderRadius: 6,
-        paddingHorizontal: 6,
-        paddingVertical: 2,
-        gap: 3,
-        maxWidth: 118,
-    },
-    methodText: {
-        fontSize: 11,
-        fontWeight: '700',
-        letterSpacing: 0,
-        flexShrink: 1,
-    },
-    pendingBadge: {
-        marginTop: 6,
-        alignSelf: 'flex-start',
-        backgroundColor: '#FFFFFF',
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 6,
-        borderWidth: 0.5,
-        borderColor: '#D1D1D6',
-    },
-    pendingText: { color: '#6E6E73', fontSize: 9, fontWeight: '800', letterSpacing: 0.3, textTransform: 'uppercase' },
-    amountCol: {
-        width: 112,
-        flexShrink: 0,
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-    },
-    amount: { fontSize: 15, fontWeight: '800', letterSpacing: 0, textAlign: 'right' },
-    amountPos: { color: '#10B981' },
-    amountNeg: { color: '#1C1C1E' },
-    fee: {
-        color: '#8E8E93',
-        fontSize: 10,
-        lineHeight: 13,
-        marginTop: 4,
-        textAlign: 'right',
-        maxWidth: 112,
-        letterSpacing: 0,
-    },
+function WalletHistorySkeleton({ rows = 3, testID = 'wallet-history-skeleton' }: { rows?: number; testID?: string }) {
+  const opacity = useSkeletonOpacity();
+  return (
+    <View testID={testID} style={styles.historySkeletonWrap}>
+      <SkeletonBlock opacity={opacity} style={styles.historySkeletonHeader} />
+      {Array.from({ length: rows }, (_, index) => (
+        <View key={index} style={styles.historySkeletonRow}>
+          <SkeletonBlock opacity={opacity} style={styles.historySkeletonIcon} />
+          <View style={styles.historySkeletonBody}>
+            <SkeletonBlock opacity={opacity} style={styles.historySkeletonPrimary} />
+            <SkeletonBlock opacity={opacity} style={styles.historySkeletonSecondary} />
+          </View>
+          <SkeletonBlock opacity={opacity} style={styles.historySkeletonAmount} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const WalletTabs = React.memo(function WalletTabs({
+  active,
+  onChange,
+}: {
+  active: WalletTabType;
+  onChange: (tab: WalletTabType) => void;
+}) {
+  const { t } = useTranslation();
+  const tabs: Array<{ key: WalletTabType; label: string; icon: string }> = [
+    { key: 'TRIPS', label: t('wallet.trips', 'Trips'), icon: 'directions-car' },
+    { key: 'PAYOUTS', label: t('wallet.payouts', 'Payouts'), icon: 'arrow-upward' },
+  ];
+
+  return (
+    <View style={styles.tabs} accessibilityRole="tablist">
+      {tabs.map(tab => {
+        const selected = tab.key === active;
+        return (
+          <Pressable
+            key={tab.key}
+            accessibilityRole="tab"
+            accessibilityLabel={tab.label}
+            accessibilityState={{ selected }}
+            onPress={() => onChange(tab.key)}
+            style={({ pressed }) => [
+              styles.tab,
+              selected && styles.tabSelected,
+              pressed && styles.pressed,
+            ]}
+            testID={`wallet-tab-${tab.key.toLowerCase()}`}
+          >
+            <WalletIcon name={tab.icon} size={17} color={selected ? P.text : P.textSecondary} />
+            <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{tab.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 });
 
-// â”€â”€â”€ Banner: Stripe no conectado â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const DateFilters = React.memo(function DateFilters({
+  active,
+  onChange,
+}: {
+  active: WalletDateFilter;
+  onChange: (filter: WalletDateFilter) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.filterRow} accessibilityRole="radiogroup">
+      {DATE_FILTERS.map(filter => {
+        const selected = filter.key === active;
+        const label = t(filter.translation);
+        return (
+          <Pressable
+            key={filter.key}
+            accessibilityRole="radio"
+            accessibilityLabel={label}
+            accessibilityState={{ selected }}
+            onPress={() => onChange(filter.key)}
+            style={({ pressed }) => [
+              styles.filter,
+              selected && styles.filterSelected,
+              pressed && styles.pressed,
+            ]}
+            testID={`wallet-filter-${filter.key.toLowerCase()}`}
+          >
+            <Text style={[styles.filterText, selected && styles.filterTextSelected]} numberOfLines={1}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+});
 
-function ConnectBanner({ onPress, loading }: { onPress: () => void; loading: boolean }) {
-    const { t } = useTranslation();
-    return (
-        <TouchableOpacity style={[bannerStyles.card, loading && { opacity: 0.7 }]} onPress={onPress} disabled={loading} activeOpacity={0.85}>
-            <View style={bannerStyles.iconWrap}>
-                {loading ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
+const ConnectBankCard = React.memo(function ConnectBankCard({ loading, onPress }: { loading: boolean; onPress: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('wallet.linkBank', 'Link bank account')}
+      accessibilityHint={t('wallet.linkBankDesc', 'Enable direct withdrawals to your bank')}
+      accessibilityState={{ busy: loading, disabled: loading }}
+      disabled={loading}
+      onPress={onPress}
+      style={({ pressed }) => [styles.connectCard, pressed && styles.pressedCard, loading && styles.disabled]}
+      testID="wallet-link-bank"
+    >
+      <View style={styles.connectIcon}>
+        {loading ? <ActivityIndicator color={P.surface} /> : <WalletIcon name="account-balance" size={24} color={P.surface} />}
+      </View>
+      <View style={styles.connectCopy}>
+        <Text style={styles.connectTitle}>{t('wallet.linkBank', 'Link bank account')}</Text>
+        <Text style={styles.connectDescription}>{t('wallet.linkBankDesc', 'Enable direct withdrawals to your bank')}</Text>
+      </View>
+      <WalletIcon name="chevron-right" size={24} color={P.textSecondary} />
+    </Pressable>
+  );
+});
+
+function InlineNotice({
+  message,
+  tone = 'error',
+  onRetry,
+}: {
+  message: string;
+  tone?: 'error' | 'warning';
+  onRetry?: () => void;
+}) {
+  const { t } = useTranslation();
+  const errorTone = tone === 'error';
+  return (
+    <View
+      style={[styles.notice, errorTone ? styles.noticeError : styles.noticeWarning]}
+      accessibilityRole="alert"
+    >
+      <WalletIcon
+        name={errorTone ? 'error-outline' : 'info-outline'}
+        size={18}
+        color={errorTone ? P.error : P.warning}
+      />
+      <Text style={[styles.noticeText, errorTone ? styles.noticeErrorText : styles.noticeWarningText]}>{message}</Text>
+      {onRetry ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('wallet.retry', 'Retry')}
+          onPress={onRetry}
+          hitSlop={8}
+          style={({ pressed }) => [styles.noticeRetry, pressed && styles.pressed]}
+        >
+          <Text style={styles.noticeRetryText}>{t('wallet.retry', 'Retry')}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+const txPresentation = (transaction: WalletTransaction) => {
+  switch (transaction.type) {
+    case 'TRIP_EARNING': return { icon: 'directions-car', label: 'trip' };
+    case 'PAYOUT': return { icon: 'account-balance', label: 'payout' };
+    case 'BONUS': return { icon: 'redeem', label: 'bonus' };
+    case 'FEE': return { icon: 'receipt-long', label: 'fee' };
+    case 'ADJUSTMENT': return { icon: 'swap-horiz', label: 'adjustment' };
+    default: return { icon: 'payments', label: 'movement' };
+  }
+};
+
+const TransactionRow = React.memo(function TransactionRow({ item }: { item: WalletTransaction }) {
+  const { t } = useTranslation();
+  const presentation = txPresentation(item);
+  const negative = item.amount < 0;
+  const pending = item.status === 'PENDING' || item.status === 'PROCESSING';
+  const method = item.paymentMethod === 'CARD'
+    ? { icon: 'credit-card', label: t('wallet.card', 'Card') }
+    : item.paymentMethod === 'CASH'
+      ? { icon: 'payments', label: t('wallet.cash', 'Cash') }
+      : { icon: 'schedule', label: t('wallet.processing', 'Processing') };
+  const description = item.description
+    ?.replace('Viaje', t('wallet.tripWord', 'Trip'))
+    ?.replace('Ubicación actual', t('wallet.currentLoc', 'Current location'))
+    ?.replace('Ubicacion actual', t('wallet.currentLoc', 'Current location'));
+
+  return (
+    <View
+      style={styles.transactionRow}
+      accessible
+      accessibilityLabel={`${description}, ${formatDate(item.createdAt)}, ${formatMXN(item.amount)}`}
+      testID={`wallet-transaction-${item.id}`}
+    >
+      <View style={styles.transactionIcon}>
+        <WalletIcon name={presentation.icon} size={21} />
+      </View>
+      <View style={styles.transactionCopy}>
+        <Text style={styles.transactionDescription} numberOfLines={2}>{description}</Text>
+        <View style={styles.transactionMeta}>
+          <Text style={styles.transactionDate}>{formatDate(item.createdAt)}</Text>
+          {item.type === 'TRIP_EARNING' && item.paymentMethod ? (
+            <View style={styles.methodBadge}>
+              <WalletIcon name={method.icon} size={12} color={P.textSecondary} />
+              <Text style={styles.methodText}>{method.label}</Text>
+            </View>
+          ) : null}
+        </View>
+        {pending ? <Text style={styles.pendingText}>{t('wallet.pending', 'Pending')}</Text> : null}
+      </View>
+      <View style={styles.transactionAmountColumn}>
+        <Text style={[styles.transactionAmount, !negative && styles.transactionAmountPositive]} numberOfLines={1}>
+          {negative ? formatMXN(item.amount) : `+${formatMXN(item.amount)}`}
+        </Text>
+        {item.fee > 0 ? <Text style={styles.transactionFee}>-{formatMXN(item.fee)} {t('wallet.fee', 'fee')}</Text> : null}
+      </View>
+    </View>
+  );
+});
+
+interface StatItem {
+  icon: string;
+  value: string;
+  label: string;
+}
+
+const LoadedSummary = React.memo(function LoadedSummary({
+  items,
+  loading,
+  narrow,
+}: {
+  items: StatItem[];
+  loading: boolean;
+  narrow: boolean;
+}) {
+  const opacity = useSkeletonOpacity();
+  return (
+    <View style={[styles.statsRow, narrow && styles.statsRowNarrow]} testID="wallet-loaded-summary">
+      {items.map(item => (
+        <View key={item.label} style={[styles.statCard, narrow && styles.statCardNarrow]}>
+          <WalletIcon name={item.icon} size={20} />
+          {loading ? <SkeletonBlock opacity={opacity} style={styles.statValueSkeleton} /> : <Text style={styles.statValue}>{item.value}</Text>}
+          <Text style={styles.statLabel}>{item.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+});
+
+function stripeStatusPresentation(account: StripeConnectAccount | null, t: any) {
+  switch (account?.status) {
+    case 'ACTIVE':
+      return {
+        icon: 'verified-user', color: P.success,
+        text: t('wallet.stripeActiveWithBank', 'Stripe Connect · Active (••{{last4}} · {{bank}})', {
+          last4: account.bankLast4 || t('wallet.bankFallback', 'Bank'),
+          bank: account.bankName || t('wallet.linkFallback', 'Linked'),
+        }),
+      };
+    case 'PENDING_VERIFICATION':
+      return { icon: 'hourglass-top', color: P.warning, text: t('wallet.stripePendingVerification', 'Stripe Connect · Verification pending') };
+    case 'VERIFIED':
+      return { icon: 'verified', color: P.warning, text: t('wallet.stripeVerified', 'Stripe Connect · Waiting for approval') };
+    case 'RESTRICTED':
+      return { icon: 'error-outline', color: P.error, text: t('wallet.stripeRestricted', 'Stripe Connect · Restricted') };
+    case 'NOT_CONNECTED':
+      return { icon: 'link-off', color: P.textSecondary, text: t('wallet.stripeNotConnected', 'Stripe Connect · Not connected') };
+    default:
+      return { icon: 'shield', color: P.textSecondary, text: t('wallet.stripeLoading', 'Stripe Connect · Loading...') };
+  }
+}
+
+interface WalletHeaderContentProps {
+  activeTab: WalletTabType;
+  dateFilter: WalletDateFilter;
+  onTabChange: (tab: WalletTabType) => void;
+  onFilterChange: (filter: WalletDateFilter) => void;
+  walletBalance: ReturnType<typeof useWalletData>['walletBalance'];
+  stripeAccount: StripeConnectAccount | null;
+  balanceStatus: WalletLoadStatus;
+  stripeStatus: WalletLoadStatus;
+  balanceError: string | null;
+  stripeError: string | null;
+  onRetryBalance: () => void;
+  onRetryStripe: () => void;
+  showConnect: boolean;
+  connectLoading: boolean;
+  onConnect: () => void;
+  summaryItems: StatItem[];
+  summaryLoading: boolean;
+  lastUpdatedAt: number | null;
+  historyError: string | null;
+  hasTransactions: boolean;
+  onRetryHistory: () => void;
+  narrow: boolean;
+}
+
+const WalletHeaderContent = React.memo(function WalletHeaderContent(props: WalletHeaderContentProps) {
+  const { t } = useTranslation();
+  const skeletonOpacity = useSkeletonOpacity();
+  const accountPresentation = stripeStatusPresentation(props.stripeAccount, t);
+  const hasBalance = Boolean(props.walletBalance);
+
+  return (
+    <>
+      <View style={[styles.balanceCard, props.narrow && styles.cardNarrow]} testID="wallet-balance-card">
+        <View style={styles.balanceTopRow}>
+          <View style={styles.balanceCopy}>
+            <Text style={styles.balanceLabel}>{t('wallet.totalBalance', 'Total balance')}</Text>
+            {props.balanceStatus === 'loading' && !hasBalance ? (
+              <>
+                <SkeletonBlock opacity={skeletonOpacity} style={styles.skeletonBalance} />
+                <SkeletonBlock opacity={skeletonOpacity} style={styles.skeletonStatus} />
+              </>
+            ) : (
+              <>
+                <View style={styles.balanceAmountRow}>
+                  <Text
+                    style={[styles.balanceAmount, props.narrow && styles.balanceAmountNarrow]}
+                    accessibilityLabel={hasBalance ? `${formatMXN(props.walletBalance?.balanceGeneralCents ?? 0)} MXN` : t('wallet.noData', 'No data')}
+                  >
+                    {hasBalance ? formatMXN(props.walletBalance?.balanceGeneralCents ?? 0) : t('wallet.noData', 'No data')}
+                  </Text>
+                  {hasBalance ? <Text style={styles.balanceCurrency}>MXN</Text> : null}
+                </View>
+                {props.stripeStatus === 'loading' && !props.stripeAccount ? (
+                  <SkeletonBlock opacity={skeletonOpacity} style={styles.skeletonStatus} />
                 ) : (
-                    <Icon name="card-outline" size={24} color="#FFFFFF" />
+                  <View style={styles.stripeStatusRow}>
+                    <WalletIcon name={accountPresentation.icon} size={15} color={accountPresentation.color} />
+                    <Text style={[styles.stripeStatusText, { color: accountPresentation.color }]} numberOfLines={2}>
+                      {accountPresentation.text}
+                    </Text>
+                  </View>
                 )}
-            </View>
-            <View style={{ flex: 1 }}>
-                <Text style={bannerStyles.title}>{t('wallet.linkBank', 'Vincular cuenta bancaria')}</Text>
-                <Text style={bannerStyles.sub}>
-                    {t('wallet.linkBankDesc', 'Activa los retiros rápidos y directos a tu banco')}
-                </Text>
-            </View>
-            <Icon name="chevron-forward" size={18} color="#111111" />
-        </TouchableOpacity>
-    );
-}
+                {props.lastUpdatedAt ? (
+                  <Text style={styles.lastUpdatedText}>
+                    {formatLastUpdated(props.lastUpdatedAt, t)}
+                    {props.balanceStatus === 'refreshing' || props.stripeStatus === 'refreshing'
+                      ? ` · ${t('wallet.updating', 'Updating...')}`
+                      : ''}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </View>
+          <View style={styles.balanceIcon}>
+            <WalletIcon name="account-balance-wallet" size={22} />
+          </View>
+        </View>
 
-const bannerStyles = StyleSheet.create({
-    card: {
-        marginHorizontal: 20,
-        marginBottom: 24,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 18,
-        gap: 14,
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.06,
-        shadowRadius: 10,
-        elevation: 3,
-    },
-    iconWrap: {
-        width: 48,
-        height: 48,
-        borderRadius: 14,
-        backgroundColor: '#111111',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderWidth: 1,
-        borderColor: '#111111',
-    },
-    title: { color: '#111111', fontSize: 14, fontWeight: '800', marginBottom: 2 },
-    sub: { color: '#6E6E73', fontSize: 12, lineHeight: 17, fontWeight: '600' },
+        {props.balanceError ? <InlineNotice message={props.balanceError} onRetry={props.onRetryBalance} /> : null}
+        {props.stripeError ? <InlineNotice message={props.stripeError} onRetry={props.onRetryStripe} /> : null}
+        {!props.balanceError && (props.walletBalance?.comisionEfectivoPendienteCents ?? 0) > 0 ? (
+          <InlineNotice
+            tone="warning"
+            message={`${t('wallet.pendingFees', 'Pending cash fees:')} ${formatMXN(props.walletBalance?.comisionEfectivoPendienteCents ?? 0)}`}
+          />
+        ) : null}
+
+        <View style={styles.payoutInfo}>
+          <WalletIcon name="event-repeat" size={20} />
+          <View style={styles.flex}>
+            <Text style={styles.payoutInfoTitle}>{t('wallet.weeklyDeposit', 'Automatic weekly deposit')}</Text>
+            <Text style={styles.payoutInfoDescription}>{t('wallet.weeklyDepositDesc', 'Positive balances are deposited every Monday.')}</Text>
+          </View>
+        </View>
+      </View>
+
+      {props.showConnect ? <ConnectBankCard onPress={props.onConnect} loading={props.connectLoading} /> : null}
+
+      <View style={[styles.navCard, props.narrow && styles.cardNarrow]}>
+        <WalletTabs active={props.activeTab} onChange={props.onTabChange} />
+        <DateFilters active={props.dateFilter} onChange={props.onFilterChange} />
+      </View>
+
+      <View style={styles.summaryHeading}>
+        <View>
+          <Text style={styles.sectionTitle}>{t('wallet.loadedSummary', 'LOADED SUMMARY')}</Text>
+          <Text style={styles.sectionSupporting}>{t('wallet.loadedSummaryHint', 'Updates as you load more movements.')}</Text>
+        </View>
+        <WalletIcon name="info-outline" size={18} color={P.textSecondary} />
+      </View>
+      <LoadedSummary items={props.summaryItems} loading={props.summaryLoading} narrow={props.narrow} />
+
+      <Text style={styles.historyTitle}>
+        {props.activeTab === 'TRIPS' ? t('wallet.tripHistory', 'TRIP HISTORY') : t('wallet.payoutHistory', 'PAYOUT HISTORY')}
+      </Text>
+      {props.historyError && props.hasTransactions ? (
+        <View style={styles.historyNoticeWrap}>
+          <InlineNotice message={props.historyError} onRetry={props.onRetryHistory} />
+        </View>
+      ) : null}
+    </>
+  );
 });
-
-
-// â”€â”€â”€ WalletModal â€“ reemplaza Alert.alert del sistema â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface WalletModalConfig {
-    icon: string;
-    iconColor: string;
-    iconBg: string;
-    title: string;
-    message: string;
-    primaryLabel: string;
-    primaryColor?: string;
-    onPrimary: () => void;
-    secondaryLabel?: string;
-    onSecondary?: () => void;
+  icon: string;
+  tone: 'success' | 'error';
+  title: string;
+  message: string;
+  primaryLabel: string;
 }
 
-function WalletModal({ config, onDismiss }: { config: WalletModalConfig | null; onDismiss: () => void }) {
-    if (!config) return null;
-    return (
-        <Modal visible transparent animationType="fade" onRequestClose={onDismiss}>
-            <View style={wModalStyles.backdrop}>
-                <View style={wModalStyles.card}>
-                    <View style={[wModalStyles.iconCircle, { backgroundColor: config.iconBg }]}>
-                        <Icon name={config.icon} size={30} color={config.iconColor} />
-                    </View>
-                    <Text style={wModalStyles.title}>{config.title}</Text>
-                    <Text style={wModalStyles.message}>{config.message}</Text>
-                    <View style={wModalStyles.btnRow}>
-                        {config.secondaryLabel && (
-                            <TouchableOpacity
-                                style={wModalStyles.btnSecondary}
-                                onPress={() => { onDismiss(); config.onSecondary?.(); }}
-                                activeOpacity={0.8}
-                            >
-                                <Text style={wModalStyles.btnSecondaryText}>{config.secondaryLabel}</Text>
-                            </TouchableOpacity>
-                        )}
-                        <TouchableOpacity
-                            style={[
-                                wModalStyles.btnPrimary,
-                                { backgroundColor: config.primaryColor ?? '#1C1C1E' }, // Go Deluxe signature button color
-                                config.secondaryLabel ? { flex: 1 } : { width: '100%' },
-                            ]}
-                            onPress={() => { onDismiss(); config.onPrimary(); }}
-                            activeOpacity={0.85}
-                        >
-                            <Text style={wModalStyles.btnPrimaryText}>{config.primaryLabel}</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
-            </View>
-        </Modal>
-    );
+function WalletAlertModal({ config, onDismiss }: { config: WalletModalConfig | null; onDismiss: () => void }) {
+  if (!config) return null;
+  const success = config.tone === 'success';
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onDismiss}>
+      <View style={styles.alertBackdrop}>
+        <View style={styles.alertCard} accessibilityViewIsModal accessibilityRole="alert">
+          <View style={[styles.alertIcon, success ? styles.alertIconSuccess : styles.alertIconError]}>
+            <WalletIcon name={config.icon} size={30} color={success ? P.success : P.error} />
+          </View>
+          <Text style={styles.alertTitle}>{config.title}</Text>
+          <Text style={styles.alertMessage}>{config.message}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={config.primaryLabel}
+            onPress={onDismiss}
+            style={({ pressed }) => [styles.alertButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.alertButtonText}>{config.primaryLabel}</Text>
+          </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
 }
 
-const wModalStyles = StyleSheet.create({
-    backdrop: {
-        flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.6)', // Slightly deeper backdrop for focus
-        alignItems: 'center',
-        justifyContent: 'flex-end',
-        paddingBottom: 32,
-        paddingHorizontal: 16,
-    },
-    card: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 24,
-        padding: 28,
-        width: '100%',
-        alignItems: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.12,
-        shadowRadius: 20,
-        elevation: 12,
-    },
-    iconCircle: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 16,
-    },
-    title: {
-        fontSize: 20,
-        fontWeight: '800',
-        color: '#1C1C1E',
-        textAlign: 'center',
-        marginBottom: 8,
-        letterSpacing: -0.4,
-    },
-    message: {
-        fontSize: 14,
-        color: '#636366',
-        textAlign: 'center',
-        lineHeight: 21,
-        marginBottom: 24,
-    },
-    btnRow: { flexDirection: 'row', gap: 10, width: '100%' },
-    btnPrimary: {
-        borderRadius: 14,
-        paddingVertical: 14,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    btnPrimaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-    btnSecondary: {
-        flex: 1,
-        borderRadius: 14,
-        paddingVertical: 14,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#F2F2F7',
-    },
-    btnSecondaryText: { color: '#1C1C1E', fontSize: 15, fontWeight: '700' },
-});
-
-// â”€â”€â”€ Pantalla principal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+type ListItem = { type: 'header'; key: string; label: string } | { type: 'transaction'; transaction: WalletTransaction };
 
 interface Props {
-    onClose: () => void;
-    /** userId del conductor (Cognito) â€” se usarÃ¡ como token cuando el backend Stripe estÃ© listo */
-    driverToken?: string;
+  onClose: () => void;
+  driverToken?: string;
 }
 
-/**
- * WalletScreen â€” {t('wallet.title', 'Mi Billetera')}
- *
- * Datos en tiempo real:
- *   - Viajes completados: AppSync paginado
- *   - Stripe balance / payout: obtenidos a travÃ©s del proxy seguro
- */
 export default function WalletScreen({ onClose, driverToken }: Props) {
-    const { t } = useTranslation();
-    const insets = useSafeAreaInsets();
-    const { carId, car } = useDriverStore();
-    const resolvedCarId = carId ?? car?.id ?? null;
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const narrow = width < 360;
+  const carId = useDriverStore(state => state.carId);
+  const car = useDriverStore(state => state.car);
+  const setAllOrdersCache = useOrderStore(state => state.setAllOrdersCache);
+  const resolvedCarId = carId ?? car?.id ?? null;
+  const [actionLoading, setActionLoading] = useState(false);
+  const [onboardingUrl, setOnboardingUrl] = useState<string | null>(null);
+  const [alertConfig, setAlertConfig] = useState<WalletModalConfig | null>(null);
 
-    const { setAllOrdersCache } = useOrderStore();
-    const {
-        stripeAccount,
-        setStripeData,
-    } = useWalletStore();
+  const handlePayoutEvent = useCallback((payout: any) => {
+    if (payout.status !== 'PAID' && payout.status !== 'FAILED') return;
+    const paid = payout.status === 'PAID';
+    setAlertConfig({
+      icon: paid ? 'check-circle' : 'error-outline',
+      tone: paid ? 'success' : 'error',
+      title: paid ? t('wallet.payoutSuccessTitle', 'Deposit successful') : t('wallet.payoutFailedTitle', 'Deposit failed'),
+      message: paid
+        ? t('wallet.payoutSuccessMessage', '{{amount}} MXN was deposited into your bank account.', { amount: formatMXN(payout.amountCents) })
+        : t('wallet.payoutFailedMessage', '{{amount}} MXN could not be deposited. {{reason}}', {
+          amount: formatMXN(payout.amountCents),
+          reason: payout.failureReason || t('wallet.contactSupport', 'Contact support.'),
+        }),
+      primaryLabel: t('auth.understood', 'Got it'),
+    });
+  }, [t]);
 
-    const [walletBalance, setWalletBalance] = useState<WalletBalance | null>(null);
-    const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
-    const [tripNextToken, setTripNextToken] = useState<string | null>(null);
-    const [tripHasMore, setTripHasMore] = useState(false);
-    const [loadingMore, setLoadingMore] = useState(false);
-    const [loading, setLoading] = useState(true);
-    const [balanceLoading, setBalanceLoading] = useState(true);
-    const [stripeAccountLoading, setStripeAccountLoading] = useState(true);
-    const [refreshing, setRefreshing] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [balanceError, setBalanceError] = useState<string | null>(null);
+  const wallet = useWalletData({ driverToken, resolvedCarId, setAllOrdersCache, onPayoutEvent: handlePayoutEvent });
+  const {
+    activeTab,
+    dateFilter,
+    transactions,
+    loadHistory,
+    refreshBalance,
+    refreshStripe,
+    setActiveTab,
+    setDateFilter,
+    walletBalance,
+    stripeAccount,
+    balanceStatus,
+    stripeStatus,
+    balanceError,
+    stripeError,
+    historyError,
+    lastUpdatedAt,
+  } = wallet;
 
-    const [activeTab, setActiveTab] = useState<TabType>('TRIPS');
-    const [dateFilter, setDateFilter] = useState<DateFilter>('ALL');
+  const summaryItems = useMemo<StatItem[]>(() => {
+    if (activeTab === 'TRIPS') {
+      const earnings = transactions.reduce((sum, transaction) => sum + transaction.net, 0);
+      const fees = transactions
+        .filter(transaction => transaction.paymentMethod === 'CASH')
+        .reduce((sum, transaction) => sum + transaction.fee, 0);
+      return [
+        { icon: 'trending-up', value: formatMXN(earnings), label: t('wallet.loadedEarnings', 'Loaded earnings') },
+        { icon: 'directions-car', value: String(transactions.length), label: t('wallet.loadedTrips', 'Loaded trips') },
+        { icon: 'receipt-long', value: formatMXN(fees), label: t('wallet.loadedFees', 'Loaded fees') },
+      ];
+    }
 
-    const [actionLoading, setActionLoading] = useState(false);
-    const [walletModal, setWalletModal] = useState<WalletModalConfig | null>(null);
-    const [onboardingUrl, setOnboardingUrl] = useState<string | null>(null);
-    const historyFromDate = useMemo(() => getInitialHistoryFromDate(), []);
+    const total = transactions.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0);
+    const count = transactions.length;
+    return [
+      { icon: 'account-balance', value: formatMXN(total), label: t('wallet.loadedDeposited', 'Loaded deposits') },
+      { icon: 'swap-horiz', value: String(count), label: t('wallet.loadedDepositCount', 'Deposits loaded') },
+      { icon: 'calculate', value: formatMXN(count ? Math.round(total / count) : 0), label: t('wallet.loadedAverage', 'Loaded average') },
+    ];
+  }, [activeTab, t, transactions]);
 
-    const mergeTransactions = useCallback((items: WalletTransaction[]) => {
-        const map = new Map<string, WalletTransaction>();
-        for (const item of items) {
-            map.set(`${item.type}:${item.id}`, item);
-        }
-        return Array.from(map.values()).sort((a, b) => {
-            const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-            return tb - ta;
-        });
-    }, []);
+  const listData = useMemo<ListItem[]>(() => {
+    const groups = new Map<string, WalletTransaction[]>();
+    transactions.forEach(transaction => {
+      const date = new Date(transaction.createdAt);
+      const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+      const existing = groups.get(key) ?? [];
+      groups.set(key, [...existing, transaction]);
+    });
 
-    const orderToTransaction = useCallback((o: any) => orderToWalletTransaction({
-        id: o.id,
-        fareTotal: o.fareTotal,
-        createdAt: o.createdAt ?? null,
-        originAddress: o.originAddress ?? null,
-        destAddress: o.destAddress ?? null,
-        status: o.status ?? 'COMPLETED',
-        paymentIntentId: o.paymentIntentId,
-        paymentStatus: o.paymentStatus,
-        paymentProvider: o.paymentProvider,
-    }), []);
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 
-    const load = useCallback(async (forceRefresh = false) => {
-        const walletStoreSnap = useWalletStore.getState();
-        const cachedStripeAccount = walletStoreSnap.stripeAccount;
-        const cachedStripeTx = walletStoreSnap.stripeTransactions;
-        const cachedStripeTime = walletStoreSnap.lastStripeFetchTime;
-        const hasStripeCache = !forceRefresh && cachedStripeTime && (Date.now() - cachedStripeTime < WALLET_STRIPE_CACHE_MS);
+    return Array.from(groups.entries()).flatMap(([key, groupTransactions]) => {
+      const date = new Date(groupTransactions[0].createdAt);
+      const label = key === dayKey(today)
+        ? t('wallet.todayHeader', 'Today')
+        : key === dayKey(yesterday)
+          ? t('wallet.yesterday', 'Yesterday')
+          : date.toLocaleDateString(getAppLocale(), { day: 'numeric', month: 'short' }).toUpperCase();
+      return [
+        { type: 'header' as const, key, label },
+        ...groupTransactions.map(transaction => ({ type: 'transaction' as const, transaction })),
+      ];
+    });
+  }, [t, transactions]);
 
-        if (!forceRefresh) {
-            setLoading(true);
-        }
-        setRefreshing(forceRefresh);
-        setError(null);
-        setBalanceError(null);
-        setBalanceLoading(true);
+  const retryHistory = useCallback(() => {
+    loadHistory(activeTab, dateFilter, true);
+  }, [activeTab, dateFilter, loadHistory]);
 
-        const token = (await getAuthBearerToken()) || driverToken;
-        let tripTransactions: WalletTransaction[] = [];
-        let payoutTransactions: WalletTransaction[] = hasStripeCache ? cachedStripeTx : [];
+  const handleStripeOnboard = useCallback(async () => {
+    const token = (await getAuthBearerToken()) || driverToken;
+    if (!token) {
+      setAlertConfig({
+        icon: 'error-outline', tone: 'error',
+        title: t('wallet.sessionExpiredTitle', 'Session expired'),
+        message: t('wallet.sessionExpiredMessage', 'No active session was found. Please reopen the app.'),
+        primaryLabel: t('auth.understood', 'Got it'),
+      });
+      return;
+    }
 
-        const commitTransactions = () => {
-            setTransactions(mergeTransactions([...tripTransactions, ...payoutTransactions]));
-        };
+    setActionLoading(true);
+    try {
+      const link = await generateOnboardingLink(token);
+      if (!link.url) throw new Error(t('wallet.linkUrlMissing', 'No account-linking URL was received.'));
+      setOnboardingUrl(link.url);
+    } catch (error) {
+      setAlertConfig({
+        icon: 'error-outline', tone: 'error',
+        title: t('wallet.linkErrorTitle', 'Linking error'),
+        message: error instanceof Error ? error.message : t('wallet.paymentServerError', 'Could not connect to the payment server.'),
+        primaryLabel: t('auth.understood', 'Got it'),
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  }, [driverToken, t]);
 
-        const balanceTask = (async () => {
-            if (!token) {
-                setWalletBalance(null);
-                setBalanceError(t('wallet.sessionMissing', 'No active session was found to check the balance.'));
-                setBalanceLoading(false);
-                return;
-            }
+  const handleOnboardingUrl = useCallback((url: string) => {
+    const refresh = url.includes('/wallet/redirect?status=refresh') || url.startsWith('godeluxe://wallet/refresh');
+    const success = url.includes('/wallet/redirect?status=success') || (url.startsWith('godeluxe://wallet') && !refresh);
+    if (refresh) {
+      setOnboardingUrl(null);
+      handleStripeOnboard();
+      return true;
+    }
+    if (success) {
+      setOnboardingUrl(null);
+      setAlertConfig({
+        icon: 'check-circle', tone: 'success',
+        title: t('wallet.accountLinkedTitle', 'Account linked'),
+        message: t('wallet.accountLinkedMessage', 'Your account is connected. We are updating Stripe Connect.'),
+        primaryLabel: t('wallet.done', 'Done'),
+      });
+      refreshStripe(true);
+      refreshBalance(true);
+      return true;
+    }
+    return false;
+  }, [handleStripeOnboard, refreshBalance, refreshStripe, t]);
 
-            try {
-                const balance = await withTimeout(
-                    fetchWalletBalance(token),
-                    WALLET_REQUEST_TIMEOUT_MS,
-                    t('wallet.balanceLoadLabel', 'Wallet balance'),
-                );
-                setWalletBalance(balance);
-            } catch {
-                setWalletBalance(null);
-                setBalanceError(t('wallet.balanceUpdateError', 'Could not update balance.'));
-            } finally {
-                setBalanceLoading(false);
-            }
-        })();
+  const showConnect = Boolean(
+    stripeAccount &&
+    stripeAccount.status !== 'ACTIVE' &&
+    !stripeError,
+  );
+  const historyLoading = (wallet.historyStatus === 'idle' || wallet.historyStatus === 'loading') && wallet.transactions.length === 0;
+  const summaryLoading = historyLoading || (!wallet.hydrated && wallet.transactions.length === 0);
 
-        const stripeTask = (async () => {
-            if (!token) {
-                setStripeData(null, []);
-                setStripeAccountLoading(false);
-                return;
-            }
+  const header = useMemo(() => (
+    <WalletHeaderContent
+      activeTab={activeTab}
+      dateFilter={dateFilter}
+      onTabChange={setActiveTab}
+      onFilterChange={setDateFilter}
+      walletBalance={walletBalance}
+      stripeAccount={stripeAccount}
+      balanceStatus={balanceStatus}
+      stripeStatus={stripeStatus}
+      balanceError={balanceError}
+      stripeError={stripeError}
+      onRetryBalance={() => { refreshBalance(true); }}
+      onRetryStripe={() => { refreshStripe(true); }}
+      showConnect={showConnect}
+      connectLoading={actionLoading}
+      onConnect={handleStripeOnboard}
+      summaryItems={summaryItems}
+      summaryLoading={summaryLoading}
+      lastUpdatedAt={lastUpdatedAt}
+      historyError={historyError}
+      hasTransactions={transactions.length > 0}
+      onRetryHistory={retryHistory}
+      narrow={narrow}
+    />
+  ), [
+    actionLoading,
+    handleStripeOnboard,
+    narrow,
+    retryHistory,
+    showConnect,
+    summaryItems,
+    summaryLoading,
+    activeTab,
+    balanceError,
+    balanceStatus,
+    dateFilter,
+    historyError,
+    lastUpdatedAt,
+    refreshBalance,
+    refreshStripe,
+    setActiveTab,
+    setDateFilter,
+    stripeAccount,
+    stripeError,
+    stripeStatus,
+    transactions.length,
+    walletBalance,
+  ]);
 
-            if (hasStripeCache) {
-                setStripeData(cachedStripeAccount, cachedStripeTx, cachedStripeTime ?? Date.now());
-                setStripeAccountLoading(false);
-                commitTransactions();
-                return;
-            }
+  const renderItem = useCallback(({ item }: { item: ListItem }) => {
+    if (item.type === 'header') {
+      return <Text style={styles.groupHeader}>{item.label}</Text>;
+    }
+    return <TransactionRow item={item.transaction} />;
+  }, []);
 
-            setStripeAccountLoading(true);
-            try {
-                const account = await withTimeout(
-                    fetchStripeAccount(token),
-                    WALLET_REQUEST_TIMEOUT_MS,
-                    t('wallet.stripeAccountLabel', 'Stripe account'),
-                );
-                payoutTransactions = account.status === 'ACTIVE'
-                    ? await withTimeout(fetchStripeTransactions(token, { limit: 20 }), WALLET_REQUEST_TIMEOUT_MS, t('wallet.payoutLoadLabel', 'Payouts'))
-                    : [];
-                setStripeData(account, payoutTransactions);
-                commitTransactions();
-            } catch {
-                if (!cachedStripeAccount) {
-                    setStripeData({
-                        status: 'NOT_CONNECTED',
-                        chargesEnabled: false,
-                        payoutsEnabled: false,
-                    } as StripeConnectAccount, []);
-                }
-            } finally {
-                setStripeAccountLoading(false);
-            }
-        })();
+  const empty = historyLoading ? (
+    <WalletHistorySkeleton />
+  ) : (
+    <View style={styles.emptyCard} testID={wallet.historyError ? 'wallet-history-error' : 'wallet-history-empty'}>
+      <WalletIcon
+        name={wallet.historyError ? 'wifi-off' : wallet.activeTab === 'TRIPS' ? 'directions-car' : 'account-balance'}
+        size={42}
+        color={P.outline}
+      />
+      <Text style={styles.emptyTitle}>
+        {wallet.historyError
+          ? t('wallet.historyError', 'Could not load history')
+          : wallet.activeTab === 'TRIPS'
+            ? t('wallet.noTrips', 'No trips in this period')
+            : t('wallet.noPayouts', 'No payouts in this period')}
+      </Text>
+      <Text style={styles.emptyDescription}>
+        {wallet.historyError || (wallet.activeTab === 'TRIPS'
+          ? t('wallet.changeFilter', 'Change the date filter or complete your first trip.')
+          : t('wallet.payoutsHint', 'Your automatic payouts will appear here every week.'))}
+      </Text>
+      {wallet.historyError ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('wallet.retry', 'Retry')}
+          onPress={retryHistory}
+          style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+        >
+          <WalletIcon name="refresh" size={18} color={P.surface} />
+          <Text style={styles.retryButtonText}>{t('wallet.retry', 'Retry')}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
 
-        const tripsTask = (async () => {
-            let walletTripsLoaded = false;
-            try {
-                if (token) {
-                    try {
-                        const page = await withTimeout(
-                            fetchWalletTripsPage(token, {
-                                limit: WALLET_PAGE_SIZE,
-                                fromDate: historyFromDate,
-                                nextToken: null,
-                            }),
-                            WALLET_REQUEST_TIMEOUT_MS,
-                            'Historial de viajes',
-                        );
-                        walletTripsLoaded = true;
-                        setTripNextToken(page.nextToken);
-                        setTripHasMore(page.hasMore);
-                        tripTransactions = page.items.map(orderToTransaction);
-                    } catch {
-                        walletTripsLoaded = false;
-                    }
-                }
+  const footer = wallet.loadingMore ? (
+    <WalletHistorySkeleton rows={2} testID="wallet-pagination-skeleton" />
+  ) : wallet.hasMore ? (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={wallet.activeTab === 'TRIPS' ? t('wallet.loadMoreTrips', 'Load more trips') : t('wallet.loadMorePayouts', 'Load more deposits')}
+      onPress={wallet.loadMoreHistory}
+      style={({ pressed }) => [styles.loadMoreButton, pressed && styles.pressedCard]}
+      testID="wallet-load-more"
+    >
+      <WalletIcon name="add-circle-outline" size={20} />
+      <Text style={styles.loadMoreText}>
+        {wallet.activeTab === 'TRIPS' ? t('wallet.loadMoreTrips', 'Load more trips') : t('wallet.loadMorePayouts', 'Load more deposits')}
+      </Text>
+    </Pressable>
+  ) : null;
 
-                if (!walletTripsLoaded && resolvedCarId) {
-                    const page = await withTimeout(
-                        fetchCompletedOrdersPage({
-                            carId: resolvedCarId,
-                            limit: WALLET_PAGE_SIZE,
-                            fromDate: historyFromDate,
-                            nextToken: null,
-                        }),
-                        WALLET_REQUEST_TIMEOUT_MS,
-                        'Historial GraphQL',
-                    );
-                    setTripNextToken(page.nextToken);
-                    setTripHasMore(page.hasMore);
-                    setAllOrdersCache(page.items);
-                    tripTransactions = page.items.map(orderToTransaction);
-                }
+  return (
+    <View style={styles.screen} testID="wallet-screen">
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <View style={[styles.header, { paddingTop: insets.top }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('wallet.close', 'Close wallet')}
+          onPress={onClose}
+          style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          testID="wallet-close"
+        >
+          <WalletIcon name="close" size={25} />
+        </Pressable>
+        <Text style={styles.headerTitle}>{t('wallet.title', 'My Wallet')}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('wallet.refresh', 'Refresh wallet')}
+          accessibilityState={{ busy: wallet.refreshing, disabled: wallet.refreshing }}
+          disabled={wallet.refreshing}
+          onPress={wallet.refreshCurrent}
+          style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          testID="wallet-refresh"
+        >
+          {wallet.refreshing ? <ActivityIndicator color={P.text} /> : <WalletIcon name="refresh" size={23} />}
+        </Pressable>
+      </View>
 
-                commitTransactions();
-            } catch {
-                setError('No se pudieron cargar tus movimientos. Tira hacia abajo para reintentar.');
-            } finally {
-                setLoading(false);
-                setRefreshing(false);
-            }
-        })();
-
-        await Promise.all([balanceTask, stripeTask, tripsTask]);
-    }, [resolvedCarId, driverToken, historyFromDate, mergeTransactions, orderToTransaction, setAllOrdersCache, setStripeData]);
-
-    const loadMoreTrips = useCallback(async () => {
-        if ((!resolvedCarId && !driverToken) || !tripHasMore || !tripNextToken || loadingMore || loading) {
-            return;
-        }
-
-        setLoadingMore(true);
-        try {
-            const token = (await getAuthBearerToken()) || driverToken;
-            let nextTx: WalletTransaction[] = [];
-
-            if (token) {
-                const page = await withTimeout(
-                    fetchWalletTripsPage(token, {
-                        limit: WALLET_PAGE_SIZE,
-                        fromDate: historyFromDate,
-                        nextToken: tripNextToken,
-                    }),
-                    WALLET_REQUEST_TIMEOUT_MS,
-                    'Mas viajes',
-                );
-                setTripNextToken(page.nextToken);
-                setTripHasMore(page.hasMore);
-                nextTx = page.items.map(orderToTransaction);
-            } else if (resolvedCarId) {
-                const page = await withTimeout(
-                    fetchCompletedOrdersPage({
-                        carId: resolvedCarId,
-                        limit: WALLET_PAGE_SIZE,
-                        fromDate: historyFromDate,
-                        nextToken: tripNextToken,
-                    }),
-                    WALLET_REQUEST_TIMEOUT_MS,
-                    'Mas viajes GraphQL',
-                );
-                setTripNextToken(page.nextToken);
-                setTripHasMore(page.hasMore);
-                nextTx = page.items.map(orderToTransaction);
-            }
-
-            setTransactions(prev => mergeTransactions([...prev, ...nextTx]));
-        } catch (e) {
-            void 0;
-        } finally {
-            setLoadingMore(false);
-        }
-    }, [resolvedCarId, driverToken, tripHasMore, tripNextToken, loadingMore, loading, historyFromDate, mergeTransactions, orderToTransaction]);
-
-    // Load once on mount and when carId changes
-    useEffect(() => { void load(); }, [load]);
-
-    useEffect(() => {
-        let unsubscribePayout: (() => void) | undefined;
-        let unsubscribeProvider: (() => void) | undefined;
-
-        const setupSubscriptions = async () => {
-            const token = (await getAuthBearerToken()) || driverToken;
-            if (!token) return;
-
-            const userId = getUserIdFromToken(token);
-            if (!userId) return;
-
-
-            // 1. Suscribirse a actualizaciones de payout
-            unsubscribePayout = subscribeToPayoutUpdates(userId, (payout) => {
-                void load(true);
-
-                // Mostrar modal con la actualizaciÃ³n
-                if (payout.status === 'PAID') {
-                    setWalletModal({
-                        icon: 'checkmark-circle-outline',
-                        iconColor: '#34C759',
-                        iconBg: 'rgba(52,199,89,0.12)',
-                        title: '¡Depósito exitoso!',
-                        message: `Tu pago de $${(payout.amountCents / 100).toFixed(2)} MXN fue depositado en tu cuenta bancaria.`,
-                        primaryLabel: 'Excelente',
-                        onPrimary: () => {},
-                    });
-                } else if (payout.status === 'FAILED') {
-                    setWalletModal({
-                        icon: 'alert-circle-outline',
-                        iconColor: '#FF3B30',
-                        iconBg: 'rgba(255,59,48,0.12)',
-                        title: 'Error en depósito',
-                        message: `Tu pago de $${(payout.amountCents / 100).toFixed(2)} MXN falló: ${payout.failureReason || 'Contacta a soporte.'}`,
-                        primaryLabel: 'Entendido',
-                        onPrimary: () => {},
-                    });
-                }
-            });
-
-            // 2. Suscribirse a cambios del estado de Stripe
-            unsubscribeProvider = subscribeToProviderStripeUpdates(userId, (provider) => {
-                void load(true);
-            });
-        };
-
-        void setupSubscriptions();
-
-        return () => {
-            if (unsubscribePayout) unsubscribePayout();
-            if (unsubscribeProvider) unsubscribeProvider();
-        };
-    }, [driverToken, load]);
-
-    useEffect(() => {
-        const handleAppStateChange = (nextAppState: string) => {
-            if (nextAppState === 'active') {
-                void load(true);
-            }
-        };
-
-        const sub = AppState.addEventListener('change', handleAppStateChange);
-        return () => sub.remove();
-    }, [load]);
-
-    // â”€â”€â”€ MÃ©tricas calculadas desde datos reales â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    const displayBalanceCents = walletBalance?.balanceGeneralCents ?? null;
-    const cashCommissionCents = walletBalance?.comisionEfectivoPendienteCents ?? 0;
-    const hasOfficialBalance = Boolean(walletBalance);
-    const hasTransactionData = !loading || transactions.length > 0;
-
-    // â”€â”€â”€ Handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-    const handleStripeOnboard = async () => {
-        const token = (await getAuthBearerToken()) || driverToken;
-        if (!token) {
-            setWalletModal({
-                icon: 'alert-circle-outline',
-                iconColor: '#FF3B30', // iOS Error Red
-                iconBg: 'rgba(255,59,48,0.12)',
-                title: t('wallet.sessionExpiredTitle', 'Session expired'),
-                message: t('wallet.sessionExpiredMessage', 'No active session was found. Please close and reopen the app.'),
-                primaryLabel: t('auth.understood', 'Got it'),
-                onPrimary: () => {},
-            });
-            return;
-        }
-
-        setActionLoading(true);
-        try {
-            const link = await generateOnboardingLink(token);
-            if (link?.url) {
-                setOnboardingUrl(link.url);
-            } else {
-                throw new Error(t('wallet.linkUrlMissing', 'No account-linking URL was received.'));
-            }
-        } catch (err: any) {
-            let errMsg = t('wallet.paymentServerError', 'Could not connect to the payment server. Try again later.');
-            if (err?.message) {
-                errMsg = err.message;
-            } else if (typeof err === 'string') {
-                errMsg = err;
-            } else if (err && typeof err === 'object') {
-                if (Array.isArray(err.errors) && err.errors.length > 0) {
-                    errMsg = err.errors.map((e: any) => e.message || JSON.stringify(e)).join(' | ');
-                } else if (err.error) {
-                    errMsg = err.error;
-                }
-            }
-
-            setWalletModal({
-                icon: 'alert-circle-outline',
-                iconColor: '#FF3B30', // iOS Error Red
-                iconBg: 'rgba(255,59,48,0.12)',
-                title: t('wallet.linkErrorTitle', 'Linking error'),
-                message: errMsg,
-                primaryLabel: t('auth.understood', 'Got it'),
-                onPrimary: () => {},
-            });
-        } finally {
-            setActionLoading(false);
-        }
-    };
-
-    const handleOnboardingUrl = useCallback((url: string) => {
-        const isSuccess = url.includes('/wallet/redirect?status=success') || url.startsWith('godeluxe://wallet');
-        const isRefresh = url.includes('/wallet/redirect?status=refresh') || url.startsWith('godeluxe://wallet/refresh');
-
-        if (isRefresh) {
-            setOnboardingUrl(null);
-            void handleStripeOnboard();
-            return true;
-        }
-
-        if (isSuccess) {
-            setOnboardingUrl(null);
-            setWalletModal({
-                icon: 'checkmark-circle-outline',
-                iconColor: '#34C759',
-                iconBg: '#ECFDF3',
-                title: t('wallet.accountLinkedTitle', 'Account linked'),
-                message: t('wallet.accountLinkedMessage', 'Your bank account is connected. We are updating your Stripe Connect status.'),
-                primaryLabel: t('wallet.done', 'Done'),
-                onPrimary: () => {},
-            });
-            void load(true);
-            return true;
-        }
-
-        return false;
-    }, [handleStripeOnboard, load]);
-
-    // Resolviendo el estado visual de Stripe
-    const getStripeStatusText = () => {
-        if (stripeAccountLoading && !stripeAccount) return t('wallet.stripeChecking', 'Stripe Connect · Checking...');
-        if (!stripeAccount) return t('wallet.stripeLoading', 'Stripe Connect · Loading...');
-        switch (stripeAccount.status) {
-            case 'ACTIVE':
-                return t('wallet.stripeActiveWithBank', 'Stripe Connect · Active (• {{last4}} - {{bank}})', {
-                    last4: stripeAccount.bankLast4 || t('wallet.bankFallback', 'Bank'),
-                    bank: stripeAccount.bankName || t('wallet.linkFallback', 'Link'),
-                });
-            case 'VERIFIED':
-                return t('wallet.stripeVerified', 'Stripe Connect · Verified (Waiting for approval)');
-            case 'PENDING_VERIFICATION':
-                return t('wallet.stripePendingVerification', 'Stripe Connect · Verification pending');
-            case 'RESTRICTED':
-                return t('wallet.stripeRestricted', 'Stripe Connect · Restricted');
-            default:
-                return t('wallet.stripeNotConnected', 'Stripe Connect · Not connected');
-        }
-    };
-
-    // â”€â”€â”€ Filtrado por tab y fecha â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    const filteredTransactions = useMemo(() => {
-        const startDate = filterStartDate(dateFilter);
-        return transactions.filter(tx => {
-            if (activeTab === 'TRIPS' && tx.type !== 'TRIP_EARNING') return false;
-            if (activeTab === 'PAYOUTS' && tx.type !== 'PAYOUT') return false;
-            if (startDate) {
-                const txDate = tx.createdAt ? new Date(tx.createdAt) : null;
-                if (!txDate || txDate < startDate) return false;
-            }
-            return true;
-        });
-    }, [transactions, activeTab, dateFilter]);
-
-    const periodNet = useMemo(
-        () => filteredTransactions.filter(t => t.type === 'TRIP_EARNING').reduce((s, t) => s + t.net, 0),
-        [filteredTransactions],
-    );
-    const periodFee = useMemo(
-        () => filteredTransactions.filter(t => t.type === 'TRIP_EARNING' && t.paymentMethod === 'CASH').reduce((s, t) => s + t.fee, 0),
-        [filteredTransactions],
-    );
-    const periodPayouts = useMemo(
-        () => filteredTransactions.filter(t => t.type === 'PAYOUT').reduce((s, t) => s + Math.abs(t.amount), 0),
-        [filteredTransactions],
-    );
-
-    const periodPayoutCount = useMemo(
-        () => filteredTransactions.filter(t => t.type === 'PAYOUT').length,
-        [filteredTransactions],
-    );
-
-    const averagePayout = useMemo(() => {
-        return periodPayoutCount > 0 ? Math.round(periodPayouts / periodPayoutCount) : 0;
-    }, [periodPayouts, periodPayoutCount]);
-
-    const groupedData = useMemo(() => groupByDate(filteredTransactions), [filteredTransactions]);
-    type ListItem = { type: 'header'; date: string } | { type: 'tx'; data: WalletTransaction };
-    const flatGrouped: ListItem[] = groupedData.flatMap(g => [
-        { type: 'header' as const, date: g.date },
-        ...g.data.map(d => ({ type: 'tx' as const, data: d })),
-    ]);
-
-    // â”€â”€â”€ Encabezado del FlatList â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-    const ListHeader = () => (
-        <>
-            <View style={styles.balanceCard}>
-                <View style={styles.balanceTopRow}>
-                    <View style={styles.balanceTextBlock}>
-                        <Text style={styles.balanceLabel}>{t('wallet.totalBalance', 'Total balance')}</Text>
-                        {balanceLoading && !hasOfficialBalance ? (
-                            <View style={styles.balanceSkeletonWrap}>
-                                <View style={styles.balanceSkeletonAmount} />
-                                <View style={styles.balanceSkeletonStatus} />
-                            </View>
-                        ) : (
-                            <>
-                                <View style={styles.amountContainer}>
-                                    <Text style={styles.balanceAmount}>
-                                        {hasOfficialBalance ? formatMXN(displayBalanceCents ?? 0) : t('wallet.noData', 'No data')}
-                                    </Text>
-                                    {hasOfficialBalance && <Text style={styles.balanceCurrency}>MXN</Text>}
-                                </View>
-                                <View style={styles.stripeStatusRow}>
-                                    <Icon name="shield-checkmark-outline" size={13} color="#8E8E93" />
-                                    <Text style={styles.stripeStatusText} numberOfLines={1}>
-                                        {getStripeStatusText()}
-                                    </Text>
-                                </View>
-                            </>
-                        )}
-                    </View>
-                    <View style={styles.balanceIcon}>
-                        <Icon name="wallet-outline" size={20} color="#111111" />
-                    </View>
-                </View>
-
-                {balanceError && !balanceLoading && (
-                    <View style={styles.pendingRow}>
-                        <Icon name="alert-circle-outline" size={14} color="#EF4444" />
-                        <Text style={styles.pendingLabel}>{balanceError}</Text>
-                    </View>
-                )}
-
-                {!balanceLoading && !balanceError && cashCommissionCents > 0 && (
-                    <View style={styles.pendingRow}>
-                        <Icon name="pie-chart-outline" size={14} color="#EF4444" />
-                        <Text style={styles.pendingLabel}>
-                            {t('wallet.pendingFees', 'Pending cash fees:')} {formatMXN(cashCommissionCents)}
-                        </Text>
-                    </View>
-                )}
-
-                <View style={styles.autoPayoutInfo}>
-                    <Icon name="calendar-outline" size={18} color="#1C1C1E" />
-                    <View style={styles.autoPayoutCopy}>
-                        <Text style={styles.autoPayoutTitle}>{t('wallet.weeklyDeposit', 'Automatic weekly deposit')}</Text>
-                        <Text style={styles.autoPayoutText}>{t('wallet.weeklyDepositDesc', 'Positive balances are deposited every Monday.')}</Text>
-                    </View>
-                </View>
-            </View>
-
-            {(!stripeAccount || stripeAccount.status !== 'ACTIVE') && (
-                <ConnectBanner onPress={handleStripeOnboard} loading={actionLoading} />
-            )}
-
-            <View style={styles.navCard}>
-                <TabBar active={activeTab} onChange={t => { setActiveTab(t); setDateFilter('ALL'); }} />
-                <DateFilterBar active={dateFilter} onChange={setDateFilter} />
-            </View>
-
-            <View style={styles.statsRow}>
-                {activeTab === 'TRIPS' ? (
-                    <>
-                        <View style={styles.statCard}>
-                            <Icon name="trending-up-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{formatMXN(periodNet)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.netEarnings', 'Net earnings')}</Text>
-                        </View>
-                        <View style={styles.statCard}>
-                            <Icon name="car-sport-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{String(filteredTransactions.length)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.trips', 'Trips')}</Text>
-                        </View>
-                        <View style={styles.statCard}>
-                            <Icon name="receipt-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{formatMXN(periodFee)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.fees', 'Fees')}</Text>
-                        </View>
-                    </>
-                ) : (
-                    <>
-                        <View style={styles.statCard}>
-                            <Icon name="arrow-up-circle-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{formatMXN(periodPayouts)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.totalDeposited', 'Total deposited')}</Text>
-                        </View>
-                        <View style={styles.statCard}>
-                            <Icon name="swap-horizontal-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{String(periodPayoutCount)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.deposits', 'Deposits')}</Text>
-                        </View>
-                        <View style={styles.statCard}>
-                            <Icon name="wallet-outline" size={20} color="#111111" />
-                            {hasTransactionData ? (
-                                <Text style={styles.statValue}>{formatMXN(averagePayout)}</Text>
-                            ) : (
-                                <View style={styles.statValueSkeleton} />
-                            )}
-                            <Text style={styles.statLabel}>{t('wallet.average', 'Average')}</Text>
-                        </View>
-                    </>
-                )}
-            </View>
-
-            <Text style={styles.sectionTitle}>
-                {activeTab === 'TRIPS' ? t('wallet.tripHistory', 'TRIP HISTORY') : t('wallet.payoutHistory', 'PAYOUT HISTORY')}
-            </Text>
-        </>
-    );
-
-
-    return (
-        <View style={[styles.container, { paddingTop: insets.top }]}>
-            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-
-            {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={onClose} style={styles.headerBtn} activeOpacity={0.7}>
-                    <Icon name="close" size={24} color="#1C1C1E" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>{t('wallet.title', 'My Wallet')}</Text>
-                <TouchableOpacity
-                    style={styles.headerBtn}
-                    onPress={() => { setRefreshing(true); void load(true); }}
-                    activeOpacity={0.7}
-                >
-                    <Icon name="refresh-outline" size={22} color="#1C1C1E" />
-                </TouchableOpacity>
-            </View>
-
-            <FlatList
-                data={flatGrouped}
-                keyExtractor={(item, idx) => item.type === 'header' ? `hdr-${item.date}` : item.data.id + idx}
-                renderItem={({ item }) => {
-                    if (item.type === 'header') {
-                        return (
-                            <View style={styles.groupHeader}>
-                                <Text style={styles.groupHeaderText}>
-                                    {item.date === 'wallet.todayHeader' || item.date === 'wallet.yesterday'
-                                        ? t(item.date)
-                                        : item.date}
-                                </Text>
-                            </View>
-                        );
-                    }
-                    return <TransactionRow item={item.data} />;
-                }}
-                ListHeaderComponent={<ListHeader />}
-                ListEmptyComponent={
-                    <View style={styles.emptyWrap}>
-                        <Icon
-                            name={error ? 'wifi-outline' : activeTab === 'TRIPS' ? 'car-outline' : 'arrow-up-circle-outline'}
-                            size={40}
-                            color="#C7C7CC"
-                        />
-                        <Text style={styles.emptyText}>
-                            {error
-                                ? t('wallet.historyError', 'Could not load history')
-                                : activeTab === 'TRIPS'
-                                    ? t('wallet.noTrips', 'No trips in this period')
-                                    : t('wallet.noPayouts', 'No payouts in this period')}
-                        </Text>
-                        <Text style={styles.emptySubtext}>
-                            {error || (activeTab === 'TRIPS'
-                                ? t('wallet.changeFilter', 'Change the date filter or complete your first trip.')
-                                : t('wallet.payoutsHint', 'Your automatic payouts will appear here every week.'))}
-                        </Text>
-                        {(loading || error) && (
-                            <View style={styles.inlineLoadingRow}>
-                                {loading && <ActivityIndicator color="#1C1C1E" size="small" />}
-                                <Text style={styles.inlineLoadingText}>
-                                    {loading ? t('wallet.updating', 'Updating...') : t('wallet.retryRefresh', 'Pull down or tap refresh.')}
-                                </Text>
-                            </View>
-                        )}
-                    </View>
-                }
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={() => { setRefreshing(true); void load(true); }}
-                        tintColor="#635BFF"
-                    />
-                }
-                onEndReached={activeTab === 'TRIPS' ? loadMoreTrips : undefined}
-                onEndReachedThreshold={0.35}
-                ListFooterComponent={
-                    loadingMore ? (
-                        <View style={styles.footerLoading}>
-                            <ActivityIndicator color="#1C1C1E" size="small" />
-                        </View>
-                    ) : null
-                }
-                contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
-                showsVerticalScrollIndicator={false}
+      {!wallet.hydrated ? (
+        <WalletInitialSkeleton />
+      ) : (
+        <FlatList
+          data={listData}
+          renderItem={renderItem}
+          keyExtractor={item => item.type === 'header' ? `header-${item.key}` : `${item.transaction.type}-${item.transaction.id}`}
+          ListHeaderComponent={header}
+          ListEmptyComponent={empty}
+          ListFooterComponent={footer}
+          refreshControl={(
+            <RefreshControl
+              refreshing={wallet.refreshing}
+              onRefresh={wallet.refreshCurrent}
+              tintColor={P.primary}
+              colors={[P.primary]}
+              progressBackgroundColor={P.surface}
             />
-            <Modal
-                visible={Boolean(onboardingUrl)}
-                animationType="slide"
-                presentationStyle="fullScreen"
-                onRequestClose={() => setOnboardingUrl(null)}
-            >
-                <SafeAreaView style={styles.webViewShell}>
-                    <View style={styles.webViewHeader}>
-                        <TouchableOpacity onPress={() => setOnboardingUrl(null)} style={styles.headerBtn} activeOpacity={0.7}>
-                            <Icon name="close" size={24} color="#1C1C1E" />
-                        </TouchableOpacity>
-                        <Text style={styles.webViewTitle}>{t('wallet.linkAccountTitle', 'Link account')}</Text>
-                        <View style={styles.headerBtnPlaceholder} />
-                    </View>
-                    {onboardingUrl && (
-                        <WebView
-                            source={{ uri: onboardingUrl }}
-                            startInLoadingState
-                            onShouldStartLoadWithRequest={(request) => !handleOnboardingUrl(request.url)}
-                            onNavigationStateChange={(navState) => {
-                                handleOnboardingUrl(navState.url);
-                            }}
-                            renderLoading={() => (
-                                <View style={styles.webViewLoader}>
-                                    <ActivityIndicator color="#1C1C1E" />
-                                </View>
-                            )}
-                        />
-                    )}
-                </SafeAreaView>
-            </Modal>
-            <WalletModal config={walletModal} onDismiss={() => setWalletModal(null)} />
-        </View>
-    );
-}
+          )}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 32 }]}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          updateCellsBatchingPeriod={32}
+          windowSize={5}
+          removeClippedSubviews
+        />
+      )}
 
-// â”€â”€â”€ Estilos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+      <Modal
+        visible={Boolean(onboardingUrl)}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setOnboardingUrl(null)}
+      >
+        <SafeAreaView style={styles.webViewShell}>
+          <View style={styles.webViewHeader}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('wallet.closeLinking', 'Close account linking')}
+              onPress={() => setOnboardingUrl(null)}
+              style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+            >
+              <WalletIcon name="close" size={25} />
+            </Pressable>
+            <Text style={styles.webViewTitle}>{t('wallet.linkAccountTitle', 'Link account')}</Text>
+            <View style={styles.headerButton} />
+          </View>
+          {onboardingUrl ? (
+            <WebView
+              source={{ uri: onboardingUrl }}
+              startInLoadingState
+              onShouldStartLoadWithRequest={request => !handleOnboardingUrl(request.url)}
+              onNavigationStateChange={state => { handleOnboardingUrl(state.url); }}
+              renderLoading={() => (
+                <View style={styles.webViewLoader}>
+                  <ActivityIndicator color={P.primary} />
+                  <Text style={styles.webViewLoadingText}>{t('wallet.loadingSecureLink', 'Loading secure Stripe connection...')}</Text>
+                </View>
+              )}
+            />
+          ) : null}
+        </SafeAreaView>
+      </Modal>
+      <WalletAlertModal config={alertConfig} onDismiss={() => setAlertConfig(null)} />
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#FAFAFC' },
-
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        paddingVertical: 16,
-        backgroundColor: '#FFFFFF',
-        borderBottomWidth: 1,
-        borderBottomColor: '#F2F2F7',
-    },
-    headerBtn: { padding: 4 },
-    headerTitle: { color: '#1C1C1E', fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
-
-    balanceCard: {
-        marginHorizontal: 20,
-        marginTop: 16,
-        marginBottom: 14,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        padding: 18,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        shadowColor: '#1C1C1E',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.06,
-        shadowRadius: 14,
-        elevation: 3,
-    },
-    balanceTopRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 },
-    balanceTextBlock: { flex: 1, minWidth: 0 },
-    balanceIcon: {
-        width: 40,
-        height: 40,
-        borderRadius: 12,
-        backgroundColor: '#F4F4F5',
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    balanceLabel: {
-        color: '#8E8E93',
-        fontSize: 12,
-        fontWeight: '800',
-        letterSpacing: 0.2,
-        marginBottom: 6,
-    },
-    amountContainer: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-    balanceAmount: {
-        color: '#111827',
-        fontSize: 38,
-        fontWeight: '900',
-        letterSpacing: -1.2,
-    },
-    balanceCurrency: { color: '#8E8E93', fontSize: 13, fontWeight: '800' },
-    balanceSkeletonWrap: {
-        gap: 10,
-        paddingTop: 8,
-        paddingBottom: 2,
-    },
-    balanceSkeletonAmount: {
-        width: 168,
-        height: 42,
-        borderRadius: 12,
-        backgroundColor: '#F1F2F6',
-    },
-    balanceSkeletonStatus: {
-        width: '78%',
-        height: 14,
-        borderRadius: 999,
-        backgroundColor: '#F1F2F6',
-    },
-    stripeBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F4F4F5',
-        borderRadius: 20,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-    },
-    stripeBadgeText: { color: '#111111', fontSize: 9, fontWeight: '800', letterSpacing: 0.5 },
-
-    pendingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#F8F8FA',
-        borderRadius: 10,
-        paddingHorizontal: 10,
-        paddingVertical: 9,
-    },
-    pendingLabel: { color: '#3C3C43', fontSize: 12, flex: 1, fontWeight: '700' },
-
-    autoPayoutInfo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#F8F8FA',
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        borderRadius: 12,
-        paddingHorizontal: 12,
-        paddingVertical: 12,
-        gap: 8,
-        marginTop: 16,
-    },
-    autoPayoutCopy: {
-        flex: 1,
-    },
-    autoPayoutTitle: { color: '#1C1C1E', fontSize: 13, fontWeight: '800', letterSpacing: 0 },
-    autoPayoutText: { color: '#6B7280', fontSize: 11, fontWeight: '700', marginTop: 2 },
-
-    stripeStatusRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        marginTop: 8,
-    },
-    stripeStatusText: { color: '#8E8E93', fontSize: 11, fontWeight: '700', flex: 1 },
-
-    navCard: {
-        marginHorizontal: 20,
-        marginBottom: 14,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-        padding: 10,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.035,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-
-    statsRow: {
-        flexDirection: 'row',
-        paddingHorizontal: 20,
-        gap: 10,
-        marginBottom: 24,
-    },
-    statCard: {
-        flex: 1,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
-        padding: 14,
-        alignItems: 'flex-start',
-        gap: 7,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-    },
-    statValue: { color: '#1C1C1E', fontSize: 15, fontWeight: '900' },
-    statValueSkeleton: {
-        width: '70%',
-        height: 18,
-        borderRadius: 8,
-        backgroundColor: '#F1F2F6',
-    },
-    statLabel: { color: '#8E8E93', fontSize: 10, fontWeight: '800', letterSpacing: 0 },
-
-    sectionTitle: {
-        color: '#8E8E93',
-        fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 1.5,
-        paddingHorizontal: 20,
-        marginBottom: 12,
-        marginTop: 8,
-        textTransform: 'uppercase',
-    },
-
-    groupHeader: {
-        paddingHorizontal: 20,
-        paddingTop: 20,
-        paddingBottom: 8,
-    },
-    groupHeaderText: {
-        color: '#8E8E93',
-        fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 1.5,
-        textTransform: 'uppercase',
-    },
-    footerLoading: {
-        paddingVertical: 18,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    webViewShell: {
-        flex: 1,
-        backgroundColor: '#FFFFFF',
-    },
-    webViewHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderBottomWidth: 1,
-        borderBottomColor: '#E5E5EA',
-        backgroundColor: '#FFFFFF',
-    },
-    webViewTitle: {
-        color: '#1C1C1E',
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    headerBtnPlaceholder: {
-        width: 32,
-        height: 32,
-    },
-    webViewLoader: {
-        ...StyleSheet.absoluteFillObject,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#FFFFFF',
-    },
-
-    // Error / Empty
-    loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
-    loadingText: { color: '#8E8E93', fontSize: 14, fontWeight: '600' },
-    errorWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
-    errorText: { color: '#636366', fontSize: 14, textAlign: 'center', lineHeight: 21 },
-    retryBtn: {
-        marginTop: 4,
-        backgroundColor: '#1C1C1E',
-        paddingHorizontal: 24,
-        paddingVertical: 12,
-        borderRadius: 12,
-    },
-    retryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
-
-    emptyWrap: {
-        alignItems: 'center',
-        paddingTop: 48,
-        paddingBottom: 48,
-        paddingHorizontal: 32,
-        gap: 8,
-        backgroundColor: '#FFFFFF',
-        marginHorizontal: 20,
-        borderRadius: 20,
-        borderWidth: 1,
-        borderColor: '#F2F2F7',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.02,
-        shadowRadius: 6,
-        elevation: 1,
-    },
-    emptyText: { color: '#1C1C1E', fontSize: 15, fontWeight: '700' },
-    emptySubtext: { color: '#8E8E93', fontSize: 13, textAlign: 'center', lineHeight: 20 },
-    inlineLoadingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginTop: 10,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 12,
-        backgroundColor: '#F4F4F5',
-    },
-    inlineLoadingText: {
-        color: '#6E6E73',
-        fontSize: 12,
-        fontWeight: '700',
-    },
+  screen: { flex: 1, backgroundColor: P.background },
+  flex: { flex: 1 },
+  header: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+    backgroundColor: P.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: P.outlineVariant,
+  },
+  headerButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, color: P.text, fontSize: 18, fontWeight: '700', textAlign: 'center' },
+  pressed: { opacity: 0.62 },
+  pressedCard: { opacity: 0.78, transform: [{ scale: 0.995 }] },
+  disabled: { opacity: 0.66 },
+  listContent: { flexGrow: 1 },
+  initialSkeleton: { flex: 1, paddingBottom: 32 },
+  skeletonBlock: { backgroundColor: P.skeleton, overflow: 'hidden' },
+  skeletonLabel: { width: 92, height: 13, borderRadius: 7, marginBottom: 12 },
+  skeletonBalance: { width: 174, height: 42, borderRadius: 12, marginBottom: 10 },
+  skeletonStatus: { width: '76%', height: 14, borderRadius: 7, marginTop: 4 },
+  skeletonPayoutInfo: { width: '100%', height: 66, borderRadius: 14, marginTop: 20 },
+  connectCardSkeleton: {
+    marginHorizontal: 20, marginBottom: 16, padding: 16, borderRadius: 20,
+    borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+  },
+  skeletonConnectIcon: { width: 48, height: 48, borderRadius: 14 },
+  skeletonConnectTitle: { width: '62%', height: 15, borderRadius: 8, marginBottom: 8 },
+  skeletonConnectBody: { width: '88%', height: 12, borderRadius: 6 },
+  skeletonTabs: { width: '100%', height: 46, borderRadius: 12 },
+  skeletonFilterRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  skeletonFilter: { flex: 1, height: 44, borderRadius: 12 },
+  skeletonStatCard: { flex: 1, height: 104, borderRadius: 16 },
+  balanceCard: {
+    marginHorizontal: 20, marginTop: 16, marginBottom: 14, padding: 18,
+    backgroundColor: P.surface, borderRadius: 20, borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  cardNarrow: { marginHorizontal: 12, paddingHorizontal: 14 },
+  balanceTopRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 14 },
+  balanceCopy: { flex: 1, minWidth: 0 },
+  balanceLabel: { color: P.textSecondary, fontSize: 12, fontWeight: '700', marginBottom: 7 },
+  balanceAmountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 7, flexWrap: 'wrap' },
+  balanceAmount: { color: P.text, fontSize: 38, fontWeight: '800', letterSpacing: -1.2 },
+  balanceAmountNarrow: { fontSize: 33 },
+  balanceCurrency: { color: P.textSecondary, fontSize: 13, fontWeight: '700' },
+  balanceIcon: {
+    width: 44, height: 44, borderRadius: 14, backgroundColor: P.surfaceVariant,
+    borderWidth: 1, borderColor: P.outlineVariant, alignItems: 'center', justifyContent: 'center',
+  },
+  stripeStatusRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  stripeStatusText: { flex: 1, fontSize: 11, lineHeight: 16, fontWeight: '700' },
+  lastUpdatedText: { color: P.textSecondary, fontSize: 10, fontWeight: '600', marginTop: 4 },
+  payoutInfo: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16,
+    paddingHorizontal: 12, paddingVertical: 12, borderRadius: 14,
+    backgroundColor: P.surfaceVariant, borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  payoutInfoTitle: { color: P.text, fontSize: 13, fontWeight: '700' },
+  payoutInfoDescription: { color: P.textSecondary, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, marginTop: 12 },
+  noticeError: { backgroundColor: P.errorContainer },
+  noticeWarning: { backgroundColor: P.warningContainer },
+  noticeText: { flex: 1, fontSize: 11, lineHeight: 16, fontWeight: '600' },
+  noticeErrorText: { color: P.error },
+  noticeWarningText: { color: P.warning },
+  noticeRetry: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 },
+  noticeRetryText: { color: P.primary, fontSize: 11, fontWeight: '800' },
+  connectCard: {
+    marginHorizontal: 20, marginBottom: 16, minHeight: 84, padding: 16, borderRadius: 20,
+    borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+  },
+  connectIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
+  connectCopy: { flex: 1, minWidth: 0 },
+  connectTitle: { color: P.text, fontSize: 14, fontWeight: '800', marginBottom: 3 },
+  connectDescription: { color: P.textSecondary, fontSize: 12, lineHeight: 17, fontWeight: '500' },
+  navCard: {
+    marginHorizontal: 20, marginBottom: 20, padding: 10, borderRadius: 18,
+    borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
+  },
+  tabs: { flexDirection: 'row', padding: 4, borderRadius: 13, backgroundColor: P.surfaceVariant },
+  tab: { flex: 1, minHeight: 44, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  tabSelected: { backgroundColor: P.surface, borderWidth: 1, borderColor: P.outlineVariant },
+  tabText: { color: P.textSecondary, fontSize: 13, fontWeight: '700' },
+  tabTextSelected: { color: P.text },
+  filterRow: { flexDirection: 'row', gap: 7, marginTop: 10 },
+  filter: {
+    flex: 1, minHeight: 44, paddingHorizontal: 5, borderRadius: 12,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: P.background,
+    borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  filterSelected: { backgroundColor: P.primary, borderColor: P.primary },
+  filterText: { color: P.textSecondary, fontSize: 11, fontWeight: '700' },
+  filterTextSelected: { color: P.surface },
+  summaryHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 10 },
+  sectionTitle: { color: P.textSecondary, fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
+  sectionSupporting: { color: P.textSecondary, fontSize: 10, marginTop: 3 },
+  statsRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, marginBottom: 24 },
+  statsRowNarrow: { paddingHorizontal: 12, gap: 7 },
+  statCard: { flex: 1, minHeight: 108, padding: 13, borderRadius: 16, backgroundColor: P.surface, borderWidth: 1, borderColor: P.outlineVariant, gap: 7 },
+  statCardNarrow: { paddingHorizontal: 10 },
+  statValue: { color: P.text, fontSize: 15, fontWeight: '800' },
+  statValueSkeleton: { width: '72%', height: 18, borderRadius: 9 },
+  statLabel: { color: P.textSecondary, fontSize: 10, lineHeight: 14, fontWeight: '700' },
+  historyTitle: { color: P.textSecondary, fontSize: 11, fontWeight: '800', letterSpacing: 1.3, paddingHorizontal: 20, marginBottom: 10 },
+  historyNoticeWrap: { marginHorizontal: 20, marginBottom: 8 },
+  groupHeader: { color: P.textSecondary, fontSize: 11, fontWeight: '800', letterSpacing: 1.1, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 },
+  transactionRow: {
+    flexDirection: 'row', alignItems: 'center', minHeight: 82, marginHorizontal: 20, marginBottom: 10,
+    paddingHorizontal: 14, paddingVertical: 13, borderRadius: 16, backgroundColor: P.surface,
+    borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  transactionIcon: { width: 42, height: 42, borderRadius: 13, marginRight: 12, backgroundColor: P.surfaceVariant, alignItems: 'center', justifyContent: 'center' },
+  transactionCopy: { flex: 1, minWidth: 0, marginRight: 8 },
+  transactionDescription: { color: P.text, fontSize: 13, lineHeight: 17, fontWeight: '700' },
+  transactionMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  transactionDate: { color: P.textSecondary, fontSize: 10 },
+  methodBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: P.surfaceVariant },
+  methodText: { color: P.textSecondary, fontSize: 10, fontWeight: '700' },
+  pendingText: { alignSelf: 'flex-start', color: P.warning, fontSize: 9, fontWeight: '800', marginTop: 5, textTransform: 'uppercase' },
+  transactionAmountColumn: { width: 94, flexShrink: 0, alignItems: 'flex-end' },
+  transactionAmount: { color: P.text, fontSize: 14, fontWeight: '800' },
+  transactionAmountPositive: { color: P.success },
+  transactionFee: { color: P.textSecondary, fontSize: 9, marginTop: 4, textAlign: 'right' },
+  historySkeletonWrap: { paddingTop: 4, paddingBottom: 8 },
+  historySkeletonHeader: { width: 92, height: 13, borderRadius: 7, marginHorizontal: 20, marginBottom: 10 },
+  historySkeletonRow: {
+    flexDirection: 'row', alignItems: 'center', minHeight: 82, marginHorizontal: 20, marginBottom: 10,
+    paddingHorizontal: 14, paddingVertical: 13, borderRadius: 16, backgroundColor: P.surface,
+    borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  historySkeletonIcon: { width: 42, height: 42, borderRadius: 13, marginRight: 12 },
+  historySkeletonBody: { flex: 1, marginRight: 12 },
+  historySkeletonPrimary: { width: '84%', height: 13, borderRadius: 7, marginBottom: 9 },
+  historySkeletonSecondary: { width: '58%', height: 10, borderRadius: 5 },
+  historySkeletonAmount: { width: 70, height: 16, borderRadius: 8 },
+  emptyCard: {
+    alignItems: 'center', marginHorizontal: 20, paddingHorizontal: 28, paddingVertical: 42,
+    borderRadius: 20, backgroundColor: P.surface, borderWidth: 1, borderColor: P.outlineVariant,
+  },
+  emptyTitle: { color: P.text, fontSize: 15, fontWeight: '700', textAlign: 'center', marginTop: 12 },
+  emptyDescription: { color: P.textSecondary, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 6 },
+  retryButton: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 18, borderRadius: 12, backgroundColor: P.primary, marginTop: 16 },
+  retryButtonText: { color: P.surface, fontSize: 13, fontWeight: '800' },
+  loadMoreButton: {
+    minHeight: 48, marginHorizontal: 20, marginTop: 6, marginBottom: 16, borderRadius: 14,
+    borderWidth: 1, borderColor: P.outline, backgroundColor: P.surface,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+  },
+  loadMoreText: { color: P.text, fontSize: 13, fontWeight: '800' },
+  alertBackdrop: { flex: 1, backgroundColor: 'rgba(28,27,31,0.56)', justifyContent: 'flex-end', padding: 16, paddingBottom: 32 },
+  alertCard: { alignItems: 'center', padding: 26, borderRadius: 24, backgroundColor: P.surface },
+  alertIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: 15 },
+  alertIconSuccess: { backgroundColor: P.successContainer },
+  alertIconError: { backgroundColor: P.errorContainer },
+  alertTitle: { color: P.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  alertMessage: { color: P.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 8, marginBottom: 22 },
+  alertButton: { width: '100%', minHeight: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
+  alertButtonText: { color: P.surface, fontSize: 14, fontWeight: '800' },
+  webViewShell: { flex: 1, backgroundColor: P.background },
+  webViewHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.outlineVariant, backgroundColor: P.background, paddingHorizontal: 12 },
+  webViewTitle: { flex: 1, color: P.text, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  webViewLoader: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: P.background },
+  webViewLoadingText: { color: P.textSecondary, fontSize: 13, fontWeight: '600' },
 });

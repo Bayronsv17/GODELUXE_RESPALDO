@@ -6,6 +6,7 @@ const UPDATE_PROVIDER_FCM_TOKEN = /* GraphQL */ `
     updateProvider(input: $input) {
       id
       userId
+      fcmToken
     }
   }
 `;
@@ -13,7 +14,7 @@ import { createAdminNotification, createProvider, createUser, updateProvider } f
 import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
 import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
-import { uploadProviderDocumentsIfNeeded } from './documentUploadService';
+import { hasProviderDocumentsNeedingUpload, uploadProviderDocumentsIfNeeded } from './documentUploadService';
 import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 
 const isDuplicateCreateError = (error: any) => {
@@ -34,6 +35,39 @@ const getProviderByUserId = async (userId: string): Promise<any | null> => {
   if (!first?.id) return null;
 
   return first;
+};
+
+const logProviderPush = (message: string, meta?: Record<string, unknown>) => {
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) return;
+  console.info('[push][provider]', meta ? { message, ...meta } : message);
+};
+
+const warnProviderPush = (message: string, meta?: Record<string, unknown>) => {
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) return;
+  console.warn('[push][provider]', meta ? { message, ...meta } : message);
+};
+
+const serializeError = (error: unknown) => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return 'Unknown error';
+  }
+};
+
+export const fetchProviderFcmToken = async (userId: string): Promise<string | null> => {
+  try {
+    const provider = await getProviderByUserId(userId);
+    return provider?.fcmToken ?? null;
+  } catch (err) {
+    warnProviderPush('Could not fetch Provider FCM token', {
+      userId,
+      error: serializeError(err),
+    });
+    return null;
+  }
 };
 
 
@@ -57,7 +91,9 @@ const ensureUser = async (sessionUser: AuthSessionUser) => {
 };
 
 export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, account: DriverAccount) => {
-  const accountWithUploadedDocuments = await uploadProviderDocumentsIfNeeded(sessionUser, account);
+  const accountWithUploadedDocuments = hasProviderDocumentsNeedingUpload(sessionUser, account)
+    ? await uploadProviderDocumentsIfNeeded(sessionUser, account)
+    : account;
   const vehicleTier = normalizeServiceType(accountWithUploadedDocuments.vehicleTier) ?? account.vehicleTier;
   const earningsMultiplier = TIER_MOCK_DATA[vehicleTier].multiplier;
 
@@ -186,6 +222,10 @@ export const fetchFullProviderAccount = async (userId: string, email?: string | 
     isBlocked: p.isBlocked ?? false,
     blockedReason: p.blockedReason ?? null,
     blockedAt: p.blockedAt ?? null,
+    activeSessionId: p.activeSessionId ?? null,
+    activeSessionStartedAt: p.activeSessionStartedAt ?? null,
+    activeSessionLastSeenAt: p.activeSessionLastSeenAt ?? null,
+    activeSessionExpiresAt: p.activeSessionExpiresAt ?? null,
     documents: {
       profilePhotoUri: p.profilePhotoUri || '',
       licensePhotoUri: p.licensePhotoUri || '',
@@ -201,6 +241,13 @@ export const updateProviderMultiplier = async (userId: string, multiplier: numbe
   return null;
 };
 
+export interface ProviderFcmTokenUpdateResult {
+  success: boolean;
+  providerId?: string;
+  confirmedToken?: string | null;
+  error?: string;
+}
+
 /**
  * Guarda o actualiza el FCM token del dispositivo en el registro del Provider.
  * Llamar al ponerse ONLINE o cuando Firebase rote el token.
@@ -208,15 +255,16 @@ export const updateProviderMultiplier = async (userId: string, multiplier: numbe
  * @param userId  - Cognito userId del conductor
  * @param fcmToken - Token FCM obtenido de @react-native-firebase/messaging
  */
-export const updateProviderFcmToken = async (userId: string, fcmToken: string): Promise<void> => {
+export const updateProviderFcmToken = async (userId: string, fcmToken: string): Promise<ProviderFcmTokenUpdateResult> => {
   try {
     const existing = await getProviderByUserId(userId);
     if (!existing?.id) {
-      void 0;
-      return;
+      const error = 'PROVIDER_NOT_FOUND';
+      warnProviderPush('Cannot update FCM token because Provider was not found', { userId });
+      return { success: false, error };
     }
 
-    await authClient.graphql({
+    const response: any = await authClient.graphql({
       query: UPDATE_PROVIDER_FCM_TOKEN,
       variables: {
         input: {
@@ -226,10 +274,36 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
       },
     });
 
-    void 0;
+    const confirmedToken =
+      response?.data?.updateProvider?.fcmToken ??
+      (await fetchProviderFcmToken(userId));
+    const success = confirmedToken === fcmToken;
+
+    if (success) {
+      logProviderPush('Provider FCM token updated and confirmed', {
+        userId,
+        providerId: existing.id,
+        tokenPreview: `${fcmToken.slice(0, 12)}...`,
+      });
+    } else {
+      warnProviderPush('Provider FCM token update could not be confirmed', {
+        userId,
+        providerId: existing.id,
+        hasConfirmedToken: Boolean(confirmedToken),
+      });
+    }
+
+    return {
+      success,
+      providerId: existing.id,
+      confirmedToken,
+      error: success ? undefined : 'FCM_TOKEN_CONFIRMATION_FAILED',
+    };
   } catch (err) {
     // Non-blocking: el conductor puede operar sin push notifications
-    void 0;
+    const error = serializeError(err);
+    warnProviderPush('Provider FCM token update failed', { userId, error });
+    return { success: false, error };
   }
 };
 
@@ -238,15 +312,16 @@ export const updateProviderFcmToken = async (userId: string, fcmToken: string): 
  * Así evitamos que el backend siga enviando notificaciones a un conductor
  * que ya no está buscando viajes.
  */
-export const clearProviderFcmToken = async (userId: string): Promise<void> => {
+export const clearProviderFcmToken = async (userId: string): Promise<ProviderFcmTokenUpdateResult> => {
   try {
     const existing = await getProviderByUserId(userId);
     if (!existing?.id) {
-      void 0;
-      return;
+      const error = 'PROVIDER_NOT_FOUND';
+      warnProviderPush('Cannot clear FCM token because Provider was not found', { userId });
+      return { success: false, error };
     }
 
-    await authClient.graphql({
+    const response: any = await authClient.graphql({
       query: UPDATE_PROVIDER_FCM_TOKEN,
       variables: {
         input: {
@@ -256,9 +331,21 @@ export const clearProviderFcmToken = async (userId: string): Promise<void> => {
       },
     });
 
-    void 0;
+    const confirmedToken =
+      response?.data?.updateProvider?.fcmToken ??
+      (await fetchProviderFcmToken(userId));
+
+    logProviderPush('Provider FCM token cleared', { userId, providerId: existing.id });
+    return {
+      success: confirmedToken == null,
+      providerId: existing.id,
+      confirmedToken,
+      error: confirmedToken == null ? undefined : 'FCM_TOKEN_CLEAR_CONFIRMATION_FAILED',
+    };
   } catch (err) {
-    void 0;
+    const error = serializeError(err);
+    warnProviderPush('Provider FCM token clear failed', { userId, error });
+    return { success: false, error };
   }
 };
 

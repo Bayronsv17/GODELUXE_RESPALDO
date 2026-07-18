@@ -90,7 +90,12 @@ export function AppButton({
       {loading ? (
         <ActivityIndicator color={palette.text.color} size="small" />
       ) : (
-        <Text style={[styles.text, palette.text, textStyle]} numberOfLines={1}>
+        <Text
+          style={[styles.text, palette.text, textStyle]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.82}
+        >
           {title}
         </Text>
       )}
@@ -110,6 +115,8 @@ const styles = StyleSheet.create({
   text: {
     fontSize: 15,
     fontWeight: '800',
+    flexShrink: 1,
+    textAlign: 'center',
   },
 });
 

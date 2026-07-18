@@ -2,9 +2,23 @@ import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Order, DriverStatus } from '../types';
 import { useAuthStore } from './useAuthStore';
+import { isOrderInDeclineCooldown } from '../utils/orderDiscovery';
 
 const EARNINGS_KEY = '@godeluxe_daily_earnings';
 const EARNINGS_DATE_KEY = '@godeluxe_earnings_date';
+
+const filterQueueAgainstCurrentCooldowns = (
+  orders: Order[],
+  declinedOrderTimestamps: Record<string, number>,
+  now = Date.now(),
+): Order[] => {
+  const seen = new Set<string>();
+  return orders.filter((order) => {
+    if (seen.has(order.id)) return false;
+    seen.add(order.id);
+    return !isOrderInDeclineCooldown(declinedOrderTimestamps[order.id], now);
+  });
+};
 
 /** Persiste las ganancias de la sesión actual (día actual) por usuario. */
 export async function persistDailyEarnings(userId: string, total: number): Promise<void> {
@@ -69,7 +83,7 @@ interface OrderState {
   updateOrderInCache: (orderId: string, fields: Partial<Order>) => void;
   /** Mapa de ID de orden -> timestamp (ms) de cuando fue rechazada */
   declinedOrderTimestamps: Record<string, number>;
-  declineOrder: (orderId: string) => void;
+  declineOrder: (orderId: string, declinedAt?: number) => void;
   /** Fuerza el regreso al estado ONLINE limpiando todo */
   forceResetToOnline: () => void;
   /** SCRUM-140: Limpia todo el estado de órdenes al cerrar sesión */
@@ -92,11 +106,17 @@ export const useOrderStore = create<OrderState>((set) => ({
 
   setDriverStatus: (status) => set({ driverStatus: status }),
   setActiveOrder: (order) => set({ activeOrder: order }),
-  setOrdersQueue: (orders) => set({ ordersQueue: orders }),
+  setOrdersQueue: (orders) => set((state) => ({
+    // Evaluate at commit time so stale polling/push responses cannot restore a
+    // trip that was declined while their network request was in flight.
+    ordersQueue: filterQueueAgainstCurrentCooldowns(
+      orders,
+      state.declinedOrderTimestamps,
+    ),
+  })),
   addOrderToQueue: (order) => set((state) => {
-    // Si fue rechazada hace menos de 2 minutos (120,000 ms), ignorar
     const declinedAt = state.declinedOrderTimestamps[order.id];
-    if (declinedAt && Date.now() - declinedAt < 120000) {
+    if (isOrderInDeclineCooldown(declinedAt)) {
       return state;
     }
 
@@ -106,7 +126,7 @@ export const useOrderStore = create<OrderState>((set) => ({
   }),
   upsertOrderInQueue: (order) => set((state) => {
     const declinedAt = state.declinedOrderTimestamps[order.id];
-    if (declinedAt && Date.now() - declinedAt < 120000) {
+    if (isOrderInDeclineCooldown(declinedAt)) {
       return state;
     }
 
@@ -122,10 +142,10 @@ export const useOrderStore = create<OrderState>((set) => ({
   removeOrderFromQueue: (orderId) => set((state) => ({
     ordersQueue: state.ordersQueue.filter(o => o.id !== orderId)
   })),
-  declineOrder: (orderId) => set((state) => ({
+  declineOrder: (orderId, declinedAt = Date.now()) => set((state) => ({
     declinedOrderTimestamps: {
       ...state.declinedOrderTimestamps,
-      [orderId]: Date.now(),
+      [orderId]: declinedAt,
     },
     ordersQueue: state.ordersQueue.filter(o => o.id !== orderId),
   })),

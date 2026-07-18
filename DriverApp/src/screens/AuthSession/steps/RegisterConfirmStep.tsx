@@ -40,7 +40,13 @@ export function RegisterConfirmStep({
         onPress={onConfirm}
         disabled={code.length < OTP_LENGTH || loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.verifyContinue', 'Verify and continue')}</Text>}
+        {loading ? (
+          <ActivityIndicator color="#FFF" />
+        ) : (
+          <Text style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+            {t('auth.verifyContinue', 'Verify and continue')}
+          </Text>
+        )}
       </TouchableOpacity>
 
       <TouchableOpacity onPress={onResend} style={styles.footerRow} disabled={loading}>

@@ -7,6 +7,10 @@ import {
     TouchableOpacity,
     Animated,
     TextInput,
+    KeyboardAvoidingView,
+    Platform,
+    ScrollView,
+    useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { T } from '../theme/typography';
@@ -15,29 +19,44 @@ import { C } from '../theme/colors';
 interface Props {
     riderName?: string;
     onSubmit: (score: number, comment: string) => void;
-    onSkip: () => void;
 }
 
-export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
+export default function RatingScreen({ riderName, onSubmit }: Props) {
     const { t } = useTranslation();
     const [score, setScore] = useState(0);
-    const [hoveredScore, setHoveredScore] = useState(0);
     const [comment, setComment] = useState('');
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
+    const { width, height } = useWindowDimensions();
+    const isNarrowScreen = width < 360;
+    const isCompactHeight = height < 700;
+    const starSize = isNarrowScreen ? 38 : 44;
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 450, useNativeDriver: false }),
             Animated.spring(slideAnim, { toValue: 0, tension: 60, friction: 10, useNativeDriver: false }),
         ]).start();
-    }, []);
+    }, [fadeAnim, slideAnim]);
 
     const starLabel = ['', t('rating.veryBad', '¡Muy malo!'), t('rating.bad', 'Malo'), t('rating.regular', 'Regular'), t('rating.good', 'Bueno'), t('rating.excellent', '¡Excelente!')];
     const activeScore = score;
 
     return (
-        <View style={styles.container}>
+        <KeyboardAvoidingView
+            style={styles.container}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+            <ScrollView
+                testID="rating-scroll"
+                contentContainerStyle={[
+                    styles.scrollContent,
+                    isNarrowScreen && styles.scrollContentNarrow,
+                    isCompactHeight && styles.scrollContentCompact,
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+            >
             <Animated.View style={[styles.content, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
 
                 {/* Avatar placeholder */}
@@ -55,7 +74,7 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                         <TouchableOpacity key={i} onPress={() => setScore(i)} activeOpacity={0.8}>
                             <Icon
                                 name={i <= activeScore ? 'star' : 'star-outline'}
-                                size={44}
+                                size={starSize}
                                 color={i <= activeScore ? C.textPrimary : C.border}
                             />
                         </TouchableOpacity>
@@ -88,12 +107,9 @@ export default function RatingScreen({ riderName, onSubmit, onSkip }: Props) {
                     <Text style={styles.btnPrimaryText}>{t('rating.sendRating', 'Enviar calificación')}</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity onPress={onSkip} activeOpacity={0.7} style={styles.skipBtn}>
-                    <Text style={styles.skipText}>{t('rating.skip', 'Saltar por ahora')}</Text>
-                </TouchableOpacity>
-
             </Animated.View>
-        </View>
+            </ScrollView>
+        </KeyboardAvoidingView>
     );
 }
 
@@ -101,8 +117,19 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#FFFFFF',
+    },
+    scrollContent: {
+        flexGrow: 1,
         justifyContent: 'center',
         paddingHorizontal: 28,
+        paddingVertical: 28,
+    },
+    scrollContentNarrow: {
+        paddingHorizontal: 18,
+    },
+    scrollContentCompact: {
+        justifyContent: 'flex-start',
+        paddingVertical: 18,
     },
     content: {
         alignItems: 'center',
@@ -135,7 +162,9 @@ const styles = StyleSheet.create({
     },
     starsRow: {
         flexDirection: 'row',
-        gap: 8,
+        gap: 6,
+        justifyContent: 'center',
+        width: '100%',
         marginBottom: 12,
     },
     scoreLabel: {
@@ -176,13 +205,5 @@ const styles = StyleSheet.create({
     },
     btnDisabled: {
         backgroundColor: '#8E8E93',
-    },
-    skipBtn: {
-        paddingVertical: 8,
-    },
-    skipText: {
-        color: '#8E8E93',
-        fontSize: 13,
-        fontWeight: '500',
     },
 });

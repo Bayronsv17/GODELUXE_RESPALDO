@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Platform, ToastAndroid } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import {
@@ -8,14 +8,13 @@ import {
     fetchNewOrders as apiFetchNewOrders,
     fetchUnfulfilledOrders as apiFetchUnfulfilledOrders,
     getOrder,
+    recordDriverOrderDecline,
     updateDriverLocation,
-    listUserCars,
-    createDriverCar,
     subscribeToNewOrders,
     subscribeToOrderUpdates,
     subscribeToAllOrderUpdates,
     subscribeToCarUpdates,
-    fetchAllOrdersByCar,
+    fetchCompletedOrdersPage,
     describeAppSyncError,
 } from '../services/amplifyDataService';
 import { settleWalletTrip } from '../services/walletService';
@@ -33,6 +32,25 @@ import { APP_CONFIG } from '../config/appConfig';
 import { reverseGeocode } from '../utils/geocodingUtils';
 import { fetchAuthSession } from 'aws-amplify/auth';
 import { capturePaymentIntent } from '../services/paymentService';
+import { fetchProviderFcmToken } from '../services/providerOnboardingService';
+import {
+    cancelOrderNotification,
+    clearPendingOrderPush,
+    consumePendingOrderPush,
+    getPushDiagnostics,
+    registerOrderPushListener,
+    type OrderPushEvent,
+} from '../services/pushNotificationService';
+import { validateDriverSession } from '../services/driverSessionService';
+import { ensureDriverCar } from '../services/driverVehicleService';
+import { mergeCompletedOrderFeedback } from '../utils/completedOrderUpdates';
+import {
+    evaluateOrderEligibility,
+    getOrderDeclineCooldownRemaining,
+    ORDER_DECLINE_COOLDOWN_MS,
+    startOrderDiscoveryPolling,
+} from '../utils/orderDiscovery';
+import { logOrderDiagnostic as orderDiagnostics, sanitizeDiagnostics } from '../utils/secureDiagnostics';
 
 
 /** Radio máximo en km — el conductor solo ve órdenes dentro de este radio. */
@@ -40,10 +58,13 @@ const GEOFENCE_RADIUS_KM = 20;
 const PAYMENT_INTENT_LOOKUP_ATTEMPTS = 3;
 const PAYMENT_INTENT_LOOKUP_DELAY_MS = 700;
 const ORDER_DISCOVERY_POLL_MS = 5000;
+const TODAY_METRICS_PAGE_SIZE = 50;
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-const orderDiagnostics = (..._args: unknown[]) => {
-    void _args;
+
+const pushDiagnostics = (message: string, meta?: Record<string, unknown>) => {
+    if (typeof __DEV__ !== 'undefined' && !__DEV__) return;
+    console.info('[push][online]', sanitizeDiagnostics(meta ? { message, ...meta } : message));
 };
 
 type ServerOrderStatus = NonNullable<Order['status']>;
@@ -145,7 +166,6 @@ interface UseOrderManagementProps {
     earningsMultiplier: number;
     /** Tier del conductor — determina qué tipos de viaje puede aceptar */
     vehicleTier?: VehicleTier;
-    travelInfoDistance?: number;
     clearTravelInfo: () => void;
     /** Ubicación actual del conductor — usada para el filtro geográfico y GPS */
     driverLocation?: DriverPosition | null;
@@ -153,7 +173,7 @@ interface UseOrderManagementProps {
     driverId?: string;
 }
 
-export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTier, travelInfoDistance, clearTravelInfo, driverLocation, driverId }: UseOrderManagementProps) {
+export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTier, clearTravelInfo, driverLocation, driverId }: UseOrderManagementProps) {
     const { t } = useTranslation();
     const {
         driverStatus,
@@ -180,10 +200,24 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const isCriticalTripSyncError = (error: unknown, code: string) =>
         error instanceof Error && error.message === code;
 
+    const ensureActiveDriverSession = useCallback(async () => {
+        try {
+            await validateDriverSession();
+            return true;
+        } catch {
+            Alert.alert(
+                t('orderAlerts.sessionExpiredTitle', 'Sesion no valida'),
+                t('orderAlerts.sessionExpiredMessage', 'Tu sesion ya no esta activa. Inicia sesion de nuevo.')
+            );
+            return false;
+        }
+    }, [t]);
+
     // ── Timer GPS (30 segundos) — actualiza posición vía AppSync ──────────────
     const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const declineTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
     const isFetchingOrdersRef = useRef(false);
+    const processingPushOrderIdsRef = useRef(new Set<string>());
     const driverLocationRef = useRef(driverLocation);
     driverLocationRef.current = driverLocation;
 
@@ -213,7 +247,18 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     // ── Carga inicial de métricas reales (Viajes y Horas de hoy) ──────────────
     useEffect(() => {
         if (!car?.id) return;
-        fetchAllOrdersByCar(car.id).then((orders) => {
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        const todayEnd = new Date(todayStart);
+        todayEnd.setHours(23, 59, 59, 999);
+
+        fetchCompletedOrdersPage({
+            carId: car.id,
+            limit: TODAY_METRICS_PAGE_SIZE,
+            fromDate: todayStart.toISOString(),
+            toDate: todayEnd.toISOString(),
+        }).then((page) => {
+            const orders = page.items;
             useOrderStore.getState().setAllOrdersCache(orders);
         }).catch((err) => void 0);
     }, [car?.id]);
@@ -366,36 +411,22 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
             items.forEach((order) => {
                 const declinedAt = declinedOrderTimestamps[order.id];
-                const isRecentlyDeclined = Boolean(declinedAt && (Date.now() - declinedAt < 120000));
-                const tierCompatible = isCompatibleTier(order);
-                const driverService = normalizeServiceType(vehicleTier);
-                const orderService = normalizeServiceType(order.type);
+                const eligibility = evaluateOrderEligibility({ order, vehicleTier, declinedAt });
                 const distanceKm = loc
                     ? haversineDistanceKm(loc.latitude, loc.longitude, order.originLatitude, order.originLongitude)
                     : null;
 
-                if (!tierCompatible) {
+                if (!eligibility.eligible) {
                     orderDiagnostics('order_filtered', {
                         orderId: order.id,
-                        reason: orderService ? 'filtered_by_service' : 'unknown_service_type',
+                        reason: eligibility.reason,
                         orderType: order.type,
-                        orderService,
+                        orderService: eligibility.orderService,
                         vehicleTier,
-                        driverService,
+                        driverService: eligibility.driverService,
                         status: order.status,
                         carId: order.carId ?? null,
-                        distanceKm,
-                    });
-                    return;
-                }
-
-                if (isRecentlyDeclined) {
-                    orderDiagnostics('order_filtered', {
-                        orderId: order.id,
-                        reason: 'filtered_by_decline_cooldown',
-                        status: order.status,
-                        carId: order.carId ?? null,
-                        cooldownMsRemaining: 120000 - (Date.now() - (declinedAt ?? 0)),
+                        cooldownMsRemaining: eligibility.cooldownMsRemaining,
                         distanceKm,
                     });
                     return;
@@ -498,7 +529,132 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         } finally {
             isFetchingOrdersRef.current = false;
         }
-    }, [setOrdersQueue, isWithinRadius, isCompatibleTier, declinedOrderTimestamps, enrichOrders, isNetworkConnected, vehicleTier]);
+    }, [setOrdersQueue, isWithinRadius, declinedOrderTimestamps, enrichOrders, isNetworkConnected, vehicleTier]);
+
+    const showUnavailableOrderPushNotice = useCallback(() => {
+        const message = t('orderAlerts.pushUnavailable', 'El viaje ya no está disponible');
+        if (Platform.OS === 'android') {
+            ToastAndroid.show(message, ToastAndroid.SHORT);
+            return;
+        }
+        Alert.alert(t('orderAlerts.pushUnavailableTitle', 'Viaje no disponible'), message);
+    }, [t]);
+
+    const processOrderPush = useCallback(async (event: OrderPushEvent) => {
+        if (processingPushOrderIdsRef.current.has(event.orderId)) return;
+        processingPushOrderIdsRef.current.add(event.orderId);
+
+        const openedByDriver = event.source !== 'foreground';
+
+        try {
+            const expiresAtMs = Date.parse(event.expiresAt || '');
+            const expiredNow = event.expired || !Number.isFinite(expiresAtMs) || Date.now() > expiresAtMs;
+
+            if (event.type === 'ORDER_UNAVAILABLE' || expiredNow) {
+                const currentQueue = useOrderStore.getState().ordersQueue;
+                if (currentQueue.some(order => order.id === event.orderId)) {
+                    setOrdersQueue(currentQueue.filter(order => order.id !== event.orderId));
+                }
+                if (openedByDriver) showUnavailableOrderPushNotice();
+                orderDiagnostics('order_push_unavailable', {
+                    orderId: event.orderId,
+                    source: event.source,
+                    reason: event.type === 'ORDER_UNAVAILABLE' ? 'server_transition' : 'expired',
+                });
+                return;
+            }
+
+            if (activeOrder) {
+                orderDiagnostics('order_push_ignored_active_trip', {
+                    orderId: event.orderId,
+                    activeOrderId: activeOrder.id,
+                    source: event.source,
+                });
+                return;
+            }
+
+            const freshOrder = await getOrder(event.orderId);
+            const payloadService = normalizeServiceType(event.orderType);
+            const actualService = normalizeServiceType(freshOrder?.type);
+            const payloadMatchesOrder = !payloadService || payloadService === actualService;
+            const eligibility = freshOrder
+                ? evaluateOrderEligibility({
+                    order: freshOrder,
+                    vehicleTier,
+                    declinedAt: declinedOrderTimestamps[freshOrder.id],
+                })
+                : null;
+
+            if (!freshOrder || !eligibility?.eligible || !payloadMatchesOrder) {
+                const currentQueue = useOrderStore.getState().ordersQueue;
+                if (currentQueue.some(order => order.id === event.orderId)) {
+                    setOrdersQueue(currentQueue.filter(order => order.id !== event.orderId));
+                }
+                if (openedByDriver) showUnavailableOrderPushNotice();
+                orderDiagnostics('order_push_rejected', {
+                    orderId: event.orderId,
+                    source: event.source,
+                    reason: !freshOrder
+                        ? 'missing_order'
+                        : (!payloadMatchesOrder ? 'payload_service_mismatch' : eligibility?.reason),
+                    status: freshOrder?.status ?? null,
+                    carId: freshOrder?.carId ?? null,
+                    orderType: freshOrder?.type ?? null,
+                    vehicleTier: vehicleTier ?? null,
+                });
+                await fetchNewOrders();
+                return;
+            }
+
+            const [enrichedOrder] = await enrichOrders([freshOrder]);
+            const currentQueue = useOrderStore.getState().ordersQueue;
+            setOrdersQueue([
+                enrichedOrder,
+                ...currentQueue.filter(order => order.id !== enrichedOrder.id),
+            ]);
+            orderDiagnostics('order_push_queued_front', {
+                orderId: enrichedOrder.id,
+                source: event.source,
+                queue_total: useOrderStore.getState().ordersQueue.length,
+            });
+        } catch (error) {
+            if (openedByDriver) showUnavailableOrderPushNotice();
+            orderDiagnostics('order_push_validation_error', {
+                orderId: event.orderId,
+                source: event.source,
+                message: describeAppSyncError(error, 'No se pudo validar la orden del push'),
+            });
+            await fetchNewOrders();
+        } finally {
+            processingPushOrderIdsRef.current.delete(event.orderId);
+            await clearPendingOrderPush(event.orderId);
+        }
+    }, [
+        activeOrder,
+        declinedOrderTimestamps,
+        enrichOrders,
+        fetchNewOrders,
+        setOrdersQueue,
+        showUnavailableOrderPushNotice,
+        vehicleTier,
+    ]);
+
+    useEffect(() => {
+        if (!isOnline || !isNetworkConnected) return;
+
+        const unsubscribe = registerOrderPushListener(processOrderPush);
+        void consumePendingOrderPush()
+            .then(event => {
+                if (event) return processOrderPush(event);
+            })
+            .catch(error => {
+                orderDiagnostics('pending_order_push_read_error', {
+                    message: describeAppSyncError(error, 'No se pudo leer el push pendiente'),
+                });
+            });
+
+        return unsubscribe;
+    }, [isNetworkConnected, isOnline, processOrderPush]);
 
     useEffect(() => {
         if (isNetworkConnected && isOnline) {
@@ -537,7 +693,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
             const pendingQueue = openOrders.filter((o) => {
                 const declinedAt = declinedOrderTimestamps[o.id];
-                const isRecentlyDeclined = declinedAt && (Date.now() - declinedAt < 120000);
+                const isRecentlyDeclined = declinedAt && (Date.now() - declinedAt < ORDER_DECLINE_COOLDOWN_MS);
                 return o.status === 'PENDING' && !o.carId && isCompatibleTier(o) && !isRecentlyDeclined;
             });
             const enrichedQueue = await enrichOrders(pendingQueue);
@@ -545,7 +701,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         } catch (error) {
             void 0;
         }
-    }, [setActiveOrder, setDriverStatus, setOrdersQueue, enrichOrders, isCompatibleTier, driverLocation]);
+    }, [setActiveOrder, setDriverStatus, setOrdersQueue, enrichOrders, isCompatibleTier, driverLocation, declinedOrderTimestamps]);
 
     const toggleAvailability = async () => {
         if (isTogglingAvailability) return;
@@ -562,37 +718,19 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         let carRecoveryError: unknown = null;
         const resolvedDriverId = driverId || useDriverStore.getState().driverAccount?.userId;
 
-        // Si no hay coche en el estado, intentar recuperarlo de AWS antes de rendirse
+        // The vehicle is provisioned on approval. Keep this as a recovery path
+        // for an interrupted provisioning attempt, never as the primary trigger.
         if (!currentCar && resolvedDriverId) {
             try {
-                const cars = await listUserCars(resolvedDriverId);
-                if (cars && cars.length > 0) {
-                    currentCar = cars[0];
-                    setCar(currentCar);
-                }
+                currentCar = await ensureDriverCar({
+                    userId: resolvedDriverId,
+                    vehicleTier,
+                    location: driverLocation,
+                });
+                setCar(currentCar);
             } catch (e) {
                 carRecoveryError = e;
                 void 0;
-            }
-
-            if (!currentCar) {
-                try {
-                    const created = await createDriverCar({
-                        userId: resolvedDriverId,
-                        type: normalizeServiceType(vehicleTier) ?? 'Go Taxi',
-                        isActive: false,
-                        latitude: driverLocation?.latitude ?? 0,
-                        longitude: driverLocation?.longitude ?? 0,
-                    });
-
-                    if (created) {
-                        currentCar = created;
-                        setCar(created);
-                    }
-                } catch (e) {
-                    carRecoveryError = e;
-                    void 0;
-                }
             }
         }
 
@@ -617,6 +755,8 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
         const previousCar = currentCar;
         const previousStatus = driverStatus;
+
+        if (!(await ensureActiveDriverSession())) return;
 
         setIsTogglingAvailability(true);
         if (!nextActive) setOrdersQueue([]);
@@ -646,6 +786,23 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
             // Aplicamos el cambio de estado en la UI una vez que todo tuvo éxito en la red
             setDriverStatus(nextActive ? 'ONLINE' : 'OFFLINE');
+
+            if (nextActive && resolvedDriverId) {
+                void fetchProviderFcmToken(resolvedDriverId)
+                    .then((providerToken) => getPushDiagnostics(providerToken))
+                    .then((diagnostics) => {
+                        pushDiagnostics('Push diagnostics after going online', {
+                            userId: resolvedDriverId,
+                            diagnostics,
+                        });
+                    })
+                    .catch((error) => {
+                        pushDiagnostics('Push diagnostics after going online failed', {
+                            userId: resolvedDriverId,
+                            error: error instanceof Error ? error.message : String(error),
+                        });
+                    });
+            }
         } catch (error) {
             void 0;
             setCar(previousCar);
@@ -664,6 +821,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         }
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
+        if (!(await ensureActiveDriverSession())) return;
 
         const isConditionalCheckFailed = (err: any) => {
             if (!err) return false;
@@ -738,19 +896,44 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         } finally {
             isAcceptingRef.current = false;
         }
-    }, [activeOrder, car, ordersQueue, setOrdersQueue, setActiveOrder, clearTravelInfo, setDriverStatus]);
+    }, [activeOrder, car, ordersQueue, setOrdersQueue, setActiveOrder, clearTravelInfo, setDriverStatus, ensureActiveDriverSession]);
 
     const handleDecline = useCallback(() => {
         if (ordersQueue.length > 0) {
             const orderId = ordersQueue[0].id;
-            declineOrder(orderId);
+            const declinedAtMs = Date.now();
+            declineOrder(orderId, declinedAtMs);
+            void cancelOrderNotification(orderId);
+            if (driverId) {
+                void recordDriverOrderDecline(orderId, driverId, declinedAtMs)
+                    .then(() => orderDiagnostics('decline_reoffer_registered', { orderId }))
+                    .catch((error) => orderDiagnostics('decline_reoffer_registration_error', {
+                        orderId,
+                        message: describeAppSyncError(error, 'No se pudo programar la reoferta'),
+                    }));
+            } else {
+                orderDiagnostics('decline_reoffer_registration_error', {
+                    orderId,
+                    message: 'missing_driver_user_id',
+                });
+            }
 
             // Iniciar temporizador local de 2 minutos para el cooldown del viaje rechazado
             if (declineTimersRef.current[orderId]) {
                 clearTimeout(declineTimersRef.current[orderId]);
             }
 
-            declineTimersRef.current[orderId] = setTimeout(async () => {
+            const tryReofferOrder = async (): Promise<void> => {
+                const declinedAt = useOrderStore.getState().declinedOrderTimestamps[orderId];
+                const remainingMs = getOrderDeclineCooldownRemaining(declinedAt);
+                if (remainingMs > 0) {
+                    declineTimersRef.current[orderId] = setTimeout(
+                        () => void tryReofferOrder(),
+                        remainingMs,
+                    );
+                    return;
+                }
+
                 delete declineTimersRef.current[orderId];
 
                 // Si el conductor ya no está online, o está en medio de un viaje, no hacemos nada
@@ -772,16 +955,35 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     ) {
                         const [enriched] = await enrichOrders([freshOrder]);
                         addOrderToQueue(enriched);
+                        const wasQueued = useOrderStore.getState().ordersQueue
+                            .some(order => order.id === orderId);
+                        if (wasQueued) {
+                            orderDiagnostics('declined_order_reoffered', {
+                                orderId,
+                                cooldownMs: ORDER_DECLINE_COOLDOWN_MS,
+                            });
+                        }
                     }
-                } catch (e) {
-                    void 0;
+                } catch (error) {
+                    orderDiagnostics('declined_order_reoffer_error', {
+                        orderId,
+                        message: describeAppSyncError(error, 'No se pudo revalidar la orden rechazada'),
+                    });
                 }
-            }, 120000); // 2 minutos
+            };
+
+            const declinedAt = useOrderStore.getState().declinedOrderTimestamps[orderId];
+            const remainingMs = getOrderDeclineCooldownRemaining(declinedAt);
+            declineTimersRef.current[orderId] = setTimeout(
+                () => void tryReofferOrder(),
+                remainingMs,
+            );
         }
-    }, [ordersQueue, declineOrder, isWithinRadius, isCompatibleTier, enrichOrders, addOrderToQueue]);
+    }, [ordersQueue, declineOrder, driverId, isWithinRadius, isCompatibleTier, enrichOrders, addOrderToQueue]);
 
     const markOrderArrived = async () => {
         if (!activeOrder) return;
+        if (!(await ensureActiveDriverSession())) return;
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
 
@@ -835,6 +1037,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     const markOrderStarted = async () => {
         if (!activeOrder) return;
+        if (!(await ensureActiveDriverSession())) return;
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
 
@@ -921,6 +1124,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
 
     const markOrderCompleted = async () => {
         if (!activeOrder || !car) return;
+        if (!(await ensureActiveDriverSession())) return;
                 if (!canSendOrderStatusTransition(activeOrder.status, 'COMPLETED')) {
             orderDiagnostics('order_status_transition_ignored', {
                 orderId: activeOrder.id,
@@ -1092,6 +1296,7 @@ try {
 
     const handleCancelTrip = async (reason: string) => {
         if (!activeOrder || !car) return;
+        if (!(await ensureActiveDriverSession())) return;
         const cancelledId = activeOrder.id;
         try {
             // Cancelar orden y liberar coche en paralelo
@@ -1152,30 +1357,23 @@ try {
                 const distanceKm = loc
                     ? haversineDistanceKm(loc.latitude, loc.longitude, order.originLatitude, order.originLongitude)
                     : null;
+                const eligibility = evaluateOrderEligibility({
+                    order,
+                    vehicleTier,
+                    declinedAt: declinedOrderTimestamps[order.id],
+                });
 
-                if (order.status !== 'PENDING') {
+                if (!eligibility.eligible) {
                     orderDiagnostics('subscription_order_ignored', {
                         orderId: order.id,
-                        reason: 'not_pending',
-                        status: order.status,
-                        carId: order.carId ?? null,
-                        distanceKm,
-                    });
-                    return;
-                }
-
-                if (!isCompatibleTier(order)) {
-                    const driverService = normalizeServiceType(vehicleTier);
-                    const orderService = normalizeServiceType(order.type);
-                    orderDiagnostics('subscription_order_ignored', {
-                        orderId: order.id,
-                        reason: orderService ? 'filtered_by_service' : 'unknown_service_type',
+                        reason: eligibility.reason,
                         orderType: order.type,
-                        orderService,
+                        orderService: eligibility.orderService,
                         vehicleTier,
-                        driverService,
+                        driverService: eligibility.driverService,
                         status: order.status,
                         carId: order.carId ?? null,
+                        cooldownMsRemaining: eligibility.cooldownMsRemaining,
                         distanceKm,
                     });
                     return;
@@ -1240,7 +1438,7 @@ try {
             }),
         );
         return unsub;
-    }, [isOnline, car?.id, activeOrder?.id, addOrderToQueue, isWithinRadius, isCompatibleTier, isNetworkConnected, enrichOrders, vehicleTier]);
+    }, [isOnline, car?.id, activeOrder?.id, addOrderToQueue, isWithinRadius, isCompatibleTier, isNetworkConnected, enrichOrders, vehicleTier, declinedOrderTimestamps]);
 
     // ── Suscripción: Limpieza de cola (órdenes canceladas o tomadas por otros) ──
     useEffect(() => {
@@ -1313,9 +1511,13 @@ try {
         const unsub = subscribeToOrderUpdates(
             completedOrderId,
             (updated) => {
-                // Si recibimos cualquier actualización (rating, comentario, etc)
+                // El payload de AppSync puede traer campos financieros nulos si
+                // la mutación de calificación no los seleccionó. Sólo aplicamos
+                // aquí los campos de feedback para conservar el cierre del viaje.
                 if (updated.providerRating != null || updated.providerComment != null) {
-                    setCompletedOrder((prev) => prev ? { ...prev, ...updated } : updated);
+                    setCompletedOrder((prev) => prev
+                        ? mergeCompletedOrderFeedback(prev, updated)
+                        : prev);
                 }
             },
             (err) => void 0,
@@ -1380,17 +1582,20 @@ try {
             intervalMs: ORDER_DISCOVERY_POLL_MS,
         });
 
-        const interval = setInterval(() => {
-            orderDiagnostics('poll_tick', {
-                driverStatus: useOrderStore.getState().driverStatus,
-                queue_total: useOrderStore.getState().ordersQueue.length,
-            });
-            void fetchNewOrders();
-        }, ORDER_DISCOVERY_POLL_MS);
+        const stopPolling = startOrderDiscoveryPolling({
+            intervalMs: ORDER_DISCOVERY_POLL_MS,
+            fetchOrders: () => {
+                orderDiagnostics('poll_tick', {
+                    driverStatus: useOrderStore.getState().driverStatus,
+                    queue_total: useOrderStore.getState().ordersQueue.length,
+                });
+                return fetchNewOrders();
+            },
+        });
 
         return () => {
             orderDiagnostics('polling_stopped');
-            clearInterval(interval);
+            stopPolling();
         };
     }, [activeOrder, fetchNewOrders, isNetworkConnected, isOnline]);
 

@@ -1,226 +1,270 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { 
-    View, 
-    Text, 
-    StyleSheet, 
-    SafeAreaView, 
-    TouchableOpacity, 
-    ActivityIndicator,
-    Animated,
-    Easing
-} from 'react-native';
-import { saveSecureData } from '../utils/secureStorage';
+import React, { useCallback, useEffect } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { fetchProviderStatus, fetchFullProviderAccount } from '../services/providerOnboardingService';
-import { useDriverStore } from '../store/useDriverStore';
-import { useAuthStore } from '../store/useAuthStore';
 import { useTranslation } from 'react-i18next';
+import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
+import { fetchFullProviderAccount, fetchProviderStatus } from '../services/providerOnboardingService';
+import { useAuthStore } from '../store/useAuthStore';
+import { useDriverStore } from '../store/useDriverStore';
+import { C } from '../theme/colors';
+import { saveSecureData } from '../utils/secureStorage';
 
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 
 interface Props {
-    onRefresh: () => void;
-    onSignOut: () => void;
+  onSignOut: () => void;
 }
 
-export function PendingVerificationScreen({ onRefresh, onSignOut }: Props) {
-    const { t } = useTranslation();
-    const { authUser } = useAuthStore();
-    const { driverAccount, setDriverAccount } = useDriverStore();
-    const [checking, setChecking] = useState(false);
-    
-    // Animación de pulso para el icono
-    const pulseAnim = React.useRef(new Animated.Value(1)).current;
+interface StatusRowProps {
+  icon: string;
+  iconBackground: string;
+  iconColor: string;
+  title: string;
+  description: string;
+}
 
-    useEffect(() => {
-        Animated.loop(
-            Animated.sequence([
-                Animated.timing(pulseAnim, {
-                    toValue: 1.1,
-                    duration: 1500,
-                    easing: Easing.inOut(Easing.ease),
-                    useNativeDriver: false,
-                }),
-                Animated.timing(pulseAnim, {
-                    toValue: 1,
-                    duration: 1500,
-                    easing: Easing.inOut(Easing.ease),
-                    useNativeDriver: false,
-                }),
-            ])
-        ).start();
-    }, [pulseAnim]);
+function StatusRow({ icon, iconBackground, iconColor, title, description }: StatusRowProps) {
+  return (
+    <View style={styles.statusRow}>
+      <View style={[styles.rowIcon, { backgroundColor: iconBackground }]}>
+        <Icon name={icon} size={19} color={iconColor} />
+      </View>
+      <View style={styles.rowCopy}>
+        <Text style={styles.rowTitle}>{title}</Text>
+        <Text style={styles.rowDescription}>{description}</Text>
+      </View>
+    </View>
+  );
+}
 
-    const checkApprovalStatus = useCallback(async (manual = false) => {
-        if (!authUser?.userId || !driverAccount) return;
-        if (manual) setChecking(true);
-        try {
-            // Consultar el status del Provider en AppSync (godeluxe-dev)
-            const status = await fetchProviderStatus(authUser.userId);
+export function PendingVerificationScreen({ onSignOut }: Props) {
+  const { t } = useTranslation();
+  const { authUser } = useAuthStore();
+  const { driverAccount, setDriverAccount } = useDriverStore();
 
-            if (status && status !== driverAccount.status) {
-                void 0;
-                
-                // Descargar TODO el perfil, no solo el status
-                const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
-                
-                if (fullAccount) {
-                    setDriverAccount(fullAccount);
-                    await saveSecureData(
-                        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
-                        JSON.stringify(fullAccount)
-                    );
-                }
-            }
-        } catch (err) {
-            void 0;
-        } finally {
-            if (manual) setChecking(false);
-        }
-    }, [authUser?.userId, driverAccount, setDriverAccount]);
+  const syncApprovalStatus = useCallback(async () => {
+    if (!authUser?.userId || !driverAccount) return;
 
-    useEffect(() => {
-        void checkApprovalStatus();
-    }, [checkApprovalStatus]);
+    try {
+      const status = await fetchProviderStatus(authUser.userId);
+      if (!status || status === driverAccount.status) return;
 
-    const handleManualRefresh = () => {
-        void checkApprovalStatus(true);
-        onRefresh();
-    };
+      const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
+      if (!fullAccount) return;
 
-    return (
-        <SafeAreaView style={styles.container}>
-            <View style={styles.content}>
-                <View style={styles.card}>
-                    <Animated.View style={[styles.iconWrap, { transform: [{ scale: pulseAnim }] }]}>
-                        <Icon name="shield-search" size={70} color="#1C1C1E" />
-                    </Animated.View>
-                    
-                    <Text style={styles.title}>{t('pending.title', 'Validating documents')}</Text>
-                    <Text style={styles.message}>
-                        {t('pending.message', 'We received your information. Our team is reviewing your documents to protect GO DELUXE quality.')}
-                    </Text>
-                    
-                    <View style={styles.divider} />
-                    
-                    <Text style={styles.subMessage}>
-                        {t('pending.subMessage', 'We will notify you as soon as your account is approved so you can start earning.')}
-                    </Text>
-                </View>
+      setDriverAccount(fullAccount);
+      await saveSecureData(
+        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
+        JSON.stringify(fullAccount),
+      );
+    } catch {
+      // The status subscription will update this screen once the connection is restored.
+    }
+  }, [authUser?.email, authUser?.userId, driverAccount, setDriverAccount]);
 
-                <TouchableOpacity
-                    style={[styles.refreshBtn, checking && styles.refreshBtnDisabled]}
-                    onPress={handleManualRefresh}
-                    disabled={checking}
-                >
-                    {checking ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                        <>
-                            <Icon name="refresh" size={20} color="#FFF" style={{ marginRight: 8 }} />
-                            <Text style={styles.refreshBtnText}>{t('pending.refresh', 'Check status now')}</Text>
-                        </>
-                    )}
-                </TouchableOpacity>
-            </View>
+  useEffect(() => {
+    syncApprovalStatus().catch(() => undefined);
+  }, [syncApprovalStatus]);
 
-            <TouchableOpacity style={styles.signOutBtn} onPress={onSignOut}>
-                <Text style={styles.signOutBtnText}>{t('pending.signOut', 'Sign out')}</Text>
-            </TouchableOpacity>
+  return (
+    <EdgeToEdgeScreen style={styles.root} contentStyle={styles.page} keyboardAvoiding={false}>
+      <View style={styles.header}>
+        <Text style={styles.brand}>GO DELUXE</Text>
+      </View>
 
-        </SafeAreaView>
-    );
+      <View style={styles.main}>
+        <View style={styles.iconCircle}>
+          <Icon name="clipboard-check-outline" size={36} color="#A36F1F" />
+        </View>
+
+        <Text style={styles.eyebrow}>{t('pending.eyebrow', 'APPLICATION STATUS')}</Text>
+        <Text style={styles.title}>{t('pending.title', 'Your documents are under review')}</Text>
+        <Text style={styles.message}>
+          {t('pending.message', 'We received your information and our team is now validating it.')}
+        </Text>
+
+        <View style={styles.statusCard}>
+          <StatusRow
+            icon="check"
+            iconBackground="#EAF8EF"
+            iconColor="#238A50"
+            title={t('pending.receivedTitle', 'Documents received')}
+            description={t('pending.receivedDescription', 'Your information was uploaded successfully.')}
+          />
+          <View style={styles.rowDivider} />
+          <StatusRow
+            icon="clock-outline"
+            iconBackground="#FAF2E4"
+            iconColor="#A36F1F"
+            title={t('pending.reviewTitle', 'Review in progress')}
+            description={t('pending.reviewDescription', 'We are validating your documentation.')}
+          />
+        </View>
+
+        <View style={styles.activationCard}>
+          <Icon name="bell-outline" size={19} color={C.textSecond} />
+          <View style={styles.activationCopy}>
+            <Text style={styles.activationTitle}>{t('pending.autoActivationTitle', 'Automatic access')}</Text>
+            <Text style={styles.activationDescription}>
+              {t('pending.autoActivationDescription', 'Once approved, you will enter the app directly.')}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel={t('pending.signOut', 'Sign out')}
+        style={styles.signOutButton}
+        onPress={onSignOut}
+      >
+        <Icon name="logout-variant" size={18} color={C.textMuted} />
+        <Text style={styles.signOutButtonText}>{t('pending.signOut', 'Sign out')}</Text>
+      </TouchableOpacity>
+    </EdgeToEdgeScreen>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#F8F9FB', // Fondo suave
-        padding: 24,
-    },
-    content: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    card: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 24,
-        padding: 32,
-        alignItems: 'center',
-        width: '100%',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
-        shadowOpacity: 0.05,
-        shadowRadius: 20,
-        elevation: 5,
-        marginBottom: 32,
-    },
-    iconWrap: {
-        width: 130,
-        height: 130,
-        borderRadius: 65,
-        backgroundColor: '#F0F2F5',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: 24,
-    },
-    title: {
-        color: '#1C1C1E',
-        fontSize: 24,
-        fontWeight: '800',
-        marginBottom: 12,
-        textAlign: 'center',
-    },
-    message: {
-        color: '#636366',
-        fontSize: 15,
-        textAlign: 'center',
-        lineHeight: 22,
-        marginBottom: 20,
-    },
-    divider: {
-        width: '40%',
-        height: 1,
-        backgroundColor: '#E5E5EA',
-        marginBottom: 20,
-    },
-    subMessage: {
-        color: '#8E8E93',
-        fontSize: 13,
-        textAlign: 'center',
-        lineHeight: 18,
-        fontStyle: 'italic',
-    },
-    refreshBtn: {
-        backgroundColor: '#1C1C1E',
-        flexDirection: 'row',
-        height: 56,
-        borderRadius: 16,
-        width: '100%',
-        alignItems: 'center',
-        justifyContent: 'center',
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.1,
-        shadowRadius: 8,
-        elevation: 3,
-    },
-    refreshBtnDisabled: {
-        opacity: 0.7,
-    },
-    refreshBtnText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '700',
-    },
-    signOutBtn: {
-        paddingVertical: 16,
-        alignItems: 'center',
-    },
-    signOutBtnText: {
-        color: '#FF3B30',
-        fontSize: 15,
-        fontWeight: '600',
-    },
+  root: {
+    backgroundColor: '#FFFFFF',
+  },
+  page: {
+    flex: 1,
+    paddingHorizontal: 24,
+  },
+  header: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    paddingBottom: 12,
+    paddingTop: 16,
+  },
+  brand: {
+    color: C.textPrimary,
+    fontSize: 14,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  main: {
+    alignItems: 'center',
+    flex: 1,
+    justifyContent: 'flex-start',
+    paddingTop: 42,
+  },
+  iconCircle: {
+    alignItems: 'center',
+    backgroundColor: '#FAF2E4',
+    borderRadius: 40,
+    height: 80,
+    justifyContent: 'center',
+    marginBottom: 18,
+    width: 80,
+  },
+  eyebrow: {
+    color: '#A36F1F',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
+    marginBottom: 8,
+  },
+  title: {
+    color: C.textPrimary,
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+    maxWidth: 330,
+    textAlign: 'center',
+  },
+  message: {
+    color: C.textSecond,
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 10,
+    maxWidth: 330,
+    textAlign: 'center',
+  },
+  statusCard: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E9E9ED',
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    marginTop: 28,
+    overflow: 'hidden',
+    paddingHorizontal: 18,
+    paddingVertical: 5,
+    width: '100%',
+  },
+  statusRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    paddingVertical: 13,
+  },
+  rowIcon: {
+    alignItems: 'center',
+    borderRadius: 18,
+    height: 36,
+    justifyContent: 'center',
+    marginRight: 12,
+    width: 36,
+  },
+  rowCopy: {
+    flex: 1,
+  },
+  rowTitle: {
+    color: C.textPrimary,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  rowDescription: {
+    color: C.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  rowDivider: {
+    backgroundColor: '#EEEEF1',
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 48,
+  },
+  activationCard: {
+    alignItems: 'flex-start',
+    backgroundColor: '#F7F7F8',
+    borderRadius: 14,
+    flexDirection: 'row',
+    marginTop: 14,
+    padding: 14,
+    width: '100%',
+  },
+  activationCopy: {
+    flex: 1,
+    marginLeft: 10,
+  },
+  activationTitle: {
+    color: C.textSecond,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  activationDescription: {
+    color: C.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  signOutButton: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    paddingBottom: 18,
+    paddingTop: 14,
+  },
+  signOutButtonText: {
+    color: C.textMuted,
+    fontSize: 14,
+    fontWeight: '600',
+    marginLeft: 7,
+  },
 });

@@ -1,1557 +1,1100 @@
-﻿import React, { useEffect, useState, useMemo, memo } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, RefreshControl, Modal } from 'react-native';
-import Icon from 'react-native-vector-icons/Ionicons';
-import { T } from '../theme/typography';
-import { C } from '../theme/colors';
-import { fetchAllOrdersByCar } from '../services/amplifyDataService';
-import { useDriverStore } from '../store/useDriverStore';
-import { useOrderStore } from '../store/useOrderStore';
-import { haversineDistanceKm } from '../utils/locationUtils';
-import { estimateFareFromCoords } from '../utils/fareUtils';
-import { reverseGeocode } from '../utils/geocodingUtils';
-import { Order } from '../types';
-import TripSummaryScreen from './TripSummaryScreen';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  FlatList,
+  ListRenderItemInfo,
+  Modal,
+  Platform,
+  Pressable,
+  RefreshControl,
+  StatusBar,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import DateTimePicker, {
+  DateTimePickerAndroid,
+  DateTimePickerEvent,
+} from '@react-native-community/datetimepicker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon } from '../components/ui/AppIcon';
+import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
+import { usePerformanceData } from '../hooks/usePerformanceData';
+import { PerformanceSummary, PerformanceTrip } from '../services/performanceService';
 import { getAppLocale } from '../i18n';
-
-interface ChartBarStats {
-  label: string;
-  count: number;
-}
+import { useDriverStore } from '../store/useDriverStore';
+import { kilometersToMeters } from '../utils/distanceUtils';
+import TripSummaryScreen from './TripSummaryScreen';
 
 interface Props {
   onClose: () => void;
 }
 
-function getDayLabel(d: Date, locale = getAppLocale()): string {
-  return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' }).replace('.', '');
-}
+export type PerformancePeriod = 'day' | 'week' | 'month';
 
-function getWeekLabel(start: Date, locale = getAppLocale()): string {
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  return `${getDayLabel(start, locale)} - ${getDayLabel(end, locale)}`;
-}
+const PERIODS: PerformancePeriod[] = ['day', 'week', 'month'];
+const TRIP_ROW_HEIGHT = 132;
 
-function getMonthLabel(d: Date, locale = getAppLocale()): string {
-  return d.toLocaleDateString(locale, { month: 'long', year: 'numeric' }).replace(' de ', ' ');
-}
+const atLocalNoon = (date: Date) => new Date(
+  date.getFullYear(),
+  date.getMonth(),
+  date.getDate(),
+  12,
+  0,
+  0,
+  0,
+);
 
-function formatMXNAmount(value: number, locale = getAppLocale()): string {
-  return `$${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-// ─── Chart Data Builders ───────────────────────────────────────────────────────
-
-function buildWeekStats(orders: Order[], targetDate: Date, locale = getAppLocale()): ChartBarStats[] {
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const d = new Date(2024, 0, 7 + index);
-    return d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '');
-  });
-  const stats = days.map(label => ({ label, count: 0 }));
-
-  const start = new Date(targetDate);
-  start.setDate(targetDate.getDate() - targetDate.getDay());
+const startOfPeriod = (period: PerformancePeriod, anchorDate: Date): Date => {
+  const start = new Date(anchorDate);
   start.setHours(0, 0, 0, 0);
+
+  if (period === 'week') {
+    // Date#getDay starts on Sunday. Convert it to a Monday-based offset.
+    const daysSinceMonday = (start.getDay() + 6) % 7;
+    start.setDate(start.getDate() - daysSinceMonday);
+  } else if (period === 'month') {
+    start.setDate(1);
+  }
+
+  return start;
+};
+
+/** Builds inclusive local calendar ranges before converting them to ISO for the API. */
+export function getPerformancePeriodRange(
+  period: PerformancePeriod,
+  anchorDate: Date,
+): { fromDate: string; toDate: string } {
+  const start = startOfPeriod(period, anchorDate);
   const end = new Date(start);
-  end.setDate(start.getDate() + 6);
+
+  if (period === 'week') {
+    end.setDate(end.getDate() + 6);
+  } else if (period === 'month') {
+    end.setMonth(end.getMonth() + 1, 0);
+  }
+
   end.setHours(23, 59, 59, 999);
-
-  for (const o of orders) {
-    if (!o.createdAt) continue;
-    const d = new Date(o.createdAt);
-    if (d >= start && d <= end) {
-      const dayOfWeek = d.getDay();
-      stats[dayOfWeek].count += 1;
-    }
-  }
-  return stats;
+  return { fromDate: start.toISOString(), toDate: end.toISOString() };
 }
 
-function buildMonthStats(orders: Order[], targetDate: Date, weekLabel: (count: number) => string): ChartBarStats[] {
-  const stats = [
-    { label: weekLabel(1), count: 0 },
-    { label: weekLabel(2), count: 0 },
-    { label: weekLabel(3), count: 0 },
-    { label: weekLabel(4), count: 0 },
-    { label: weekLabel(5), count: 0 },
-  ];
-  const month = targetDate.getMonth();
-  const year = targetDate.getFullYear();
-
-  for (const o of orders) {
-    if (!o.createdAt) continue;
-    const d = new Date(o.createdAt);
-    if (d.getMonth() === month && d.getFullYear() === year) {
-      const day = d.getDate();
-      if (day <= 7) stats[0].count += 1;
-      else if (day <= 14) stats[1].count += 1;
-      else if (day <= 21) stats[2].count += 1;
-      else if (day <= 28) stats[3].count += 1;
-      else stats[4].count += 1;
-    }
+/** Moves between periods without losing the selected day when the target month supports it. */
+export function shiftPerformanceDate(
+  anchorDate: Date,
+  period: PerformancePeriod,
+  amount: number,
+): Date {
+  if (period === 'month') {
+    const originalDay = anchorDate.getDate();
+    const target = new Date(anchorDate);
+    target.setDate(1);
+    target.setMonth(target.getMonth() + amount);
+    const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    target.setDate(Math.min(originalDay, lastDay));
+    return atLocalNoon(target);
   }
-  return stats;
+
+  const target = new Date(anchorDate);
+  target.setDate(target.getDate() + amount * (period === 'week' ? 7 : 1));
+  return atLocalNoon(target);
 }
 
-function buildYearStats(orders: Order[], targetDate: Date, locale = getAppLocale()): ChartBarStats[] {
-  const months = Array.from({ length: 12 }, (_, index) => (
-    new Date(targetDate.getFullYear(), index, 1).toLocaleDateString(locale, { month: 'short' }).replace('.', '')
-  ));
-  const stats = months.map(label => ({ label, count: 0 }));
-  const year = targetDate.getFullYear();
-
-  for (const o of orders) {
-    if (!o.createdAt) continue;
-    const d = new Date(o.createdAt);
-    if (d.getFullYear() === year) {
-      const m = d.getMonth();
-      stats[m].count += 1;
-    }
-  }
-  return stats;
+export function canAdvancePerformancePeriod(
+  period: PerformancePeriod,
+  anchorDate: Date,
+  today = new Date(),
+): boolean {
+  const next = shiftPerformanceDate(anchorDate, period, 1);
+  return startOfPeriod(period, next).getTime() <= startOfPeriod(period, today).getTime();
 }
 
-// ─── EarningsItem / TripItem Component ─────────────────────────────────────────
-const TripItem = memo(({ item, onPress }: { item: Order; onPress?: () => void }) => {
+const formatDatePart = (date: Date, locale: string, includeYear = false) => date
+  .toLocaleDateString(locale, {
+    day: 'numeric',
+    month: 'short',
+    ...(includeYear ? { year: 'numeric' as const } : {}),
+  })
+  .replace(/\./g, '');
+
+export function formatPerformancePeriodLabel(
+  period: PerformancePeriod,
+  anchorDate: Date,
+  locale = getAppLocale(),
+): string {
+  if (period === 'day') {
+    return formatDatePart(anchorDate, locale, true);
+  }
+
+  if (period === 'month') {
+    return anchorDate.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+  }
+
+  const start = startOfPeriod('week', anchorDate);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  const crossesYear = start.getFullYear() !== end.getFullYear();
+  const startLabel = formatDatePart(start, locale, crossesYear);
+  const endLabel = formatDatePart(end, locale, true);
+  return `${startLabel} – ${endLabel}`;
+}
+
+const safeCurrency = (currency?: string | null) => (
+  typeof currency === 'string' && /^[A-Z]{3}$/i.test(currency) ? currency.toUpperCase() : 'MXN'
+);
+
+const formatCurrency = (cents: number, currency: string, locale: string) => {
+  const normalizedCents = Number.isFinite(cents) ? cents : 0;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: safeCurrency(currency),
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(normalizedCents / 100);
+  } catch {
+    return `$${(normalizedCents / 100).toFixed(2)}`;
+  }
+};
+
+const formatTripDate = (iso: string | null | undefined, locale: string) => {
+  if (!iso || Number.isNaN(Date.parse(iso))) return '—';
+  return new Date(iso).toLocaleDateString(locale, {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+function PerformanceIcon({ name, size = 20, color = P.text }: { name: string; size?: number; color?: string }) {
+  return <AppIcon name={name} size={size} color={color} testID={`performance-icon-${name}`} />;
+}
+
+function StaticBlock({ style }: { style: object }) {
+  return <View accessible={false} style={[styles.skeletonBlock, style]} />;
+}
+
+function SummarySkeleton() {
+  return (
+    <View testID="performance-summary-skeleton" accessibilityLabel="loading">
+      <View style={styles.heroCard}>
+        <StaticBlock style={styles.skeletonHeroLabel} />
+        <StaticBlock style={styles.skeletonHeroAmount} />
+        <StaticBlock style={styles.skeletonHeroCaption} />
+      </View>
+      <View style={styles.metricsGrid}>
+        {[0, 1, 2, 3].map(index => (
+          <View key={index} style={styles.metricCard}>
+            <StaticBlock style={styles.skeletonMetricLabel} />
+            <StaticBlock style={styles.skeletonMetricValue} />
+            <StaticBlock style={styles.skeletonMetricCaption} />
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function HistorySkeleton() {
+  return (
+    <View testID="performance-history-skeleton" style={styles.historySkeleton}>
+      {[0, 1, 2].map(index => (
+        <View key={index} style={styles.tripRow}>
+          <View style={styles.tripMain}>
+            <StaticBlock style={styles.skeletonTripDate} />
+            <StaticBlock style={styles.skeletonTripRoute} />
+            <StaticBlock style={styles.skeletonTripRouteShort} />
+          </View>
+          <StaticBlock style={styles.skeletonTripAmount} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function ErrorState({
+  testID,
+  title,
+  message,
+  onRetry,
+  compact = false,
+}: {
+  testID: string;
+  title: string;
+  message?: string | null;
+  onRetry: () => void;
+  compact?: boolean;
+}) {
   const { t } = useTranslation();
-  const date = item.createdAt ? new Date(item.createdAt) : new Date();
-  const locale = getAppLocale();
-  const dateString = date.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
-  const timeString = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  return (
+    <View
+      accessibilityRole="alert"
+      style={[styles.stateCard, compact && styles.stateCardCompact]}
+      testID={testID}
+    >
+      <PerformanceIcon name="wifi-off" size={compact ? 20 : 26} color={P.error} />
+      <View style={styles.stateCopy}>
+        <Text style={styles.stateTitle}>{title}</Text>
+        {message ? <Text style={styles.stateMessage}>{message}</Text> : null}
+      </View>
+      <Pressable
+        accessibilityLabel={t('performance.retry', 'Retry')}
+        accessibilityRole="button"
+        hitSlop={8}
+        onPress={onRetry}
+        style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+      >
+        <Text style={styles.retryText}>{t('performance.retry', 'Retry')}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const MetricCard = memo(function MetricCard({
+  icon,
+  label,
+  value,
+  caption,
+  narrow,
+}: {
+  icon: string;
+  label: string;
+  value: string;
+  caption: string;
+  narrow: boolean;
+}) {
+  return (
+    <View style={styles.metricCard}>
+      <View style={styles.metricHeading}>
+        <PerformanceIcon name={icon} size={18} color={P.textSecondary} />
+        <Text style={styles.metricLabel} numberOfLines={2}>{label}</Text>
+      </View>
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.72}
+        numberOfLines={1}
+        style={[styles.metricValue, narrow && styles.metricValueNarrow]}
+      >
+        {value}
+      </Text>
+      <Text style={styles.metricCaption} numberOfLines={2}>{caption}</Text>
+    </View>
+  );
+});
+
+function LoadedSummary({
+  summary,
+  locale,
+  narrow,
+}: {
+  summary: PerformanceSummary;
+  locale: string;
+  narrow: boolean;
+}) {
+  const { t } = useTranslation();
+  const currency = safeCurrency(summary.currency);
+  const partial = summary.settledTrips < summary.completedTrips;
+  const averageNet = summary.averageNetPerSettledTripCents == null
+    ? '—'
+    : formatCurrency(summary.averageNetPerSettledTripCents, currency, locale);
+  const netPerKm = summary.netPerKmCents == null
+    ? '—'
+    : formatCurrency(summary.netPerKmCents, currency, locale);
+  const rating = summary.averageRating == null ? '—' : summary.averageRating.toFixed(1);
 
   return (
-    <TouchableOpacity style={styles.tripCard} onPress={onPress} activeOpacity={0.8}>
-      <View style={styles.cardHeader}>
-        <View style={{ flex: 1, marginRight: 8 }}>
-          <Text style={styles.cardDate}>{dateString}, {timeString}</Text>
-          
-          {/* Nombre real del usuario pasajero */}
-          <View style={styles.passengerRow}>
-            <Icon name="person-outline" size={13} color="#6B7280" />
-            <Text style={styles.passengerName}>
-              {item.passengerUsername || t('performance.userFallback', 'User')}
-            </Text>
-          </View>
+    <View
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={t('performance.summaryAccessibility', 'Net earnings {{amount}}, {{count}} trips', {
+        amount: formatCurrency(summary.netEarningsCents, currency, locale),
+        count: summary.completedTrips,
+      })}
+      testID="performance-summary"
+    >
+      <View style={styles.heroCard}>
+        <View style={styles.heroLabelRow}>
+          <PerformanceIcon name="account-balance-wallet" size={20} color={P.textSecondary} />
+          <Text style={styles.heroLabel}>{t('performance.netEarnings', 'Net earnings')}</Text>
+        </View>
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.58}
+          numberOfLines={1}
+          style={[styles.heroAmount, narrow && styles.heroAmountNarrow]}
+        >
+          {formatCurrency(summary.netEarningsCents, currency, locale)}
+        </Text>
+        <Text style={styles.heroCaption}>
+          {t('performance.periodCurrency', 'Real settled amount · {{currency}}', { currency })}
+        </Text>
+      </View>
 
-          <View style={styles.routeTimeline}>
-            <View style={styles.routeNode}>
-              <View style={styles.originDot} />
-              <Text style={styles.routeText} numberOfLines={2}>
-                {item.originAddress || t('performance.originFallback', 'Origin')}
-              </Text>
-            </View>
-            <View style={styles.routeConnectorLine} />
-            <View style={styles.routeNode}>
-              <View style={styles.destSquare} />
-              <Text style={styles.routeText} numberOfLines={2}>
-                {item.destAddress || t('performance.destinationFallback', 'Destination')}
-              </Text>
-            </View>
-          </View>
+      {partial ? (
+        <View
+          accessibilityRole="alert"
+          style={styles.partialNotice}
+          testID="performance-partial-notice"
+        >
+          <PerformanceIcon name="info-outline" size={20} color={P.warning} />
+          <Text style={styles.partialText}>
+            {t('performance.partialCoverage', 'Partial data: {{settled}} of {{total}} trips reconciled.', {
+              settled: summary.settledTrips,
+              total: summary.completedTrips,
+            })}
+          </Text>
         </View>
-        <Text style={styles.cardFare}>${item.fareTotal?.toFixed(2)}</Text>
+      ) : null}
+
+      <View style={styles.metricsGrid}>
+        <MetricCard
+          icon="directions-car"
+          label={t('performance.trips', 'Trips')}
+          value={String(summary.completedTrips)}
+          caption={t('performance.completedInPeriod', 'Completed in this period')}
+          narrow={narrow}
+        />
+        <MetricCard
+          icon="payments"
+          label={t('performance.averageNet', 'Average net / trip')}
+          value={averageNet}
+          caption={t('performance.settledCoverage', '{{count}} reconciled', { count: summary.settledTrips })}
+          narrow={narrow}
+        />
+        <MetricCard
+          icon="route"
+          label={t('performance.netPerKm', 'Net / km')}
+          value={netPerKm}
+          caption={t('performance.distanceCoverage', '{{distance}} km across {{count}} trips', {
+            count: summary.distanceTrips,
+            distance: summary.totalDistanceKm.toLocaleString(locale, { maximumFractionDigits: 1 }),
+          })}
+          narrow={narrow}
+        />
+        <MetricCard
+          icon="star-outline"
+          label={t('performance.rating', 'Rating')}
+          value={rating}
+          caption={t('performance.ratingCoverage', '{{count}} ratings', { count: summary.ratedTrips })}
+          narrow={narrow}
+        />
       </View>
-      <View style={styles.cardFooter}>
-        <View style={styles.statusBadge}>
-          <Icon name="checkmark-circle" size={14} color="#22c55e" />
-          <Text style={styles.cardStatus}>{t('performance.completed', 'Completed')}</Text>
+    </View>
+  );
+}
+
+const TripRow = memo(function TripRow({
+  item,
+  locale,
+  currency,
+  onPress,
+}: {
+  item: PerformanceTrip;
+  locale: string;
+  currency: string;
+  onPress: (trip: PerformanceTrip) => void;
+}) {
+  const { t } = useTranslation();
+  const dateLabel = formatTripDate(item.createdAt, locale);
+  const origin = item.originAddress?.trim() || t('performance.addressUnavailable', 'Address unavailable');
+  const destination = item.destAddress?.trim() || t('performance.addressUnavailable', 'Address unavailable');
+  const settled = item.financial.status === 'SETTLED' && item.financial.netCents != null;
+  const amount = settled ? formatCurrency(item.financial.netCents!, currency, locale) : '—';
+
+  return (
+    <Pressable
+      accessibilityHint={t('performance.openTripHint', 'Opens the trip details')}
+      accessibilityLabel={t('performance.tripAccessibility', '{{date}}. From {{origin}} to {{destination}}. Net {{amount}}.', {
+        date: dateLabel,
+        origin,
+        destination,
+        amount,
+      })}
+      accessibilityRole="button"
+      onPress={() => onPress(item)}
+      style={({ pressed }) => [styles.tripRow, pressed && styles.tripRowPressed]}
+      testID={`performance-trip-${item.id}`}
+    >
+      <View style={styles.tripMain}>
+        <Text style={styles.tripDate}>{dateLabel}</Text>
+        <View style={styles.routeLine}>
+          <PerformanceIcon name="trip-origin" size={15} color={P.textSecondary} />
+          <Text style={styles.routeText} numberOfLines={1}>{origin}</Text>
         </View>
-        {item.providerRating != null && item.providerRating > 0 ? (
-          <View style={styles.ratingRow}>
-            {[1, 2, 3, 4, 5].map(i => (
-              <Icon
-                key={i}
-                name={i <= item.providerRating! ? 'star' : 'star-outline'}
-                size={12}
-                color={i <= item.providerRating! ? '#D4AF37' : '#C7C7CC'}
-              />
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.cardId}>#{item.id.slice(-6).toUpperCase()}</Text>
-        )}
+        <View style={styles.routeLine}>
+          <PerformanceIcon name="place" size={16} color={P.textSecondary} />
+          <Text style={styles.routeText} numberOfLines={1}>{destination}</Text>
+        </View>
       </View>
-    </TouchableOpacity>
+      <View style={styles.tripAside}>
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.72}
+          numberOfLines={1}
+          style={[styles.tripAmount, !settled && styles.tripAmountMissing]}
+        >
+          {amount}
+        </Text>
+        {!settled ? (
+          <Text style={styles.tripPending} numberOfLines={2}>
+            {t('performance.pendingReconciliation', 'Pending reconciliation')}
+          </Text>
+        ) : null}
+        <PerformanceIcon name="chevron-right" size={22} color={P.textSecondary} />
+      </View>
+    </Pressable>
   );
 });
 
 export default function AnalyticsDashboardScreen({ onClose }: Props) {
-    const { t } = useTranslation();
+  const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const narrow = width < 360;
   const locale = getAppLocale();
-  const [selectedTrip, setSelectedTrip] = useState<Order | null>(null);
-  const { driverAccount: user, carId, car } = useDriverStore();
-  const { allOrdersCache, lastOrdersFetchTime, setAllOrdersCache } = useOrderStore();
+  const ownerId = useDriverStore(state => state.driverAccount?.userId ?? state.carId);
+  const [period, setPeriod] = useState<PerformancePeriod>('day');
+  const [anchorDate, setAnchorDate] = useState(() => atLocalNoon(new Date()));
+  const [selectedTrip, setSelectedTrip] = useState<PerformanceTrip | null>(null);
+  const [iosDatePickerVisible, setIosDatePickerVisible] = useState(false);
+  const [iosDraftDate, setIosDraftDate] = useState(anchorDate);
+  const range = useMemo(
+    () => getPerformancePeriodRange(period, anchorDate),
+    [anchorDate, period],
+  );
+  const performance = usePerformanceData({ ownerId, ...range });
+  const {
+    summary,
+    trips,
+    summaryStatus,
+    historyStatus,
+    summaryError,
+    historyError,
+    loadMoreError,
+    loadingMore,
+    hasMore,
+    refresh,
+    retrySummary,
+    retryHistory,
+    loadMore,
+  } = performance;
+  const currentPeriodLabel = useMemo(
+    () => formatPerformancePeriodLabel(period, anchorDate, locale),
+    [anchorDate, locale, period],
+  );
+  const canAdvance = canAdvancePerformancePeriod(period, anchorDate);
+  const refreshing = summaryStatus === 'refreshing' || historyStatus === 'refreshing';
+  const refreshDisabled = !ownerId || refreshing;
+  const summaryInitiallyLoading = Boolean(ownerId) && !summary && (summaryStatus === 'idle' || summaryStatus === 'loading');
+  const historyInitiallyLoading = Boolean(ownerId) && trips.length === 0 && (historyStatus === 'idle' || historyStatus === 'loading');
+  const currency = safeCurrency(summary?.currency);
 
-  const resolvedCarId = carId ?? car?.id ?? null;
-  const multiplier = user?.earningsMultiplier ?? 1.0;
-
-  // ─── State Management ────────────────────────────────────────────────────────
-  const [loading, setLoading] = useState(allOrdersCache.length === 0);
-  const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'day' | 'week' | 'month'>('day');
-  const [currentDate, setCurrentDate] = useState<Date>(new Date());
-  
-  const [allOrders, setAllOrders] = useState<Order[]>(() => {
-    const completedOrders = allOrdersCache.filter(o => o.status === 'COMPLETED');
-    return completedOrders.map((o) => {
-      const fare = o.fareTotal || estimateFareFromCoords(
-        o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude,
-        multiplier
-      );
-      return { ...o, fareTotal: fare };
-    });
-  });
-  const [selectedDayIndex, setSelectedDayIndex] = useState<number | null>(new Date().getDay());
-
-  // ─── Carga de datos inicial e interactiva ────────────────────────────────────
-  useEffect(() => {
-    if (resolvedCarId) {
-      void fetchData(true); // Siempre forzar descarga fresca en segundo plano al montar para ver ratings
-    }
-  }, [resolvedCarId]);
-
-  useEffect(() => {
-    if (allOrdersCache.length > 0) {
-      processOrders(allOrdersCache);
-    }
-  }, [allOrdersCache]);
-
-  const processOrders = (ordersList: Order[]) => {
-    const completedOrders = ordersList.filter(o => o.status === 'COMPLETED');
-    const parsedOrders = completedOrders.map((o) => {
-      const fare = o.fareTotal || estimateFareFromCoords(
-        o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude,
-        multiplier
-      );
-      return { ...o, fareTotal: fare };
-    });
-    setAllOrders(parsedOrders);
-  };
-
-  const fetchData = async (force = false) => {
-    if (!resolvedCarId) return;
-    try {
-      let currentOrders = allOrdersCache;
-      const now = Date.now();
-      
-      // Si forzamos (ej: al montar o refrescar) o la caché venció, descargar
-      if (force || currentOrders.length === 0 || !lastOrdersFetchTime || (now - lastOrdersFetchTime > 300000)) {
-        void 0;
-        currentOrders = await fetchAllOrdersByCar(resolvedCarId);
-        setAllOrdersCache(currentOrders);
-      } else {
-        void 0;
-      }
-
-      processOrders(currentOrders);
-      setLoading(false);
-    } catch (e) {
-      void 0;
-      setLoading(false);
-    }
-  };
-
-  const handleRefresh = async () => {
-    if (!resolvedCarId) return;
-    setRefreshing(true);
-    try {
-      void 0;
-      const currentOrders = await fetchAllOrdersByCar(resolvedCarId);
-      setAllOrdersCache(currentOrders);
-      processOrders(currentOrders);
-    } catch (err) {
-      void 0;
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
-  // ─── Filtrado por Período y Fecha Seleccionada ───────────────────────────────
-  const filteredData = useMemo(() => {
-    const target = new Date(currentDate);
-    return allOrders.filter(o => {
-      if (!o.createdAt) return false;
-      const d = new Date(o.createdAt);
-      if (activeTab === 'day') {
-        return d.getDate() === target.getDate() && d.getMonth() === target.getMonth() && d.getFullYear() === target.getFullYear();
-      } else if (activeTab === 'week') {
-        const start = new Date(target);
-        start.setDate(target.getDate() - target.getDay());
-        start.setHours(0, 0, 0, 0);
-        const end = new Date(start);
-        end.setDate(start.getDate() + 6);
-        end.setHours(23, 59, 59, 999);
-        return d >= start && d <= end;
-      } else if (activeTab === 'month') {
-        return d.getMonth() === target.getMonth() && d.getFullYear() === target.getFullYear();
-      }
-      return false;
-    }).sort((a, b) => new Date(b.createdAt!).getTime() - new Date(a.createdAt!).getTime());
-  }, [allOrders, activeTab, currentDate]);
-
-  // ─── Enriquecimiento de direcciones en background ───────────────────────────
-  useEffect(() => {
-    if (filteredData.length === 0) return;
-
-    // Solo geocodificamos los primeros 15 viajes de la vista actual para máxima velocidad
-    const visibleData = filteredData.slice(0, 15);
-
-    const needsGeocoding = visibleData.some(
-      o => !o.originAddress || o.originAddress === 'Origen' || o.originAddress === 'Origin' || !o.destAddress || o.destAddress === 'Destino' || o.destAddress === 'Destination'
+  const announceDate = useCallback((date: Date, nextPeriod = period) => {
+    AccessibilityInfo.announceForAccessibility(
+      t('performance.showingPeriod', 'Showing {{period}}', {
+        period: formatPerformancePeriodLabel(nextPeriod, date, locale),
+      }),
     );
+  }, [locale, period, t]);
 
-    if (needsGeocoding) {
-      const runGeocoding = async () => {
-        try {
-          const enriched = await Promise.all(
-            visibleData.map(async (o) => {
-              const hasOrigin = o.originAddress && o.originAddress !== 'Origen' && o.originAddress !== 'Origin';
-              const hasDest = o.destAddress && o.destAddress !== 'Destino' && o.destAddress !== 'Destination';
-              if (hasOrigin && hasDest) return o;
+  const selectDate = useCallback((date: Date) => {
+    const today = atLocalNoon(new Date());
+    const safeDate = atLocalNoon(date.getTime() > today.getTime() ? today : date);
+    setAnchorDate(safeDate);
+    announceDate(safeDate);
+  }, [announceDate]);
 
-              const [originAddr, destAddr] = await Promise.all([
-                hasOrigin ? Promise.resolve(o.originAddress) : reverseGeocode(o.originLatitude, o.originLongitude),
-                hasDest ? Promise.resolve(o.destAddress) : reverseGeocode(o.destLatitude, o.destLongitude)
-              ]);
+  const handlePeriodChange = useCallback((nextPeriod: PerformancePeriod) => {
+    if (nextPeriod === period) return;
+    setPeriod(nextPeriod);
+    AccessibilityInfo.announceForAccessibility(
+      t('performance.periodSelected', '{{period}} selected', {
+        period: nextPeriod === 'day'
+          ? t('performance.daily', 'Daily')
+          : nextPeriod === 'week'
+            ? t('performance.weekly', 'Week')
+            : t('performance.monthly', 'Month'),
+      }),
+    );
+    announceDate(anchorDate, nextPeriod);
+  }, [anchorDate, announceDate, period, t]);
 
-              return { ...o, originAddress: originAddr, destAddress: destAddr };
-            })
-          );
+  const movePeriod = useCallback((amount: -1 | 1) => {
+    if (amount > 0 && !canAdvance) return;
+    const next = shiftPerformanceDate(anchorDate, period, amount);
+    setAnchorDate(next);
+    announceDate(next);
+  }, [anchorDate, announceDate, canAdvance, period]);
 
-          setAllOrders(prev => {
-            return prev.map(o => {
-              const match = enriched.find(e => e.id === o.id);
-              return match ? match : o;
-            });
-          });
-        } catch (err) {
-          void 0;
-        }
-      };
-      void runGeocoding();
-    }
-  }, [filteredData]);
-
-  // ─── Cálculos y Métricas ─────────────────────────────────────────────────────
-  
-  const periodEarnings = useMemo(() => {
-    return filteredData.reduce((sum, o) => sum + (o.fareTotal ?? 0), 0);
-  }, [filteredData]);
-
-  const periodTripsCount = filteredData.length;
-  const periodAverageFare = periodTripsCount > 0 ? periodEarnings / periodTripsCount : 0;
-
-  const globalMetrics = useMemo(() => {
-    const totalAssigned = allOrdersCache.length;
-    const completed = allOrdersCache.filter(o => o.status === 'COMPLETED');
-    const cancelled = allOrdersCache.filter(o => o.status === 'CANCELLED');
-
-    const acceptanceRate = totalAssigned > 0 ? (completed.length / totalAssigned) * 100 : 100;
-    const cancellationRate = totalAssigned > 0 ? (cancelled.length / totalAssigned) * 100 : 0;
-
-    let realKm = 0;
-    for (const o of filteredData) {
-      if (o.distance && o.distance > 0) {
-        realKm += o.distance;
-      } else {
-        const hasCoords =
-          o.originLatitude && o.originLongitude && o.destLatitude && o.destLongitude &&
-          (o.originLatitude !== 0 || o.originLongitude !== 0);
-        if (hasCoords) {
-          const dist = haversineDistanceKm(o.originLatitude, o.originLongitude, o.destLatitude, o.destLongitude);
-          if (dist > 0.1) realKm += dist;
-        }
-      }
-    }
-    const avgPerKm = realKm > 0 && periodEarnings > 0 ? periodEarnings / realKm : 0;
-
-    const hourBuckets: Record<number, number> = {};
-    for (const o of allOrders) {
-      if (!o.createdAt) continue;
-      const h = new Date(o.createdAt).getHours();
-      hourBuckets[h] = (hourBuckets[h] ?? 0) + 1;
-    }
-    let peakHour: string | null = null;
-    if (Object.keys(hourBuckets).length > 0) {
-      const peakH = Number(Object.entries(hourBuckets).sort((a, b) => b[1] - a[1])[0][0]);
-      const ampm = peakH >= 12 ? 'pm' : 'am';
-      const h12 = peakH % 12 === 0 ? 12 : peakH % 12;
-      peakHour = `${h12}:00 ${ampm}`;
+  const openDatePicker = useCallback(() => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: anchorDate,
+        maximumDate: new Date(),
+        mode: 'date',
+        display: 'default',
+        onChange: (event: DateTimePickerEvent, date?: Date) => {
+          if (event.type === 'set' && date) selectDate(date);
+        },
+      });
+      return;
     }
 
-    return {
-      acceptanceRate,
-      cancellationRate,
-      avgPerKm,
-      peakHour,
-    };
-  }, [allOrdersCache, allOrders, filteredData, periodEarnings]);
+    setIosDraftDate(anchorDate);
+    setIosDatePickerVisible(true);
+  }, [anchorDate, selectDate]);
 
-  const chartStats: { label: string; count: number }[] = [];
+  const renderTrip = useCallback(({ item }: ListRenderItemInfo<PerformanceTrip>) => (
+    <TripRow item={item} locale={locale} currency={currency} onPress={setSelectedTrip} />
+  ), [currency, locale]);
 
-  const chartTitle = useMemo(() => {
-    if (activeTab === 'day' || activeTab === 'week') {
-      return t('performance.weekTripChart', 'TRIPS COMPLETED THIS WEEK');
-    } else if (activeTab === 'month') {
-      return t('performance.monthTripChart', 'TRIPS COMPLETED THIS MONTH (BY WEEK)');
-    } else {
-      return t('performance.yearTripChart', 'TRIPS COMPLETED THIS YEAR (BY MONTH)');
-    }
-  }, [activeTab, t]);
+  const historyEmpty = !ownerId ? null : historyInitiallyLoading ? (
+    <HistorySkeleton />
+  ) : historyStatus === 'error' && trips.length === 0 ? (
+    <View style={styles.horizontalSection}>
+      <ErrorState
+        testID="performance-history-error"
+        title={t('performance.historyError', 'Could not load trip history')}
+        message={historyError}
+        onRetry={retryHistory}
+      />
+    </View>
+  ) : (
+    <View
+      accessibilityLiveRegion="polite"
+      style={[styles.stateCard, styles.emptyState]}
+      testID="performance-history-empty"
+    >
+      <PerformanceIcon name="directions-car" size={30} color={P.textSecondary} />
+      <Text style={styles.stateTitle}>{t('performance.noTrips', 'No trips in this period')}</Text>
+      <Text style={styles.stateMessage}>{t('performance.noTripsHint', 'Choose another date or check back after completing a trip.')}</Text>
+    </View>
+  );
 
-  const levelLabel = useMemo(() => {
-    return globalMetrics.acceptanceRate >= 90 ? t('performance.diamondLevel', 'DIAMOND LEVEL')
-      : globalMetrics.acceptanceRate >= 80 ? t('performance.goldLevel', 'GOLD LEVEL')
-      : t('performance.level', 'STANDARD LEVEL');
-  }, [globalMetrics.acceptanceRate, t]);
+  const listFooter = loadingMore ? (
+    <View style={styles.paginationLoading} testID="performance-loading-more">
+      <ActivityIndicator color={P.text} />
+      <Text style={styles.paginationStatus}>{t('performance.loadingMoreTrips', 'Loading more trips...')}</Text>
+    </View>
+  ) : loadMoreError ? (
+    <View style={styles.horizontalSection}>
+      <ErrorState
+        compact
+        testID="performance-load-more-error"
+        title={t('performance.loadMoreError', 'Could not load more trips')}
+        message={loadMoreError}
+        onRetry={loadMore}
+      />
+    </View>
+  ) : hasMore ? (
+    <Pressable
+      accessibilityLabel={t('performance.loadMoreTrips', 'Load more trips')}
+      accessibilityRole="button"
+      onPress={loadMore}
+      style={({ pressed }) => [styles.loadMoreButton, pressed && styles.pressed]}
+      testID="performance-load-more"
+    >
+      <PerformanceIcon name="add" size={20} />
+      <Text style={styles.loadMoreText}>{t('performance.loadMoreTrips', 'Load more trips')}</Text>
+    </Pressable>
+  ) : <View style={styles.listEndSpace} />;
 
-  // ─── Validación de Fechas Futuras ───────────────────────────────────────────
-  const isFuture = useMemo(() => {
-    const today = new Date();
-    if (activeTab === 'day') {
-      return currentDate >= today || (
-        currentDate.getDate() === today.getDate() &&
-        currentDate.getMonth() === today.getMonth() &&
-        currentDate.getFullYear() === today.getFullYear()
-      );
-    } else if (activeTab === 'week') {
-      const startCur = new Date(currentDate);
-      startCur.setDate(currentDate.getDate() - currentDate.getDay());
-      startCur.setHours(0, 0, 0, 0);
-      
-      const startToday = new Date(today);
-      startToday.setDate(today.getDate() - today.getDay());
-      startToday.setHours(0, 0, 0, 0);
-      
-      return startCur >= startToday;
-    } else if (activeTab === 'month') {
-      return currentDate.getFullYear() > today.getFullYear() || (
-        currentDate.getFullYear() === today.getFullYear() &&
-        currentDate.getMonth() >= today.getMonth()
-      );
-    }
-    return false;
-  }, [currentDate, activeTab]);
+  const listHeader = (
+    <View>
+      <View style={[styles.horizontalSection, narrow && styles.horizontalSectionNarrow]}>
+        <View accessibilityRole="tablist" style={styles.segmentedControl}>
+          {PERIODS.map(item => {
+            const selected = item === period;
+            const label = item === 'day'
+              ? t('performance.daily', 'Daily')
+              : item === 'week'
+                ? t('performance.weekly', 'Week')
+                : t('performance.monthly', 'Month');
+            return (
+              <Pressable
+                key={item}
+                accessibilityLabel={label}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                onPress={() => handlePeriodChange(item)}
+                style={({ pressed }) => [
+                  styles.segment,
+                  selected && styles.segmentSelected,
+                  pressed && styles.pressed,
+                ]}
+                testID={`performance-tab-${item}`}
+              >
+                <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
 
-  // ─── Manejo de Fechas Seguro (Evita desbordamiento de meses/años) ───────────
-  const handlePrev = () => {
-    const next = new Date(currentDate);
-    if (activeTab === 'day') {
-      next.setDate(next.getDate() - 1);
-    } else if (activeTab === 'week') {
-      next.setDate(next.getDate() - 7);
-    } else if (activeTab === 'month') {
-      next.setDate(1); // Mover al primer día del mes primero
-      next.setMonth(next.getMonth() - 1);
-    } else {
-      next.setDate(1); // Mover al primer día del año primero
-    }
-    setCurrentDate(next);
-  };
+        <View style={styles.dateNavigation}>
+          <Pressable
+            accessibilityLabel={t('performance.previousPeriod', 'Previous period')}
+            accessibilityRole="button"
+            onPress={() => movePeriod(-1)}
+            style={({ pressed }) => [styles.dateArrow, pressed && styles.pressed]}
+            testID="performance-date-prev"
+          >
+            <PerformanceIcon name="chevron-left" size={25} />
+          </Pressable>
+          <Pressable
+            accessibilityHint={t('performance.chooseDateHint', 'Opens the date picker')}
+            accessibilityLabel={t('performance.chooseDate', 'Choose date. {{date}}', { date: currentPeriodLabel })}
+            accessibilityRole="button"
+            onPress={openDatePicker}
+            style={({ pressed }) => [styles.dateButton, pressed && styles.pressed]}
+            testID="performance-date-picker"
+          >
+            <PerformanceIcon name="calendar-today" size={18} />
+            <Text adjustsFontSizeToFit minimumFontScale={0.78} numberOfLines={1} style={styles.dateLabel}>
+              {currentPeriodLabel}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel={t('performance.nextPeriod', 'Next period')}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canAdvance }}
+            disabled={!canAdvance}
+            onPress={() => movePeriod(1)}
+            style={({ pressed }) => [styles.dateArrow, !canAdvance && styles.disabled, pressed && styles.pressed]}
+            testID="performance-date-next"
+          >
+            <PerformanceIcon name="chevron-right" size={25} color={canAdvance ? P.text : P.outline} />
+          </Pressable>
+        </View>
 
-  const handleNext = () => {
-    if (isFuture) return;
-    const next = new Date(currentDate);
-    if (activeTab === 'day') {
-      next.setDate(next.getDate() + 1);
-    } else if (activeTab === 'week') {
-      next.setDate(next.getDate() + 7);
-    } else if (activeTab === 'month') {
-      next.setDate(1);
-      next.setMonth(next.getMonth() + 1);
-    } else {
-      next.setDate(1);
-    }
-    setCurrentDate(next);
-  };
+        {summaryInitiallyLoading ? <SummarySkeleton /> : null}
+        {!ownerId ? (
+          <View style={[styles.stateCard, styles.sessionState]} testID="performance-session-missing">
+            <PerformanceIcon name="person-off" size={28} color={P.textSecondary} />
+            <Text style={styles.stateTitle}>{t('performance.sessionMissing', 'No active driver session')}</Text>
+            <Text style={styles.stateMessage}>
+              {t('performance.sessionMissingHint', 'Return to the home screen and try again after your account loads.')}
+            </Text>
+          </View>
+        ) : null}
+        {!summary && summaryStatus === 'error' ? (
+          <ErrorState
+            testID="performance-summary-error"
+            title={t('performance.summaryError', 'Could not load your performance summary')}
+            message={summaryError}
+            onRetry={retrySummary}
+          />
+        ) : null}
+        {summary ? <LoadedSummary summary={summary} locale={locale} narrow={narrow} /> : null}
+        {summary && summaryStatus === 'error' ? (
+          <ErrorState
+            compact
+            testID="performance-summary-error"
+            title={t('performance.summaryUpdateError', 'The summary could not be updated')}
+            message={summaryError}
+            onRetry={retrySummary}
+          />
+        ) : null}
 
-  const navLabels = useMemo(() => {
-    const cur = new Date(currentDate);
+        <View style={styles.historyHeadingRow}>
+          <View>
+            <Text style={styles.sectionTitle}>{t('performance.tripHistory', 'Trip history')}</Text>
+            <Text style={styles.sectionCaption}>{t('performance.historyCaption', 'Net amount and stored route for each trip')}</Text>
+          </View>
+          {historyStatus === 'refreshing' ? <ActivityIndicator color={P.textSecondary} size="small" /> : null}
+        </View>
+        {historyStatus === 'error' && trips.length > 0 ? (
+          <ErrorState
+            compact
+            testID="performance-history-error"
+            title={t('performance.historyUpdateError', 'The trip history could not be updated')}
+            message={historyError}
+            onRetry={retryHistory}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
 
-    if (activeTab === 'day') {
-      const prev = new Date(cur);
-      prev.setDate(cur.getDate() - 1);
-      const next = new Date(cur);
-      next.setDate(cur.getDate() + 1);
-      return {
-        prev: getDayLabel(prev, locale),
-        cur: getDayLabel(cur, locale),
-        next: getDayLabel(next, locale),
-      };
-    } else if (activeTab === 'week') {
-      const startCur = new Date(cur); startCur.setDate(cur.getDate() - cur.getDay());
-      const startPrev = new Date(startCur); startPrev.setDate(startCur.getDate() - 7);
-      const startNext = new Date(startCur); startNext.setDate(startCur.getDate() + 7);
-      return {
-        prev: getDayLabel(startPrev, locale),
-        cur: getWeekLabel(startCur, locale),
-        next: getDayLabel(startNext, locale),
-      };
-    } else if (activeTab === 'month') {
-      const prev = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
-      const next = new Date(cur.getFullYear(), cur.getMonth() + 1, 1);
-      return {
-        prev: prev.toLocaleDateString(locale, { month: 'short' }),
-        cur: getMonthLabel(cur, locale),
-        next: next.toLocaleDateString(locale, { month: 'short' }),
-      };
-    }
-    return {
-      prev: '',
-      cur: getMonthLabel(cur, locale),
-      next: '',
-    };
-  }, [currentDate, activeTab, locale]);
-
-  const today = new Date().getDay();
-  const acceptanceIsHealthy = globalMetrics.acceptanceRate >= 80;
-  const cancellationIsHigh = globalMetrics.cancellationRate > 15;
-  const acceptanceWidth = `${Math.min(Math.max(globalMetrics.acceptanceRate, 0), 100)}%` as `${number}%`;
-  const cancellationWidth = `${Math.min(Math.max(globalMetrics.cancellationRate * 3.333, 0), 100)}%` as `${number}%`;
+  const selectedGrossCents = selectedTrip?.financial.grossCents;
+  const selectedFare = selectedGrossCents == null
+    ? selectedTrip?.fareTotal ?? 0
+    : selectedGrossCents / 100;
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity onPress={onClose} style={styles.backBtn}>
-          <Icon name="chevron-back" size={24} color="#071426" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t('performance.title', 'My Performance')}</Text>
-        <View style={styles.headerGhost} />
+    <View style={styles.screen} testID="performance-screen">
+      <StatusBar backgroundColor={P.background} barStyle="dark-content" />
+      <View style={[styles.header, { paddingTop: insets.top + 4 }]}>
+        <Pressable
+          accessibilityLabel={t('performance.back', 'Back')}
+          accessibilityRole="button"
+          hitSlop={4}
+          onPress={onClose}
+          style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          testID="performance-back"
+        >
+          <PerformanceIcon name="arrow-back" size={24} />
+        </Pressable>
+        <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={styles.headerTitle}>
+          {t('performance.title', 'My Performance')}
+        </Text>
+        <Pressable
+          accessibilityLabel={t('performance.refresh', 'Refresh performance')}
+          accessibilityRole="button"
+          accessibilityState={{ busy: refreshing, disabled: refreshDisabled }}
+          disabled={refreshDisabled}
+          hitSlop={4}
+          onPress={refresh}
+          style={({ pressed }) => [styles.headerButton, refreshDisabled && styles.disabled, pressed && styles.pressed]}
+          testID="performance-refresh"
+        >
+          {refreshing
+            ? <ActivityIndicator color={P.text} size="small" />
+            : <PerformanceIcon name="refresh" size={23} />}
+        </Pressable>
       </View>
 
-      {loading ? (
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={C.textPrimary} />
-          <Text style={styles.loadingText}>{t('performance.loading', 'Analyzing real driving metrics...')}</Text>
-        </View>
-      ) : (
-        <ScrollView 
-          contentContainerStyle={styles.scroll} 
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={handleRefresh}
-              colors={['#581C87']}
-              tintColor="#581C87"
-            />
-          }
-        >
-          
-          <View style={styles.tabsContainer}>
-            <View style={styles.tabsWrapper}>
-              {(['day', 'week', 'month'] as const).map((tab) => {
-                const isActive = activeTab === tab;
-                const label = tab === 'day' ? t('performance.daily', 'Daily') : tab === 'week' ? t('performance.weekly', 'Week') : t('performance.monthly', 'Month');
-                return (
-                  <TouchableOpacity
-                    key={tab}
-                    style={[styles.tabButton, isActive && styles.tabButtonActive]}
-                    onPress={() => { setActiveTab(tab); setCurrentDate(new Date()); }}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{label}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={styles.dateNavRow}>
-            <TouchableOpacity onPress={handlePrev} style={styles.dateNavBtn}>
-              <Icon name="chevron-back" size={16} color="#6B778C" />
-              <Text style={styles.dateNavSideText}>{navLabels.prev}</Text>
-            </TouchableOpacity>
-            <View style={styles.dateCenterPill}>
-              <Icon name="calendar-clear-outline" size={15} color="#071426" />
-              <Text
-                style={styles.dateNavCenterText}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.78}
-              >
-                {navLabels.cur}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={handleNext}
-              style={styles.dateNavBtn}
-              disabled={isFuture}
-            >
-              <Text style={[styles.dateNavSideText, isFuture && styles.dateNavSideTextDisabled]}>{navLabels.next}</Text>
-              <Icon name="chevron-forward" size={16} color={isFuture ? '#C7C7CC' : '#6B778C'} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.earningsDisplay}>
-            <View style={styles.earningsHalo} />
-            <Text style={styles.earningsKicker}>{t('performance.periodEarnings', 'PERIOD EARNINGS')}</Text>
-            <Text
-              style={styles.earningsAmount}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.56}
-            >
-              {formatMXNAmount(periodEarnings, locale)}
-            </Text>
-            <Text style={styles.earningsPeriodLabel}>
-              {periodTripsCount} {periodTripsCount === 1 ? t('performance.tripsCompletedSingular', 'trip completed in this period') : t('performance.tripsCompletedPlural', 'trips completed in this period')}
-            </Text>
-          </View>
-
-          <View style={styles.eliteCard}>
-            <View style={styles.eliteHeader}>
-              <View style={styles.eliteBadge}>
-                <Icon name="trophy" size={14} color="#FBBF24" />
-                <Text style={styles.eliteBadgeText}>{levelLabel.toUpperCase()}</Text>
-              </View>
-              <View style={styles.eliteTripsBadge}>
-                <Text style={styles.eliteTripsText}>{t('performance.totalTrips', '{{count}} total trips', { count: allOrders.length })}</Text>
-              </View>
-            </View>
-
-            <View style={styles.eliteMetricsContainer}>
-              <View style={styles.eliteMetricRow}>
-                <View style={styles.eliteMetricHeader}>
-                  <View>
-                    <Text style={styles.eliteMetricLabel}>{t('performance.acceptanceRate', 'Acceptance Rate')}</Text>
-                    <Text style={styles.eliteMetricHint}>{t('performance.minGoal', 'Minimum goal') + ': 80%'}</Text>
-                  </View>
-                  <Text style={[styles.eliteMetricValue, !acceptanceIsHealthy && styles.eliteMetricValueWarning]}>
-                    {globalMetrics.acceptanceRate.toFixed(1)}%
-                  </Text>
-                </View>
-                <View style={styles.meterTrackOuter}>
-                  <View style={styles.meterTrack}>
-                    <View style={[styles.meterFill, styles.meterFillSuccess, { width: acceptanceWidth }]} />
-                  </View>
-                  <View style={[styles.meterThreshold, { left: '80%' }]} />
-                </View>
-                <View style={styles.meterLabels}>
-                  <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>{t('performance.minGold', 'Gold min. (80%)')}</Text>
-                  <Text style={styles.meterMinMaxText}>100%</Text>
-                </View>
-              </View>
-
-              <View style={styles.eliteMetricRow}>
-                <View style={styles.eliteMetricHeader}>
-                  <View>
-                    <Text style={styles.eliteMetricLabel}>{t('performance.cancellationRate', 'Cancellation Rate')}</Text>
-                    <Text style={styles.eliteMetricHint}>{t('performance.maxLimit', 'Maximum limit') + ': 15%'}</Text>
-                  </View>
-                  <Text style={[styles.eliteMetricValue, cancellationIsHigh ? styles.eliteMetricValueDanger : styles.eliteMetricValueCaution]}>
-                    {globalMetrics.cancellationRate.toFixed(1)}%
-                  </Text>
-                </View>
-                <View style={styles.meterTrackOuter}>
-                  <View style={styles.meterTrack}>
-                    <View style={[
-                      styles.meterFill,
-                      cancellationIsHigh ? styles.meterFillDanger : styles.meterFillCaution,
-                      { width: cancellationWidth },
-                    ]} />
-                  </View>
-                  <View style={[styles.meterThreshold, { left: '50%' }]} />
-                </View>
-                <View style={styles.meterLabels}>
-                  <Text style={styles.meterMinMaxText}>0%</Text>
-                  <Text style={styles.meterThresholdLabel}>{t('performance.maxLimitShort', 'Max limit (15%)')}</Text>
-                  <Text style={styles.meterMinMaxText}>30%</Text>
-                </View>
-              </View>
-            </View>
-
-            <TouchableOpacity style={styles.eliteFooterButton} activeOpacity={0.8}>
-              <Text style={styles.eliteFooterButtonText}>{t('performance.viewBenefits', 'View level benefits and rewards')}</Text>
-              <Icon name="arrow-forward-outline" size={14} color="#1C1C1E" />
-            </TouchableOpacity>
-          </View>
-
-          {/* Eficiencia de Manejo (Rebuild) */}
-          <Text style={styles.sectionTitle}>{t('performance.periodSummary', 'PERIOD SUMMARY')}</Text>
-          <View style={styles.periodSummaryCard}>
-            <View style={styles.periodSummaryItem}>
-              <Icon name="car-outline" size={19} color="#1C1C1E" />
-              <Text style={styles.periodSummaryValue}>{periodTripsCount}</Text>
-              <Text style={styles.periodSummaryLabel}>{t('performance.trips', 'Trips')}</Text>
-            </View>
-            <View style={styles.periodSummaryDivider} />
-            <View style={styles.periodSummaryItem}>
-              <Icon name="receipt-outline" size={19} color="#1C1C1E" />
-              <Text style={styles.periodSummaryValue}>{formatMXNAmount(periodAverageFare, locale)}</Text>
-              <Text style={styles.periodSummaryLabel}>{t('performance.average', 'Average')}</Text>
-            </View>
-            <View style={styles.periodSummaryDivider} />
-            <View style={styles.periodSummaryItem}>
-              <Icon name="speedometer-outline" size={19} color="#1C1C1E" />
-              <Text style={styles.periodSummaryValue}>
-                {globalMetrics.avgPerKm > 0 ? formatMXNAmount(globalMetrics.avgPerKm, locale) : '--'}
-              </Text>
-              <Text style={styles.periodSummaryLabel}>{t('performance.perKm', 'Per km')}</Text>
-            </View>
-          </View>
-          {false && <View style={styles.performanceCard}>
-            <View style={styles.perfHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.perfTitle}>{t('performance.operationDiagnostic', 'Operation Diagnostic')}</Text>
-                <Text style={styles.perfSubtitle}>{t('performance.operationDiagnosticSubtitle', 'Key data to optimize your routes and earnings')}</Text>
-              </View>
-              <View style={styles.perfBadge}>
-                <Text style={styles.perfBadgeText}>Activo</Text>
-              </View>
-            </View>
-
-            <View style={styles.perfMetricsRow}>
-              {/* Avg Per KM Card */}
-              <View style={styles.perfMetricBox}>
-                <View style={styles.perfIconRow}>
-                  <View style={styles.perfMiniIconBg}>
-                    <Icon name="speedometer-outline" size={16} color="#1C1C1E" />
-                  </View>
-                  <Text style={styles.perfLabel}>Ganancia / KM</Text>
-                </View>
-                <Text style={styles.perfValue}>${globalMetrics.avgPerKm.toFixed(2)}</Text>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressBar, { width: `${Math.min((globalMetrics.avgPerKm / 50) * 100, 100)}%` }]} />
-                </View>
-                <Text style={styles.progressHint}>
-                  {globalMetrics.avgPerKm >= 30 ? t('performance.excellentPerformance', 'Excellent performance!') : t('performance.optimalGoal', 'Optimal goal: $30/km')}
-                </Text>
-              </View>
-
-              {/* Multiplier Card */}
-              <View style={styles.perfMetricBox}>
-                <View style={styles.perfIconRow}>
-                  <View style={styles.perfMiniIconBg}>
-                    <Icon name="trending-up-outline" size={16} color="#1C1C1E" />
-                  </View>
-                  <Text style={styles.perfLabel}>Multiplicador</Text>
-                </View>
-                <View style={styles.multiplierValueRow}>
-                  <Text style={styles.perfValue}>×{multiplier.toFixed(2)}</Text>
-                  {multiplier > 1.0 && (
-                    <View style={styles.surgeBadge}>
-                      <Text style={styles.surgeBadgeText}>Dinámico</Text>
-                    </View>
-                  )}
-                </View>
-                <Text style={styles.multiplierHint}>
-                  {multiplier > 1.0 ? '⚡ Tarifa dinámica activa' : 'Tarifa regular base'}
-                </Text>
-              </View>
-            </View>
-          </View>}
-
-          {/* Gráfico de Viajes por Período */}
-          {false && (
-          <>
-          <Text style={styles.sectionTitle}>{chartTitle}</Text>
-          <View style={styles.tripsCard}>
-            <View style={styles.chartContainer}>
-              {chartStats.map((item, i) => {
-                const isSelected = (activeTab === 'week' || activeTab === 'day') 
-                  ? i === selectedDayIndex 
-                  : false;
-                
-                const maxVal = Math.max(...chartStats.map((d) => d.count), 1);
-                const barHeightPercentage = item.count > 0 ? Math.min((item.count / maxVal) * 100, 100) : 0;
-
-                return (
-                  <TouchableOpacity
-                    key={item.label}
-                    style={styles.barCol}
-                    onPress={() => {
-                      if (activeTab === 'week' || activeTab === 'day') {
-                        setSelectedDayIndex(i);
-                        const nextDate = new Date(currentDate);
-                        const diff = i - nextDate.getDay();
-                        nextDate.setDate(nextDate.getDate() + diff);
-                        
-                        if (nextDate <= new Date()) {
-                          setCurrentDate(nextDate);
-                          setActiveTab('day');
-                        }
-                      }
-                    }}
-                    activeOpacity={(activeTab === 'week' || activeTab === 'day') ? 0.7 : 1}
-                  >
-                    <Text style={[styles.barValue, isSelected && styles.barValueSelected]}>
-                      {item.count > 0 ? item.count : ''}
-                    </Text>
-                    <View style={styles.barTrack}>
-                      <View
-                        style={[
-                          styles.barFill,
-                          { height: `${barHeightPercentage}%` },
-                          isSelected 
-                            ? styles.barFillSelected 
-                            : ((activeTab === 'week' || activeTab === 'day') && i === today) 
-                              ? styles.barFillToday 
-                              : styles.barFillDefault,
-                        ]}
-                      />
-                    </View>
-                    <Text style={[
-                      styles.barLabel, 
-                      (activeTab === 'week' || activeTab === 'day') && i === today && styles.barLabelToday, 
-                      isSelected && styles.barLabelSelected
-                    ]}>
-                      {item.label.substring(0, 3)}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Detalle de viajes del período */}
-          <Text style={styles.sectionTitle}>DETALLE DE VIAJES DEL PERÍODO</Text>
-          </>
-          )}
-
-          <Text style={styles.sectionTitle}>{t('performance.tripDetails', 'TRIP DETAILS')}</Text>
-          {filteredData.length === 0 ? (
-            <View style={styles.emptyTripsBox}>
-              <Icon name="car-outline" size={32} color="#9CA3AF" />
-              <Text style={styles.emptyText}>
-                {t('performance.noCompletedTrips', 'No completed trips in this period.')}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.tripsListContainer}>
-              {filteredData.map((order) => (
-                <TripItem 
-                  key={order.id} 
-                  item={order} 
-                  onPress={() => setSelectedTrip(order)}
-                />
-              ))}
-            </View>
-          )}
-
-          <View style={{ height: 40 }} />
-        </ScrollView>
-      )}
-
-      {/* Modal para Ver Detalles de Viaje Histórico */}
-      <Modal visible={!!selectedTrip} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSelectedTrip(null)}>
-        {selectedTrip && (
-          <TripSummaryScreen 
-            order={selectedTrip} 
-            fareTotal={selectedTrip.fareTotal ?? 0}
-            distanceKm={selectedTrip.distance ?? 0}
-            durationMin={(selectedTrip as Order & { duration?: number; durationMin?: number }).durationMin ?? (selectedTrip as Order & { duration?: number }).duration ?? 0}
-            onContinue={() => setSelectedTrip(null)}
+      <FlatList
+        contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+        data={trips}
+        getItemLayout={(_, index) => ({
+          length: TRIP_ROW_HEIGHT,
+          offset: TRIP_ROW_HEIGHT * index,
+          index,
+        })}
+        initialNumToRender={10}
+        keyExtractor={item => item.id}
+        ListEmptyComponent={historyEmpty}
+        ListFooterComponent={listFooter}
+        ListHeaderComponent={listHeader}
+        maxToRenderPerBatch={10}
+        refreshControl={(
+          <RefreshControl
+            colors={[P.text]}
+            enabled={Boolean(ownerId)}
+            onRefresh={refresh}
+            refreshing={refreshing}
+            tintColor={P.text}
           />
         )}
+        removeClippedSubviews={Platform.OS === 'android'}
+        renderItem={renderTrip}
+        showsVerticalScrollIndicator={false}
+        windowSize={5}
+      />
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setIosDatePickerVisible(false)}
+        transparent
+        visible={iosDatePickerVisible}
+      >
+        <View
+          accessibilityViewIsModal
+          style={styles.dateModalBackdrop}
+          testID="performance-ios-date-modal"
+        >
+          <View pointerEvents="none" style={styles.dateModalScrim} />
+          <View style={[styles.dateModalCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+            <View style={styles.dateModalHeader}>
+              <Pressable
+                accessibilityLabel={t('performance.cancel', 'Cancel')}
+                accessibilityRole="button"
+                onPress={() => setIosDatePickerVisible(false)}
+                style={styles.modalAction}
+              >
+                <Text style={styles.modalActionText}>{t('performance.cancel', 'Cancel')}</Text>
+              </Pressable>
+              <Text style={styles.dateModalTitle}>{t('performance.selectDate', 'Select a date')}</Text>
+              <Pressable
+                accessibilityLabel={t('performance.done', 'Done')}
+                accessibilityRole="button"
+                onPress={() => {
+                  setIosDatePickerVisible(false);
+                  selectDate(iosDraftDate);
+                }}
+                style={styles.modalAction}
+              >
+                <Text style={[styles.modalActionText, styles.modalDoneText]}>{t('performance.done', 'Done')}</Text>
+              </Pressable>
+            </View>
+            <DateTimePicker
+              display="spinner"
+              locale={locale}
+              maximumDate={new Date()}
+              mode="date"
+              onChange={(_event, date) => {
+                if (date) setIosDraftDate(atLocalNoon(date));
+              }}
+              testID="performance-ios-datepicker"
+              value={iosDraftDate}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setSelectedTrip(null)}
+        presentationStyle="pageSheet"
+        visible={Boolean(selectedTrip)}
+      >
+        {selectedTrip ? (
+          <TripSummaryScreen
+            durationMin={(selectedTrip as PerformanceTrip & { durationMin?: number; duration?: number }).durationMin
+              ?? (selectedTrip as PerformanceTrip & { duration?: number }).duration
+              ?? null}
+            fareTotal={selectedFare}
+            financial={{ ...selectedTrip.financial, currency }}
+            onContinue={() => setSelectedTrip(null)}
+            order={selectedTrip}
+            quotedDistanceMeters={typeof selectedTrip.distance === 'number' && selectedTrip.distance > 0
+              ? kilometersToMeters(selectedTrip.distance)
+              : null}
+          />
+        ) : null}
       </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F7F8FA' },
+  screen: { flex: 1, backgroundColor: P.background },
   header: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 56,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-    backgroundColor: '#F7F8FA',
-  },
-  backBtn: {
-    width: 46,
-    height: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: '#EEF1F5',
-    shadowColor: '#071426',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.08,
-    shadowRadius: 18,
-    elevation: 4,
-  },
-  headerGhost: { width: 46, height: 46 },
-  headerTitle: { color: '#071426', fontSize: 21, fontWeight: '900', letterSpacing: 0 },
-  loadingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  loadingText: { color: C.textSecond, fontSize: 14 },
-  scroll: { paddingHorizontal: 20, paddingBottom: 24 },
-
-  // Tabs
-  tabsContainer: { marginTop: 8, marginBottom: 18 },
-  tabsWrapper: {
+    backgroundColor: P.background,
     flexDirection: 'row',
-    backgroundColor: '#EEF3F9',
+    minHeight: 64,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
+  },
+  headerButton: {
+    alignItems: 'center',
     borderRadius: 24,
-    padding: 5,
+    height: 48,
+    justifyContent: 'center',
+    width: 48,
+  },
+  headerTitle: {
+    color: P.text,
+    flex: 1,
+    fontSize: 21,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  horizontalSection: { marginHorizontal: 16 },
+  horizontalSectionNarrow: { marginHorizontal: 12 },
+  segmentedControl: {
+    backgroundColor: P.surfaceVariant,
+    borderColor: P.outlineVariant,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#FFFFFF',
-    shadowColor: '#B8C2D1',
-    shadowOffset: { width: 5, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    elevation: 2,
+    flexDirection: 'row',
+    marginTop: 8,
+    padding: 4,
   },
-  tabButton: {
+  segment: {
+    alignItems: 'center',
+    borderRadius: 14,
     flex: 1,
+    justifyContent: 'center',
     minHeight: 48,
+    paddingHorizontal: 6,
+  },
+  segmentSelected: {
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
+    borderWidth: 1,
+  },
+  segmentText: { color: P.textSecondary, fontSize: 14, fontWeight: '600' },
+  segmentTextSelected: { color: P.text, fontWeight: '700' },
+  dateNavigation: {
     alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 20,
-  },
-  tabButtonActive: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#61728A',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.14,
-    shadowRadius: 14,
-    elevation: 5,
-  },
-  tabText: { color: '#6B778C', fontSize: 14, fontWeight: '800' },
-  tabTextActive: { color: '#071426', fontWeight: '900' },
-
-  // Date Nav
-  dateNavRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 20,
+    marginBottom: 16,
+    marginTop: 12,
   },
-  dateNavBtn: {
-    width: 82,
-    height: 40,
-    flexDirection: 'row',
+  dateArrow: {
     alignItems: 'center',
+    borderRadius: 24,
+    height: 48,
     justifyContent: 'center',
-    gap: 2,
-    borderRadius: 20,
+    width: 48,
   },
-  dateNavSideText: { color: '#6B778C', fontSize: 13, fontWeight: '800', textTransform: 'capitalize' },
-  dateNavSideTextDisabled: { color: '#C7C7CC' },
-  dateCenterPill: {
+  dateButton: {
+    alignItems: 'center',
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
+    borderRadius: 16,
+    borderWidth: 1,
     flex: 1,
-    maxWidth: 176,
-    height: 44,
     flexDirection: 'row',
-    alignItems: 'center',
+    height: 48,
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FFFFFF',
+    marginHorizontal: 4,
+    paddingHorizontal: 10,
+  },
+  dateLabel: { color: P.text, fontSize: 14, fontWeight: '700', marginLeft: 8 },
+  disabled: { opacity: 0.45 },
+  pressed: { opacity: 0.65 },
+  heroCard: {
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#EEF1F5',
-    paddingHorizontal: 10,
-    shadowColor: '#071426',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 14,
-    elevation: 2,
-  },
-  dateNavCenterText: {
-    color: '#071426',
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '900',
-    textAlign: 'center',
-    textTransform: 'capitalize',
-  },
-
-  // Earnings Display
-  earningsDisplay: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 30,
-    paddingVertical: 14,
-    paddingHorizontal: 2,
-    position: 'relative',
-    width: '100%',
-  },
-  earningsHalo: {
-    position: 'absolute',
-    width: 210,
-    height: 110,
-    borderRadius: 60,
-    backgroundColor: '#F2F2F7',
-  },
-  earningsKicker: {
-    color: '#6B778C',
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    marginBottom: 4,
-  },
-  earningsAmount: {
-    color: '#071426',
-    fontSize: 48,
-    fontWeight: '900',
-    letterSpacing: 0,
-    textAlign: 'center',
-    width: '100%',
-    includeFontPadding: false,
-  },
-  earningsPeriodLabel: {
-    color: '#6B778C',
-    fontSize: 14,
-    fontWeight: '800',
-    marginTop: 12,
-    textAlign: 'center',
-    width: '100%',
-  },
-
-  sectionTitle: {
-    color: '#A2ABB8',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginTop: 16,
     marginBottom: 12,
-    marginLeft: 4,
+    paddingHorizontal: 20,
+    paddingVertical: 22,
   },
-
-  // Elite Card
-  eliteCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 24,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  eliteGlowBg: {
-    position: 'absolute',
-    top: -78,
-    right: -86,
-    width: 210,
-    height: 210,
-    borderRadius: 105,
-    backgroundColor: '#F2F2F7',
-  },
-  eliteGlowAccent: {
-    position: 'absolute',
-    bottom: -100,
-    left: -70,
-    width: 190,
-    height: 190,
-    borderRadius: 95,
-    backgroundColor: '#F2F2F7',
-  },
-  eliteHeader: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    marginBottom: 22,
-  },
-  eliteBadge: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    backgroundColor: '#FFF6D8',
-    paddingHorizontal: 12, 
-    paddingVertical: 7, 
-    borderRadius: 24, 
-    gap: 6, 
-    borderWidth: 1, 
-    borderColor: '#F5C04A' 
-  },
-  eliteBadgeText: { 
-    color: '#1C1C1E',
-    fontSize: 11, 
-    fontWeight: '800', 
-    letterSpacing: 0.6,
-  },
-  eliteTripsBadge: {
-    backgroundColor: '#F2F2F7',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-  },
-  eliteTripsText: { 
-    color: '#636366',
-    fontSize: 12, 
+  heroLabelRow: { alignItems: 'center', flexDirection: 'row' },
+  heroLabel: { color: P.textSecondary, fontSize: 14, fontWeight: '700', marginLeft: 8 },
+  heroAmount: {
+    color: P.text,
+    fontSize: 42,
+    fontVariant: ['tabular-nums'],
     fontWeight: '800',
-  },
-  eliteMetricsContainer: {
-    gap: 22,
-    marginBottom: 18,
-  },
-  eliteMetricRow: {
-    gap: 9,
-  },
-  eliteMetricHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  eliteMetricLabel: { 
-    color: '#1C1C1E',
-    fontSize: 13, 
-    fontWeight: '800',
-  },
-  eliteMetricHint: {
-    color: '#8E8E93',
-    fontSize: 10,
-    fontWeight: '800',
-    marginTop: 3,
-  },
-  eliteMetricValue: { 
-    color: '#1C1C1E',
-    fontSize: 26, 
-    fontWeight: '900',
-    letterSpacing: 0,
-  },
-  eliteMetricValueWarning: {
-    color: '#C28400',
-  },
-  eliteMetricValueDanger: {
-    color: '#FF3B30',
-  },
-  eliteMetricValueCaution: {
-    color: '#C28400',
-  },
-  meterTrackOuter: {
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  meterTrack: {
-    height: 10,
-    backgroundColor: '#E5E5EA',
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  meterFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  meterFillSuccess: {
-    backgroundColor: '#1C1C1E',
-  },
-  meterFillDanger: {
-    backgroundColor: '#FF3B30',
-  },
-  meterFillCaution: {
-    backgroundColor: '#C28400',
-  },
-  meterThreshold: {
-    position: 'absolute',
-    top: -3,
-    bottom: -3,
-    width: 3,
-    borderRadius: 3,
-    backgroundColor: '#8E8E93',
-  },
-  meterLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  meterMinMaxText: {
-    color: '#8E8E93',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  meterThresholdLabel: {
-    color: '#636366',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  eliteFooterButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: 48,
-    paddingTop: 15,
-    borderTopWidth: 1,
-    borderTopColor: '#E5E5EA',
+    letterSpacing: -1.1,
     marginTop: 8,
   },
-  eliteFooterButtonText: {
-    color: '#1C1C1E',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-
-  // Efficiency Row
-  efficiencyRow: { flexDirection: 'row', gap: 16, marginBottom: 24 },
-  efficiencyCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 20,
+  heroAmountNarrow: { fontSize: 36 },
+  heroCaption: { color: P.textSecondary, fontSize: 12, marginTop: 6 },
+  partialNotice: {
     alignItems: 'flex-start',
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-  },
-  efficiencyIconBg: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#F8FAFC', alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
-  efficiencyVal: { color: '#0F172A', fontSize: 26, fontWeight: '900', marginBottom: 4, letterSpacing: -0.5 },
-  efficiencyLabel: { color: '#64748B', fontSize: 13, fontWeight: '600' },
-
-  // Info Cards Row
-  infoCardsRow: { flexDirection: 'row', gap: 16, marginBottom: 24 },
-  infoCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 20,
-    alignItems: 'center',
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-  },
-  infoCardVal: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginTop: 12, marginBottom: 4, letterSpacing: -0.5 },
-  infoCardLabel: { color: '#64748B', fontSize: 13, fontWeight: '600' },
-
-  periodSummaryCard: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 24,
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 2,
-  },
-  periodSummaryItem: {
-    flex: 1,
-    alignItems: 'flex-start',
-    gap: 6,
-    minWidth: 0,
-  },
-  periodSummaryValue: {
-    color: '#1C1C1E',
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  periodSummaryLabel: {
-    color: '#8E8E93',
-    fontSize: 10,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  periodSummaryDivider: {
-    width: 1,
-    backgroundColor: '#E5E5EA',
-    marginHorizontal: 14,
-  },
-
-  // Trips Vertical Bar Chart
-  tripsCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 24,
-    marginBottom: 24,
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-  },
-  chartContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    height: 180,
-    paddingTop: 10,
-  },
-  barCol: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  barValue: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#94A3B8',
-    marginBottom: 6,
-    height: 16,
-  },
-  barValueSelected: {
-    color: '#0F172A',
-  },
-  barTrack: {
-    width: '100%',
-    maxWidth: 28,
-    height: 120,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 8,
-    justifyContent: 'flex-end',
-    overflow: 'hidden',
-  },
-  barFill: {
-    width: '100%',
-    borderRadius: 8,
-    minHeight: 4,
-  },
-  barFillDefault: { backgroundColor: '#CBD5E1' },
-  barFillToday: { backgroundColor: '#0F172A' },
-  barFillSelected: { backgroundColor: '#1C1C1E' },
-  barLabel: {
-    marginTop: 10,
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#94A3B8',
-    textTransform: 'capitalize',
-  },
-  barLabelToday: {
-    color: '#0F172A',
-    fontWeight: '900',
-  },
-  barLabelSelected: {
-    color: '#1C1C1E',
-    fontWeight: '900',
-  },
-
-  // Trip List Styles (from EarningsHistoryScreen)
-  tripsListContainer: { gap: 14 },
-  tripCard: {
-    backgroundColor: C.bgCard,
-    padding: 18,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: C.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 },
-  cardDate: { color: C.textSecond, fontSize: 12, fontWeight: '600', marginBottom: 4 },
-  cardFare: { color: C.textPrimary, fontSize: 18, fontWeight: '900', textAlign: 'right' },
-  cardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: C.border,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EAF8EF',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    gap: 6,
-  },
-  cardStatus: { color: C.success, fontSize: 11, fontWeight: '700' },
-  cardId: { color: C.bgCardLight, fontSize: 10, fontWeight: '600' },
-  ratingRow: { flexDirection: 'row', gap: 2, alignItems: 'center' },
-  routeTimeline: { marginTop: 8, gap: 4 },
-  routeNode: { flexDirection: 'row', alignItems: 'center', paddingRight: 8 },
-  originDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#10B981', marginRight: 10 },
-  routeConnectorLine: { width: 2, height: 10, backgroundColor: '#E5E5EA', marginLeft: 3, marginVertical: -2 },
-  destSquare: { width: 8, height: 8, backgroundColor: '#EF4444', marginRight: 10 },
-  routeText: { color: C.textPrimary, fontSize: 13, fontWeight: '600', flex: 1, lineHeight: 18 },
-
-  emptyTripsBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 32,
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: 1,
-    borderColor: C.border,
-  },
-  emptyText: { textAlign: 'center', color: C.textSecond, fontSize: 14, fontWeight: '500' },
-  passengerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-    marginBottom: 2,
-  },
-  passengerName: {
-    color: '#4B5563',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  // Premium Efficiency Card Styles
-  performanceCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    marginBottom: 24,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-  },
-  perfHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 20,
-  },
-  perfTitle: {
-    color: '#1C1C1E',
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: -0.3,
-  },
-  perfSubtitle: {
-    color: '#636366',
-    fontSize: 12,
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  perfBadge: {
-    backgroundColor: '#EAF8EF',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#BFE8CC',
-  },
-  perfBadgeText: {
-    color: '#168A42',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  perfMetricsRow: {
-    flexDirection: 'row',
-    gap: 16,
-  },
-  perfMetricBox: {
-    flex: 1,
-    backgroundColor: '#F9F9F9',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-  },
-  perfIconRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  perfMiniIconBg: {
-    width: 28,
-    height: 28,
+    backgroundColor: P.warningContainer,
+    borderColor: P.outlineVariant,
     borderRadius: 14,
-    backgroundColor: '#F2F2F7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  perfLabel: {
-    color: '#636366',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  perfValue: {
-    color: '#1C1C1E',
-    fontSize: 22,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-  },
-  progressTrack: {
-    height: 6,
-    backgroundColor: '#E5E5EA',
-    borderRadius: 3,
-    marginTop: 12,
-    overflow: 'hidden',
-  },
-  progressBar: {
-    height: '100%',
-    backgroundColor: '#1C1C1E',
-    borderRadius: 3,
-  },
-  progressHint: {
-    color: '#636366',
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 6,
-  },
-  multiplierValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  surgeBadge: {
-    backgroundColor: '#FFF6D8',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  surgeBadgeText: {
-    color: '#8A6200',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  multiplierHint: {
-    color: '#636366',
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 18,
-  },
-  perfSeparator: {
-    height: 1,
-    backgroundColor: '#F1F5F9',
-    marginVertical: 20,
-  },
-  recommendationBox: {
-    flexDirection: 'row',
-    backgroundColor: '#EFF6FF',
-    borderRadius: 16,
-    padding: 16,
-    gap: 12,
     borderWidth: 1,
-    borderColor: '#DBEAFE',
+    flexDirection: 'row',
+    marginBottom: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-  recIconWrap: {
-    width: 36,
-    height: 36,
+  partialText: { color: P.text, flex: 1, fontSize: 13, lineHeight: 18, marginLeft: 9 },
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  metricCard: {
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
     borderRadius: 18,
-    backgroundColor: '#DBEAFE',
+    borderWidth: 1,
+    marginBottom: 10,
+    minHeight: 132,
+    padding: 14,
+    width: '48.4%',
+  },
+  metricHeading: { alignItems: 'center', flexDirection: 'row', minHeight: 36 },
+  metricLabel: { color: P.textSecondary, flex: 1, fontSize: 12, fontWeight: '600', marginLeft: 7 },
+  metricValue: { color: P.text, fontSize: 23, fontVariant: ['tabular-nums'], fontWeight: '800', marginTop: 4 },
+  metricValueNarrow: { fontSize: 20 },
+  metricCaption: { color: P.textSecondary, fontSize: 11, lineHeight: 15, marginTop: 5 },
+  historyHeadingRow: {
     alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    marginTop: 16,
+  },
+  sectionTitle: { color: P.text, fontSize: 18, fontWeight: '700' },
+  sectionCaption: { color: P.textSecondary, fontSize: 12, marginTop: 3 },
+  tripRow: {
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
+    borderRadius: 18,
+    borderWidth: 1,
+    flexDirection: 'row',
+    height: TRIP_ROW_HEIGHT - 10,
+    marginBottom: 10,
+    marginHorizontal: 16,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+  },
+  tripRowPressed: { backgroundColor: P.surfaceVariant },
+  tripMain: { flex: 1, justifyContent: 'center', minWidth: 0 },
+  tripDate: { color: P.textSecondary, fontSize: 11, fontWeight: '600', marginBottom: 8 },
+  routeLine: { alignItems: 'center', flexDirection: 'row', marginBottom: 5 },
+  routeText: { color: P.text, flex: 1, fontSize: 13, marginLeft: 7 },
+  tripAside: { alignItems: 'flex-end', justifyContent: 'center', marginLeft: 8, width: 92 },
+  tripAmount: { color: P.text, fontSize: 16, fontVariant: ['tabular-nums'], fontWeight: '800', maxWidth: 92 },
+  tripAmountMissing: { color: P.textSecondary },
+  tripPending: { color: P.warning, fontSize: 10, lineHeight: 13, marginBottom: 3, marginTop: 3, textAlign: 'right' },
+  stateCard: {
+    alignItems: 'center',
+    backgroundColor: P.surface,
+    borderColor: P.outlineVariant,
+    borderRadius: 18,
+    borderWidth: 1,
+    marginBottom: 12,
+    padding: 20,
+  },
+  stateCardCompact: { flexDirection: 'row', padding: 14 },
+  stateCopy: { alignItems: 'center', flex: 1, marginHorizontal: 10 },
+  stateTitle: { color: P.text, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  stateMessage: { color: P.textSecondary, fontSize: 12, lineHeight: 17, marginTop: 4, textAlign: 'center' },
+  emptyState: { marginHorizontal: 16, minHeight: 150, justifyContent: 'center' },
+  sessionState: { minHeight: 150, justifyContent: 'center' },
+  retryButton: {
+    alignItems: 'center',
+    borderColor: P.outline,
+    borderRadius: 14,
+    borderWidth: 1,
     justifyContent: 'center',
+    marginTop: 12,
+    minHeight: 48,
+    minWidth: 92,
+    paddingHorizontal: 14,
   },
-  recTitle: {
-    color: '#1E40AF',
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 4,
+  retryText: { color: P.text, fontSize: 13, fontWeight: '700' },
+  loadMoreButton: {
+    alignItems: 'center',
+    alignSelf: 'center',
+    borderColor: P.outline,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginBottom: 12,
+    marginTop: 6,
+    minHeight: 48,
+    paddingHorizontal: 20,
   },
-  recText: {
-    color: '#3B82F6',
-    fontSize: 13,
-    fontWeight: '500',
-    lineHeight: 18,
+  loadMoreText: { color: P.text, fontSize: 14, fontWeight: '700', marginLeft: 7 },
+  paginationLoading: { alignItems: 'center', minHeight: 72, paddingVertical: 12 },
+  paginationStatus: { color: P.textSecondary, fontSize: 12, marginTop: 7 },
+  listEndSpace: { height: 16 },
+  historySkeleton: { paddingTop: 0 },
+  skeletonBlock: { backgroundColor: P.skeleton, borderRadius: 8 },
+  skeletonHeroLabel: { height: 16, width: '36%' },
+  skeletonHeroAmount: { height: 42, marginTop: 14, width: '68%' },
+  skeletonHeroCaption: { height: 12, marginTop: 12, width: '48%' },
+  skeletonMetricLabel: { height: 12, marginTop: 4, width: '68%' },
+  skeletonMetricValue: { height: 24, marginTop: 19, width: '75%' },
+  skeletonMetricCaption: { height: 10, marginTop: 12, width: '58%' },
+  skeletonTripDate: { height: 10, marginBottom: 14, width: '34%' },
+  skeletonTripRoute: { height: 12, marginBottom: 10, width: '88%' },
+  skeletonTripRouteShort: { height: 12, width: '70%' },
+  skeletonTripAmount: { height: 18, marginLeft: 12, marginTop: 20, width: 64 },
+  dateModalBackdrop: { flex: 1, justifyContent: 'flex-end' },
+  dateModalScrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: P.text,
+    opacity: 0.28,
   },
+  dateModalCard: {
+    backgroundColor: P.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+  },
+  dateModalHeader: { alignItems: 'center', flexDirection: 'row', minHeight: 52 },
+  dateModalTitle: { color: P.text, flex: 1, fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  modalAction: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 64 },
+  modalActionText: { color: P.textSecondary, fontSize: 14, fontWeight: '600' },
+  modalDoneText: { color: P.text },
 });

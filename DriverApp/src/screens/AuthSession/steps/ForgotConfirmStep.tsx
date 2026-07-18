@@ -55,7 +55,13 @@ export function ForgotConfirmStep({
         onPress={onConfirmReset}
         disabled={loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.changePassword', 'Change password')}</Text>}
+        {loading ? (
+          <ActivityIndicator color="#FFF" />
+        ) : (
+          <Text style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+            {t('auth.changePassword', 'Change password')}
+          </Text>
+        )}
       </TouchableOpacity>
     </>
   );

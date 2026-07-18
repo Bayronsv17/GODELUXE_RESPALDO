@@ -6,6 +6,7 @@ const criticalKeys = [
   'drawer.wallet',
   'drawer.performance',
   'drawer.profile',
+  'drawer.guide',
   'drawer.experience',
   'wallet.title',
   'wallet.trips',
@@ -15,11 +16,19 @@ const criticalKeys = [
   'wallet.netEarnings',
   'performance.title',
   'performance.daily',
-  'performance.periodEarnings',
-  'performance.acceptanceRate',
+  'performance.netEarnings',
+  'performance.averageNet',
+  'performance.netPerKm',
+  'performance.rating',
+  'performance.partialCoverage',
+  'performance.addressUnavailable',
   'profile.title',
   'profile.verified',
+  'profile.underReview',
+  'profile.needsAttention',
   'profile.personalInfo',
+  'profile.documentProgress',
+  'profile.contactSupport',
   'chat.supportTitle',
   'chat.noMessages',
   'chat.typeMessage',
@@ -27,7 +36,19 @@ const criticalKeys = [
   'summary.completed',
   'summary.yourEarnings',
   'summary.baseFare',
+  'summary.platformFee',
+  'summary.platformFeeDue',
+  'summary.netEarnings',
+  'summary.netAfterFee',
+  'summary.cashCollected',
+  'summary.paidByCard',
+  'summary.paidInCash',
+  'summary.pendingReconciliation',
   'summary.passengerRating',
+  'onboarding.approval.titleFallback',
+  'onboarding.trips.title',
+  'onboarding.earnings.title',
+  'onboarding.safety.title',
 ];
 
 describe('driver i18n', () => {
@@ -59,7 +80,7 @@ describe('driver i18n', () => {
   });
 
   it('keeps English and Spanish resource trees aligned for screen namespaces', () => {
-    const namespaces = ['drawer', 'wallet', 'performance', 'profile', 'chat', 'inbox', 'summary'];
+    const namespaces = ['drawer', 'wallet', 'performance', 'profile', 'chat', 'inbox', 'summary', 'onboarding'];
     const enBundle = i18n.getResourceBundle('en', 'translation');
     const esBundle = i18n.getResourceBundle('es', 'translation');
 

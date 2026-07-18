@@ -6,21 +6,32 @@ import { useTranslation } from 'react-i18next';
 import { syncLanguageWithDevice } from '../i18n';
 import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 import { LAST_LOCATION_KEY } from './useDriverLocation';
-import { ONBOARDING_DONE_KEY } from '../screens/OnboardingScreen';
-import { createDriverCar, listUserCars, updateDriverCar } from '../services/amplifyDataService';
+import { hasCompletedDriverOnboarding } from '../services/onboardingService';
+import { updateDriverCar } from '../services/amplifyDataService';
 import { closeSession, deleteCurrentUserAccount, restoreCurrentSession } from '../services/authService';
 import {
+  clearLocalDriverSession,
+  heartbeatDriverSession,
+  isDriverSessionReplaced,
+  releaseDriverSession,
+  updateActiveSessionFcmToken,
+  validateDriverSession,
+} from '../services/driverSessionService';
+import {
   clearProviderFcmToken,
+  fetchProviderFcmToken,
   fetchFullProviderAccount,
   subscribeToProviderStatus,
-  updateProviderFcmToken,
   updateProviderMultiplier,
 } from '../services/providerOnboardingService';
 import {
-  initializePushNotifications,
+  getPushDiagnostics,
+  initializePushNotificationsDetailed,
   registerForegroundMessageHandler,
+  registerNotificationOpenedHandler,
   registerTokenRefreshListener,
   revokeFCMToken,
+  setPushDriverService,
 } from '../services/pushNotificationService';
 import { useAuthStore } from '../store/useAuthStore';
 import { useChatStore } from '../store/useChatStore';
@@ -28,7 +39,9 @@ import { useDriverStore } from '../store/useDriverStore';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import { restoreDailyEarnings, useOrderStore } from '../store/useOrderStore';
 import { DriverAccount } from '../types';
+import { ensureDriverCar } from '../services/driverVehicleService';
 import { getSecureData, removeSecureData, saveSecureData } from '../utils/secureStorage';
+import { sanitizeDiagnostics } from '../utils/secureDiagnostics';
 import { prewarmDrawerStats } from './useDrawerStats';
 
 const rnBiometrics = new ReactNativeBiometrics();
@@ -36,6 +49,17 @@ const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
 const STARTUP_HYDRATION_TIMEOUT_MS = 10000;
 const ENABLE_BIOMETRICS_LOCK = false;
+const DRIVER_SESSION_HEARTBEAT_MS = 45000;
+
+const logPushBootstrap = (message: string, meta?: Record<string, unknown>) => {
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) return;
+  console.info('[push][bootstrap]', sanitizeDiagnostics(meta ? { message, ...meta } : message));
+};
+
+const warnPushBootstrap = (message: string, meta?: Record<string, unknown>) => {
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) return;
+  console.warn('[push][bootstrap]', sanitizeDiagnostics(meta ? { message, ...meta } : message));
+};
 
 export interface AppAlertConfig {
   title: string;
@@ -70,6 +94,39 @@ export function useDriverBootstrap() {
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(false);
 
+  const provisionApprovedDriverCar = useCallback(async (userId: string, account: DriverAccount) => {
+    if (account.status !== 'APPROVED') return null;
+
+    try {
+      const car = await ensureDriverCar({
+        userId,
+        vehicleTier: account.vehicleTier,
+      });
+      setCar(car);
+      void prewarmDrawerStats(userId, car.id);
+      return car;
+    } catch {
+      // The foreground retry below will try again without forcing the driver
+      // to toggle availability or recreate the account.
+      return null;
+    }
+  }, [setCar]);
+
+  const deactivateAssignedCar = useCallback(async (userId: string) => {
+    const currentCar = useDriverStore.getState().car;
+    if (!currentCar || currentCar.userId !== userId || !currentCar.isActive) return;
+
+    try {
+      const updated = await updateDriverCar(
+        { id: currentCar.id, isActive: false },
+        { allowOfflineQueue: false },
+      );
+      setCar(updated);
+    } catch {
+      // Keep the persistent vehicle record untouched if the network is down.
+    }
+  }, [setCar]);
+
   const hydrateDriverData = useCallback(async (session: NonNullable<typeof authUser>) => {
     let account: DriverAccount | null = null;
     const raw = await withTimeout(
@@ -98,30 +155,8 @@ export function useDriverBootstrap() {
     }
 
     if (account) {
+      await provisionApprovedDriverCar(session.userId, account);
       setDriverAccount(account);
-      const cars = await withTimeout(listUserCars(session.userId), STARTUP_HYDRATION_TIMEOUT_MS).catch(() => []);
-      const existingCar = cars?.[0];
-      if (existingCar) {
-        const normalizedCarType = normalizeServiceType(existingCar.type) ?? account.vehicleTier;
-        const nextCar = { ...existingCar, type: account.vehicleTier, isActive: false };
-        setCar(nextCar);
-        if (existingCar.isActive || normalizedCarType !== account.vehicleTier) {
-          void updateDriverCar(
-            { id: existingCar.id, isActive: false, type: account.vehicleTier },
-            { allowOfflineQueue: false },
-          ).catch(() => undefined);
-        }
-        void prewarmDrawerStats(session.userId, existingCar.id);
-      } else {
-        const newCar = await createDriverCar({
-          userId: session.userId,
-          type: account.vehicleTier,
-          isActive: false,
-          latitude: 0,
-          longitude: 0,
-        }).catch(() => null);
-        if (newCar) setCar(newCar);
-      }
     }
 
     setIsUnlocked(true);
@@ -139,9 +174,9 @@ export function useDriverBootstrap() {
       // Last known location is a convenience cache only.
     }
 
-    const onboardingDone = await AsyncStorage.getItem(ONBOARDING_DONE_KEY).catch(() => null);
-    if (!onboardingDone) setShowOnboarding(true);
-  }, [setCar, setDriverAccount, setIsUnlocked, setLastLocation, setTotalEarnings]);
+    const onboardingDone = await hasCompletedDriverOnboarding(session.userId).catch(() => false);
+    setShowOnboarding(!onboardingDone);
+  }, [provisionApprovedDriverCar, setDriverAccount, setIsUnlocked, setLastLocation, setTotalEarnings]);
 
   useEffect(() => {
     syncLanguageWithDevice();
@@ -161,8 +196,24 @@ export function useDriverBootstrap() {
           setIsUnlocked(true);
           return;
         }
+        try {
+          await validateDriverSession();
+        } catch (error) {
+          if (!isDriverSessionReplaced(error)) {
+            // Keep the Cognito session while the device is temporarily
+            // offline or the session service is unavailable.
+            setAuthUser(session);
+            await withTimeout(hydrateDriverData(session), STARTUP_HYDRATION_TIMEOUT_MS);
+            return;
+          }
+          await closeSession().catch(() => undefined);
+          await clearLocalDriverSession().catch(() => undefined);
+          setAuthUser(null);
+          setIsUnlocked(true);
+          return;
+        }
         setAuthUser(session);
-        await hydrateDriverData(session);
+        await withTimeout(hydrateDriverData(session), STARTUP_HYDRATION_TIMEOUT_MS);
       } catch {
         setAuthUser(null);
         setIsUnlocked(true);
@@ -176,7 +227,46 @@ export function useDriverBootstrap() {
   }, [hydrateDriverData, setAuthUser, setIsUnlocked]);
 
   useEffect(() => {
-    if (!authUser?.userId || !driverAccount || driverAccount.status === 'APPROVED') return;
+    if (!authUser?.userId) return;
+
+    let stopped = false;
+    const endInvalidSession = async () => {
+      if (stopped) return;
+      await closeSession().catch(() => undefined);
+      await clearLocalDriverSession().catch(() => undefined);
+      resetOrderState();
+      useChatStore.getState().clearAll();
+      setDriverAccount(null);
+      setCar(null);
+      setAuthUser(null);
+      setIsUnlocked(true);
+    };
+
+    const beat = () => {
+      heartbeatDriverSession().catch((error) => {
+        // Only a session replaced by a newer device signs this driver out.
+        // Network outages and transient backend errors must not do so.
+        if (isDriverSessionReplaced(error)) {
+          void endInvalidSession();
+        }
+      });
+    };
+
+    beat();
+    const interval = setInterval(beat, DRIVER_SESSION_HEARTBEAT_MS);
+    const appStateSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') beat();
+    });
+
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      appStateSub.remove();
+    };
+  }, [authUser?.userId, resetOrderState, setAuthUser, setCar, setDriverAccount, setIsUnlocked]);
+
+  useEffect(() => {
+    if (!authUser?.userId || !driverAccount) return;
 
     const unsubscribe = subscribeToProviderStatus(authUser.userId, async (newStatus) => {
       if (newStatus === driverAccount.status) return;
@@ -188,36 +278,93 @@ export function useDriverBootstrap() {
         void updateProviderMultiplier(authUser.userId, tierInfo.multiplier).catch(() => undefined);
         fullAccount.earningsMultiplier = tierInfo.multiplier;
       }
+
+      if (fullAccount.status === 'APPROVED') {
+        await provisionApprovedDriverCar(authUser.userId, fullAccount);
+      } else {
+        await deactivateAssignedCar(authUser.userId);
+      }
+
       setDriverAccount(fullAccount);
       await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(fullAccount));
     });
 
     return () => unsubscribe();
-  }, [authUser?.email, authUser?.userId, driverAccount, setDriverAccount]);
+  }, [authUser?.email, authUser?.userId, deactivateAssignedCar, driverAccount, provisionApprovedDriverCar, setDriverAccount]);
+
+  useEffect(() => {
+    if (!authUser?.userId || driverAccount?.status !== 'APPROVED') return;
+
+    const retryProvisioning = () => {
+      void provisionApprovedDriverCar(authUser.userId, driverAccount);
+    };
+
+    retryProvisioning();
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') retryProvisioning();
+    });
+
+    return () => appStateSubscription.remove();
+  }, [authUser?.userId, driverAccount, provisionApprovedDriverCar]);
 
   useEffect(() => {
     if (!authUser?.userId || !driverAccount) return;
     if (driverAccount.status !== 'APPROVED') {
+      void setPushDriverService(null);
       void clearProviderFcmToken(authUser.userId);
       return;
     }
 
+    void setPushDriverService(driverAccount.vehicleTier);
     const unsubForeground = registerForegroundMessageHandler();
+    const unsubNotificationOpened = registerNotificationOpenedHandler();
     const unsubRefresh = registerTokenRefreshListener((newToken) => {
-      if (authUser?.userId) void updateProviderFcmToken(authUser.userId, newToken);
+      if (!authUser?.userId) return;
+      void updateActiveSessionFcmToken(newToken).then(() => {
+        logPushBootstrap('Refreshed FCM token confirmed by session backend', {
+          userId: authUser.userId,
+        });
+      }).catch((error) => {
+        warnPushBootstrap('Refreshed FCM token was not confirmed by session backend', {
+          userId: authUser.userId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     });
 
-    void initializePushNotifications()
-      .then((token) => {
-        if (token && authUser?.userId) void updateProviderFcmToken(authUser.userId, token);
+    void fetchProviderFcmToken(authUser.userId)
+      .then((providerToken) => initializePushNotificationsDetailed(providerToken))
+      .then(async (result) => {
+        logPushBootstrap('Push diagnostics after initialization', {
+          userId: authUser.userId,
+          success: result.success,
+          reason: result.reason,
+          diagnostics: result.diagnostics,
+        });
+
+        if (!result.token) return;
+
+        await updateActiveSessionFcmToken(result.token);
+        const providerToken = await fetchProviderFcmToken(authUser.userId);
+        const diagnostics = await getPushDiagnostics(providerToken);
+        logPushBootstrap('Push diagnostics after Provider token update', {
+          userId: authUser.userId,
+          diagnostics,
+        });
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        warnPushBootstrap('Push initialization chain failed', {
+          userId: authUser.userId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
 
     return () => {
       unsubForeground();
+      unsubNotificationOpened();
       unsubRefresh();
     };
-  }, [authUser?.userId, driverAccount?.status]);
+  }, [authUser?.userId, driverAccount]);
 
   useEffect(() => {
     if (!authUser || driverAccount) return;
@@ -251,6 +398,7 @@ export function useDriverBootstrap() {
       isDestructive: true,
       onConfirm: async () => {
         try {
+          await releaseDriverSession();
           await closeSession();
         } catch {
           // Closing a stale session should still clear local state.
@@ -258,9 +406,9 @@ export function useDriverBootstrap() {
         resetOrderState();
         useChatStore.getState().clearAll();
         if (authUser?.userId) {
-          await clearProviderFcmToken(authUser.userId);
           await removeSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
         }
+        await clearLocalDriverSession();
         await revokeFCMToken();
         setDriverAccount(null);
         setAuthUser(null);
@@ -287,10 +435,12 @@ export function useDriverBootstrap() {
       isDestructive: true,
       onConfirm: async () => {
         try {
+          await releaseDriverSession().catch(() => undefined);
           await deleteCurrentUserAccount();
           resetOrderState();
           useChatStore.getState().clearAll();
           if (authUser?.userId) await removeSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`);
+          await clearLocalDriverSession();
           setDriverAccount(null);
           setAuthUser(null);
           setIsUnlocked(true);
@@ -341,6 +491,7 @@ export function useDriverBootstrap() {
       const updated = await fetchFullProviderAccount(authUser.userId, authUser.email);
       if (!updated) return;
       if (updated.status === 'APPROVED') {
+        await provisionApprovedDriverCar(authUser.userId, updated);
         setDriverAccount(updated);
         await saveSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`, JSON.stringify(updated));
         setAlertConfig({
@@ -362,7 +513,7 @@ export function useDriverBootstrap() {
         confirmText: t('app.accept', 'OK'),
       });
     }
-  }, [authUser, setDriverAccount, t]);
+  }, [authUser, provisionApprovedDriverCar, setDriverAccount, t]);
 
   return {
     activeOrder,

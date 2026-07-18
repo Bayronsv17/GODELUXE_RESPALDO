@@ -48,6 +48,10 @@ type Provider @model @auth(rules: [{allow: public}, {allow: private, provider: u
   totalEarningsCents: Int
   lastPayoutAt: AWSDateTime
   fcmToken: String
+  activeSessionId: String
+  activeSessionStartedAt: AWSDateTime
+  activeSessionLastSeenAt: AWSDateTime
+  activeSessionExpiresAt: AWSDateTime
   userId: ID! @index(name: "byUserId", queryField: "providersByUserId")
   statusIndex: String @index(name: "byStatus", queryField: "providersByStatus")
   user: User @belongsTo(fields: ["userId"])
@@ -187,6 +191,19 @@ type Order @model @auth(rules: [{allow: public}, {allow: private, provider: user
   paymentIntentId: String
   paymentStatus: String
   tipAmount: Float
+}
+
+type DriverOrderDecline
+  @model
+  @auth(rules: [
+    {allow: owner, ownerField: "driverUserId", identityClaim: "sub", operations: [create, read]},
+    {allow: private, provider: iam}
+  ]) {
+  id: ID!
+  orderId: ID!
+  driverUserId: ID!
+  declinedAt: AWSDateTime!
+  ttl: AWSTimestamp!
 }
 
 type Message @model @auth(rules: [{allow: public}, {allow: private, provider: userPools}]) {

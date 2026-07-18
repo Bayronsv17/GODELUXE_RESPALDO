@@ -1,4 +1,4 @@
-import { uploadData } from 'aws-amplify/storage';
+import { downloadData, uploadData } from 'aws-amplify/storage';
 import { Image as ImageCompressor } from 'react-native-compressor';
 import { AuthSessionUser } from '../types/auth';
 import { DriverAccount, DriverDocumentKey } from '../types/driver';
@@ -10,14 +10,9 @@ const DOCUMENT_FIELDS: DriverDocumentKey[] = [
   'circulationCardPhotoUri',
 ];
 
-const LOCAL_ASSET_URI_REGEX = /^(file:\/\/|content:\/\/|ph:\/\/)/;
-
-const MIME_BY_EXTENSION: Record<string, string> = {
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  png: 'image/png',
-  pdf: 'application/pdf',
-};
+const STORAGE_PATH_PREFIX = 'public';
+const JPEG_CONTENT_TYPE = 'image/jpeg';
+const JPEG_HEADER_LENGTH = 3;
 
 const mapFieldToPrefix = (field: DriverDocumentKey): string => {
   switch (field) {
@@ -32,139 +27,203 @@ const mapFieldToPrefix = (field: DriverDocumentKey): string => {
 const isLocalAssetUri = (value: string) => {
   const clean = value.trim();
   if (!clean) return false;
-  if (clean.startsWith('http://') || clean.startsWith('https://')) return false;
-  return true;
+  return !clean.startsWith('http://') && !clean.startsWith('https://');
 };
 
-const hasStorageConfigured = () => {
-  return true;
-};
+const isStoredKeyReference = (value: string, userId: string) =>
+  value.includes(`providers/${userId}/`);
 
-const getExtensionFromUri = (uri: string) => {
-  const parts = uri.split('.');
-  return parts.length > 1 ? parts[parts.length - 1].toLowerCase() : 'jpg';
-};
+const base64ToUint8Array = (value: string): Uint8Array => {
+  const base64 = value
+    .replace(/^data:[^;]+;base64,/, '')
+    .replace(/\s/g, '');
 
-const isStoredKeyReference = (value: string, userId: string) => {
-  return value.includes(`providers/${userId}/`);
-};
+  if (!base64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length % 4 === 1) {
+    throw new Error('Datos de imagen no válidos.');
+  }
 
-const base64ToUint8Array = (base64: string): Uint8Array => {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   const lookup = new Uint8Array(256);
-  for (let i = 0; i < chars.length; i++) {
-    lookup[chars.charCodeAt(i)] = i;
+  for (let index = 0; index < alphabet.length; index += 1) {
+    lookup[alphabet.charCodeAt(index)] = index;
   }
-  let bufferLength = base64.length * 0.75;
-  if (base64[base64.length - 1] === '=') {
-    bufferLength--;
-    if (base64[base64.length - 2] === '=') {
-      bufferLength--;
+
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  const bytes = new Uint8Array((base64.length * 3) / 4 - padding);
+  let byteIndex = 0;
+
+  for (let index = 0; index < base64.length; index += 4) {
+    const first = lookup[base64.charCodeAt(index)];
+    const second = lookup[base64.charCodeAt(index + 1)];
+    const third = lookup[base64.charCodeAt(index + 2)] || 0;
+    const fourth = lookup[base64.charCodeAt(index + 3)] || 0;
+
+    bytes[byteIndex++] = first * 4 + Math.floor(second / 16);
+    if (byteIndex < bytes.length) {
+      bytes[byteIndex++] = (second % 16) * 16 + Math.floor(third / 4);
+    }
+    if (byteIndex < bytes.length) {
+      bytes[byteIndex++] = (third % 4) * 64 + fourth;
     }
   }
-  const bytes = new Uint8Array(bufferLength);
-  let p = 0;
-  for (let i = 0; i < base64.length; i += 4) {
-    const encoded1 = lookup[base64.charCodeAt(i)];
-    const encoded2 = lookup[base64.charCodeAt(i + 1)];
-    const encoded3 = lookup[base64.charCodeAt(i + 2)];
-    const encoded4 = lookup[base64.charCodeAt(i + 3)];
-    bytes[p++] = (encoded1 << 2) | (encoded2 >> 4);
-    if (p < bufferLength) {
-      bytes[p++] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
-    }
-    if (p < bufferLength) {
-      bytes[p++] = ((encoded3 & 3) << 6) | (encoded4 & 63);
-    }
-  }
+
   return bytes;
+};
+
+const readBlobHeader = (blob: Blob): Promise<Uint8Array> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(reader.error ?? new Error('No se pudo leer la imagen.'));
+  reader.onload = () => {
+    if (!(reader.result instanceof ArrayBuffer)) {
+      reject(new Error('No se pudo leer la imagen.'));
+      return;
+    }
+    resolve(new Uint8Array(reader.result));
+  };
+  reader.readAsArrayBuffer(blob.slice(0, JPEG_HEADER_LENGTH));
+});
+
+const isJpegBlob = async (blob: Blob): Promise<boolean> => {
+  if (blob.size < JPEG_HEADER_LENGTH) return false;
+
+  const bytes = await readBlobHeader(blob);
+  return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+};
+
+const createCompressedJpegData = async (assetUri: string): Promise<Uint8Array> => {
+  let compressedBase64: string;
+
+  try {
+    compressedBase64 = await ImageCompressor.compress(assetUri, {
+      compressionMethod: 'manual',
+      quality: 0.7,
+      maxWidth: 1280,
+      maxHeight: 1280,
+      output: 'jpg',
+      returnableOutputType: 'base64',
+    });
+  } catch {
+    throw new Error('No se pudo preparar la imagen. Selecciona de nuevo la foto del documento.');
+  }
+
+  try {
+    const data = base64ToUint8Array(compressedBase64);
+
+    if (data.length < JPEG_HEADER_LENGTH || data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff) {
+      throw new Error('La imagen seleccionada no es un JPEG válido. Selecciona de nuevo la foto del documento.');
+    }
+
+    return data;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('JPEG válido')) {
+      throw error;
+    }
+    throw new Error('No se pudo leer la imagen. Selecciona de nuevo la foto del documento.');
+  }
+};
+
+const verifyUploadedJpeg = async (path: string): Promise<void> => {
+  try {
+    const downloadOperation = downloadData({
+      path,
+      options: {
+        bytesRange: { start: 0, end: JPEG_HEADER_LENGTH - 1 },
+      },
+    } as any);
+    const result = await downloadOperation.result;
+    const headerBlob = await result.body.blob();
+
+    if (!(await isJpegBlob(headerBlob))) {
+      throw new Error('La imagen almacenada no es válida.');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('no es válida')) {
+      throw error;
+    }
+    throw new Error('No se pudo validar la imagen subida. Selecciona de nuevo la foto e inténtalo otra vez.');
+  }
+};
+
+export type ProviderDocumentUploadProgress = {
+  completed: number;
+  total: number;
+  field?: DriverDocumentKey;
+};
+
+export type ProviderDocumentUploadOptions = {
+  onProgress?: (progress: ProviderDocumentUploadProgress) => void;
 };
 
 const uploadLocalAssetToS3 = async (
   sessionUser: AuthSessionUser,
   field: DriverDocumentKey,
   assetUri: string,
-  prefetchedBase64?: string,
 ): Promise<string> => {
-  let base64Data = prefetchedBase64;
-
-  if (!base64Data) {
-    try {
-      base64Data = await ImageCompressor.compress(assetUri, {
-        compressionMethod: 'manual',
-        quality: 0.7,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        returnableOutputType: 'base64',
-      });
-    } catch (compressErr) {
-      void 0;
-      throw new Error(`No se pudo leer el archivo de imagen para el campo "${mapFieldToPrefix(field)}". Por favor, vuelve a seleccionar o tomar la foto de este documento.`);
-    }
-  }
-
-  const extension = getExtensionFromUri(assetUri);
-  const contentType = MIME_BY_EXTENSION[extension] ?? 'image/jpeg';
-  
-  // Convertir Base64 a Uint8Array de forma segura sin depender de atob
-  let cleanBase64 = base64Data;
-  if (cleanBase64.includes(';base64,')) {
-    cleanBase64 = cleanBase64.split(';base64,')[1];
-  }
-  const data = base64ToUint8Array(cleanBase64);
-  
+  const data = await createCompressedJpegData(assetUri);
   const timestamp = Date.now();
-  const s3Key = `providers/${sessionUser.userId}/${mapFieldToPrefix(field)}-${timestamp}.${extension}`;
-  const fullPath = `public/${s3Key}`;
+  const s3Key = `providers/${sessionUser.userId}/${mapFieldToPrefix(field)}-${timestamp}.jpg`;
+  const fullPath = `${STORAGE_PATH_PREFIX}/${s3Key}`;
 
-  try {
-    const uploadOperation = uploadData({
-      key: s3Key,
-      data,
-      options: {
-        accessLevel: 'guest',
-        contentType,
-      },
-    } as any);
-    
-    await uploadOperation.result;
-    return fullPath;
-  } catch (error: any) {
-    void 0;
-    throw error;
-  }
+  const uploadOperation = uploadData({
+    path: fullPath,
+    data,
+    options: {
+      checksumAlgorithm: 'crc-32',
+      contentType: JPEG_CONTENT_TYPE,
+    },
+  } as any);
+
+  await uploadOperation.result;
+  await verifyUploadedJpeg(fullPath);
+  return fullPath;
 };
 
 export const uploadProviderDocumentsIfNeeded = async (
   sessionUser: AuthSessionUser,
   account: DriverAccount,
-  base64Map?: Record<string, string>,
+  options?: ProviderDocumentUploadOptions,
 ): Promise<DriverAccount> => {
-  if (!hasStorageConfigured()) {
-    return account;
-  }
-
   const updatedDocuments: DriverAccount['documents'] = {
     ...account.documents,
   };
 
-  for (const field of DOCUMENT_FIELDS) {
+  const uploadTasks = DOCUMENT_FIELDS.flatMap((field) => {
     const currentValue = account.documents?.[field]?.trim() || '';
-    if (!currentValue || isStoredKeyReference(currentValue, sessionUser.userId)) {
-      continue;
+    if (!currentValue || isStoredKeyReference(currentValue, sessionUser.userId) || !isLocalAssetUri(currentValue)) {
+      return [];
     }
 
-    if (!isLocalAssetUri(currentValue)) {
-      continue;
-    }
+    return [{
+      field,
+      upload: async () => uploadLocalAssetToS3(sessionUser, field, currentValue),
+    }];
+  });
 
-    const prefetched = base64Map?.[field];
-    const uploadedPath = await uploadLocalAssetToS3(sessionUser, field, currentValue, prefetched);
+  let completed = 0;
+  const total = uploadTasks.length;
+  options?.onProgress?.({ completed, total });
+
+  await Promise.all(uploadTasks.map(async ({ field, upload }) => {
+    const uploadedPath = await upload();
     updatedDocuments[field] = uploadedPath;
-  }
+    completed += 1;
+    options?.onProgress?.({ completed, total, field });
+  }));
 
   return {
     ...account,
     documents: updatedDocuments,
   };
 };
+
+export const hasProviderDocumentsNeedingUpload = (
+  sessionUser: AuthSessionUser,
+  account: DriverAccount,
+): boolean => DOCUMENT_FIELDS.some((field) => {
+  const currentValue = account.documents?.[field]?.trim() || '';
+  return Boolean(
+    currentValue &&
+    !isStoredKeyReference(currentValue, sessionUser.userId) &&
+    isLocalAssetUri(currentValue),
+  );
+});

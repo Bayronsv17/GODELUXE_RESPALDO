@@ -30,7 +30,10 @@ export const APP_CONFIG = {
             longitudeDelta: 0.04,
         },
         THROTTLE_MS: 10000,
-        MIN_DELTA_METERS: 0.03,
+        /** Distancia mínima real, en metros, antes de reportar una nueva posición. */
+        MIN_DELTA_METERS: 30,
+        /** Antigüedad máxima de una lectura GPS que puede usarse para navegación. */
+        LIVE_LOCATION_MAX_AGE_MS: 20_000,
         HEADING_MIN_DELTA_DEGREES: 15,
         NEAR_THRESHOLD_KM: 0.2,
         AVG_DRIVE_KMH: 35, // coarse ETA estimate for popup

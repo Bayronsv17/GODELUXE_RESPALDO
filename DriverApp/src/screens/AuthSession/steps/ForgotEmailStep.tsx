@@ -41,7 +41,13 @@ export function ForgotEmailStep({
         onPress={onSendCode}
         disabled={loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.sendCode', 'Send code')}</Text>}
+        {loading ? (
+          <ActivityIndicator color="#FFF" />
+        ) : (
+          <Text style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+            {t('auth.sendCode', 'Send code')}
+          </Text>
+        )}
       </TouchableOpacity>
     </>
   );

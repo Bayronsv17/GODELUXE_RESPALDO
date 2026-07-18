@@ -1,0 +1,18 @@
+export const DRIVER_UI = {
+  background: '#FAF9F6',
+  surface: '#FFFFFF',
+  surfaceVariant: '#F2F0EA',
+  outline: '#D8D5CD',
+  outlineVariant: '#E8E5DE',
+  text: '#1C1B1F',
+  textSecondary: '#625F66',
+  primary: '#171717',
+  success: '#2E7D32',
+  successContainer: '#EDF7ED',
+  warning: '#8A5A00',
+  warningContainer: '#FFF4D6',
+  error: '#B3261E',
+  errorContainer: '#FDEDED',
+  skeleton: '#E8E5DE',
+  skeletonHighlight: '#F7F5F0',
+} as const;

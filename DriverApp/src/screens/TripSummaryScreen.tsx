@@ -7,49 +7,157 @@ import {
     TouchableOpacity,
     ScrollView,
     Animated,
-    Image,
+    useWindowDimensions,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
-import { T } from '../theme/typography';
-import { C } from '../theme/colors';
 import { Order } from '../types';
 import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
 import { getAppLocale } from '../i18n';
+import { PLATFORM_FEE_RATE } from '../services/walletService';
+import { formatDistanceMeters } from '../utils/distanceUtils';
+
+type SummaryPaymentMethod = 'CARD' | 'CASH' | 'PENDING';
+
+const CARD_PAYMENT_STATUSES = new Set([
+    'AUTHORIZED',
+    'PENDING_CAPTURE',
+    'CAPTURED',
+    'SUCCEEDED',
+    'PROCESSING',
+    'REQUIRES_CAPTURE',
+]);
+
+const CASH_PAYMENT_STATUSES = new Set(['CASH', 'CASH_CAPTURED']);
+
+const resolveSummaryPaymentMethod = (order: Order): SummaryPaymentMethod => {
+    if (order.paymentIntentId?.trim()) {
+        return 'CARD';
+    }
+
+    const paymentStatus = (order.paymentStatus ?? '').trim().toUpperCase();
+    if (CASH_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CASH';
+    }
+    if (CARD_PAYMENT_STATUSES.has(paymentStatus)) {
+        return 'CARD';
+    }
+
+    return 'PENDING';
+};
 
 interface Props {
     order: Order;
     fareTotal: number;
-    distanceKm: number;
-    durationMin: number;
+    quotedDistanceMeters: number | null;
+    durationMin: number | null;
     onContinue: () => void;
+    /**
+     * Optional authoritative settlement shown when this detail is opened from
+     * Performance. Leaving it undefined preserves the live trip-completion
+     * experience, while MISSING explicitly prevents local fee/net estimates.
+     */
+    financial?: {
+        status: 'SETTLED' | 'MISSING';
+        grossCents?: number;
+        platformFeeCents?: number;
+        netCents?: number;
+        currency?: string;
+    };
 }
 
-export default function TripSummaryScreen({ order, fareTotal, distanceKm, durationMin, onContinue }: Props) {
+export default function TripSummaryScreen({
+    order,
+    fareTotal,
+    quotedDistanceMeters,
+    durationMin,
+    onContinue,
+    financial,
+}: Props) {
     const { t } = useTranslation();
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
+    const { width, height } = useWindowDimensions();
+    const isNarrowScreen = width < 360;
+    const mapHeight = Math.min(380, Math.max(230, Math.round(height * 0.42)));
+    const cardStart = Math.max(180, mapHeight - 60);
 
     useEffect(() => {
         Animated.parallel([
             Animated.timing(fadeAnim, { toValue: 1, duration: 500, useNativeDriver: false }),
             Animated.spring(slideAnim, { toValue: 0, tension: 60, friction: 10, useNativeDriver: false }),
         ]).start();
-    }, []);
+    }, [fadeAnim, slideAnim]);
 
     const tip = order.tipAmount ?? 0;
-    const base = order.baseFare ?? order.fareTotal ?? fareTotal;
-    const multiplier = order.multiplierApplied ?? 1;
+    // `baseFare` and `fareTotal` are different financial concepts. Never label
+    // the total trip fare as the base fare when a partial update omits it.
+    const base = order.baseFare ?? null;
     const adjustment = order.quoteAdjustment ?? 0;
-    const tripFare = Math.max(fareTotal - tip, 0);
+    const hasAuthoritativeSettlement = financial?.status === 'SETTLED'
+        && Number.isFinite(financial.grossCents)
+        && Number.isFinite(financial.platformFeeCents)
+        && Number.isFinite(financial.netCents);
+    const reconciliationPending = financial !== undefined && !hasAuthoritativeSettlement;
+    const legacyGrossFare = Math.max(fareTotal, 0);
+    const grossFare = hasAuthoritativeSettlement
+        ? financial!.grossCents! / 100
+        : reconciliationPending
+            ? null
+            : legacyGrossFare;
+    const platformFee = hasAuthoritativeSettlement
+        ? financial!.platformFeeCents! / 100
+        : reconciliationPending
+            ? null
+            : Math.round(legacyGrossFare * PLATFORM_FEE_RATE * 100) / 100;
+    const driverEarnings = hasAuthoritativeSettlement
+        ? financial!.netCents! / 100
+        : reconciliationPending
+            ? null
+            : Math.max(legacyGrossFare - (platformFee ?? 0), 0);
+    const paymentMethod = resolveSummaryPaymentMethod(order);
+    const isCashPayment = paymentMethod === 'CASH';
+    const isCardPayment = paymentMethod === 'CARD';
+    const headlineLabel = reconciliationPending
+        ? t('summary.pendingReconciliation', 'Pending reconciliation')
+        : isCashPayment
+        ? t('summary.cashCollected', 'Cash collected')
+        : t('summary.yourEarnings', 'Your earnings');
+    const headlineAmount = reconciliationPending
+        ? null
+        : isCashPayment
+            ? grossFare
+            : driverEarnings;
+    const paymentMethodLabel = isCashPayment
+        ? t('summary.paidInCash', 'Paid in cash')
+        : isCardPayment
+            ? t('summary.paidByCard', 'Paid by card')
+            : t('summary.paymentPending', 'Payment pending');
+    const feeLabel = isCashPayment
+        ? t('summary.platformFeeDue', 'Platform fee due')
+        : isCardPayment
+            ? t('summary.platformFee', 'Platform fee')
+            : t('summary.estimatedPlatformFee', 'Estimated platform fee');
+    const netLabel = isCashPayment
+        ? t('summary.netAfterFee', 'Net after fee')
+        : isCardPayment
+            ? t('summary.netEarnings', 'Net earnings')
+            : t('summary.estimatedNetEarnings', 'Estimated net earnings');
 
     const normalizedType = normalizeServiceType(order.type) ?? 'Go Taxi';
     const tierData = TIER_MOCK_DATA[normalizedType];
     const locale = getAppLocale();
     const formatCurrency = (value: number) =>
         `$${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const formatFinancialAmount = (value: number | null) => value == null ? '—' : formatCurrency(value);
+    const distanceLabel = quotedDistanceMeters == null
+        ? t('summary.distanceUnavailable', 'Unavailable')
+        : formatDistanceMeters(quotedDistanceMeters);
+    const durationLabel = durationMin == null
+        ? '--'
+        : `${Math.max(0, Math.round(durationMin))} min`;
 
     const hasLocation = order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude;
     const mapRegion = hasLocation ? {
@@ -63,7 +171,7 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
         <View style={styles.container}>
             {/* Fondo del mapa fijo */}
             {hasLocation && mapRegion ? (
-                <View style={styles.absoluteMapContainer}>
+                <View style={[styles.absoluteMapContainer, { height: mapHeight }]}>
                     <MapView
                         style={StyleSheet.absoluteFillObject}
                         provider={PROVIDER_GOOGLE}
@@ -96,33 +204,41 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     </MapView>
                 </View>
             ) : (
-                <View style={[styles.absoluteMapContainer, { backgroundColor: '#E2E8F0' }]} />
+                <View style={[styles.absoluteMapContainer, { height: mapHeight }]} />
             )}
 
             <ScrollView 
                 showsVerticalScrollIndicator={false} 
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={[styles.scrollContent, { paddingTop: cardStart }]}
             >
-                <Animated.View style={[styles.contentCard, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
+                <Animated.View style={[styles.contentCard, isNarrowScreen && styles.contentCardNarrow, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
                     
                     {/* Drag Handle */}
                     <View style={styles.dragHandle} />
 
                     {/* Header: Status & Check */}
-                    <View style={styles.headerRow}>
+                    <View style={[styles.headerRow, isNarrowScreen && styles.headerRowNarrow]}>
                         <View style={styles.statusPill}>
                             <Icon name="checkmark-circle" size={16} color="#059669" />
                             <Text style={styles.statusText}>{t('summary.completed', 'Completed')}</Text>
                         </View>
-                        <Text style={styles.dateText}>
+                        <Text style={styles.dateText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
                             {order.createdAt ? new Date(order.createdAt).toLocaleDateString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : t('summary.today', 'Today')}
                         </Text>
                     </View>
 
                     {/* Fare card */}
                     <View style={styles.fareSection}>
-                        <Text style={styles.fareLabel}>{t('summary.yourEarnings', 'Your earnings')}</Text>
-                        <Text style={styles.fareAmount}>{formatCurrency(fareTotal)}</Text>
+                        <Text style={styles.fareLabel}>{headlineLabel}</Text>
+                        <Text style={styles.fareAmount} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.52}>{formatFinancialAmount(headlineAmount)}</Text>
+                        <View style={styles.paymentMethodPill}>
+                            <Icon
+                                name={isCashPayment ? 'cash-outline' : isCardPayment ? 'card-outline' : 'help-circle-outline'}
+                                size={14}
+                                color="#64748B"
+                            />
+                            <Text style={styles.paymentMethodText} numberOfLines={1}>{paymentMethodLabel}</Text>
+                        </View>
                         {tip > 0 && (
                             <View style={styles.tipBadge}>
                                 <Icon name="star" size={14} color="#D4AF37" />
@@ -134,26 +250,26 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     <View style={styles.divider} />
 
                     {/* Stats Row */}
-                    <View style={styles.statsRow}>
+                    <View style={[styles.statsRow, isNarrowScreen && styles.statsRowNarrow]}>
                         <View style={styles.statItem}>
                             <View style={styles.statIconWrap}>
                                 <Icon name="navigate-outline" size={20} color="#64748B" />
                             </View>
-                            <Text style={styles.statValue}>{distanceKm.toFixed(1)} km</Text>
+                            <Text style={[styles.statValue, isNarrowScreen && styles.statValueNarrow]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{distanceLabel}</Text>
                             <Text style={styles.statLabel}>{t('summary.distance', 'Distance')}</Text>
                         </View>
                         <View style={styles.statItem}>
                             <View style={styles.statIconWrap}>
                                 <Icon name="time-outline" size={20} color="#64748B" />
                             </View>
-                            <Text style={styles.statValue}>{Math.round(durationMin)} min</Text>
+                            <Text style={[styles.statValue, isNarrowScreen && styles.statValueNarrow]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{durationLabel}</Text>
                             <Text style={styles.statLabel}>{t('summary.duration', 'Duration')}</Text>
                         </View>
                         <View style={styles.statItem}>
                             <View style={styles.statIconWrap}>
                                 <Icon name={tierData.icon || 'car-outline'} size={20} color="#64748B" />
                             </View>
-                            <Text style={styles.statValue}>{tierData.label}</Text>
+                            <Text style={[styles.statValue, isNarrowScreen && styles.statValueNarrow]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.68}>{tierData.label}</Text>
                             <Text style={styles.statLabel}>{t('summary.service', 'Service')}</Text>
                         </View>
                     </View>
@@ -162,17 +278,11 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                     <View style={styles.breakdown}>
                         <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>{t('summary.baseFare', 'Base fare')}</Text>
-                            <Text style={styles.breakdownValue}>{formatCurrency(base)}</Text>
+                            <Text style={styles.breakdownValue}>{formatFinancialAmount(base)}</Text>
                         </View>
-                        {multiplier !== 1 && (
-                            <View style={styles.breakdownRow}>
-                                <Text style={styles.breakdownLabel}>{t('summary.multiplier', 'Dynamic multiplier')}</Text>
-                                <Text style={[styles.breakdownValue, { color: '#0F172A' }]}>x{multiplier}</Text>
-                            </View>
-                        )}
                         <View style={styles.breakdownRow}>
                             <Text style={styles.breakdownLabel}>{t('summary.tripFare', 'Trip fare')}</Text>
-                            <Text style={styles.breakdownValue}>{formatCurrency(tripFare)}</Text>
+                            <Text style={styles.breakdownValue}>{formatFinancialAmount(grossFare)}</Text>
                         </View>
                         {adjustment !== 0 && (
                             <View style={styles.breakdownRow}>
@@ -180,12 +290,22 @@ export default function TripSummaryScreen({ order, fareTotal, distanceKm, durati
                                 <Text style={styles.breakdownValue}>{formatCurrency(adjustment)}</Text>
                             </View>
                         )}
+                        <View style={styles.breakdownRow}>
+                            <Text style={styles.breakdownLabel}>{feeLabel}</Text>
+                            <Text style={[styles.breakdownValue, isCardPayment && styles.feeValue]}>
+                                {platformFee != null && isCardPayment ? '- ' : ''}{formatFinancialAmount(platformFee)}
+                            </Text>
+                        </View>
                         {tip > 0 && (
                             <View style={styles.breakdownRow}>
                                 <Text style={styles.breakdownLabel}>{t('summary.passengerTip', 'Passenger tip')}</Text>
-                                <Text style={[styles.breakdownValue, { color: '#059669' }]}>+ {formatCurrency(tip)}</Text>
+                                <Text style={[styles.breakdownValue, styles.tipBreakdownValue]}>+ {formatCurrency(tip)}</Text>
                             </View>
                         )}
+                        <View style={[styles.breakdownRow, styles.netEarningsRow]}>
+                            <Text style={styles.netEarningsLabel}>{netLabel}</Text>
+                            <Text style={styles.netEarningsValue}>{formatFinancialAmount(driverEarnings)}</Text>
+                        </View>
                     </View>
 
                     {/* Rating */}
@@ -241,11 +361,9 @@ const styles = StyleSheet.create({
         top: 0,
         left: 0,
         right: 0,
-        height: 380,
         backgroundColor: '#E2E8F0',
     },
     scrollContent: {
-        paddingTop: 320, 
         paddingBottom: 40,
     },
     contentCard: {
@@ -262,6 +380,11 @@ const styles = StyleSheet.create({
         shadowRadius: 20,
         elevation: 20,
     },
+    contentCardNarrow: {
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingHorizontal: 16,
+    },
     dragHandle: {
         width: 48,
         height: 5,
@@ -275,6 +398,11 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         alignItems: 'center',
         marginBottom: 32,
+    },
+    headerRowNarrow: {
+        flexWrap: 'wrap',
+        gap: 8,
+        marginBottom: 24,
     },
     statusPill: {
         flexDirection: 'row',
@@ -313,6 +441,8 @@ const styles = StyleSheet.create({
         fontSize: 64,
         fontWeight: '900',
         letterSpacing: -2,
+        width: '100%',
+        textAlign: 'center',
     },
     tipBadge: {
         flexDirection: 'row',
@@ -331,6 +461,23 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontWeight: '700',
     },
+    paymentMethodPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 14,
+        marginTop: 10,
+    },
+    paymentMethodText: {
+        color: '#64748B',
+        fontSize: 12,
+        fontWeight: '700',
+    },
     divider: {
         height: 1,
         backgroundColor: '#F1F5F9',
@@ -343,9 +490,15 @@ const styles = StyleSheet.create({
         marginBottom: 40,
         paddingHorizontal: 12,
     },
+    statsRowNarrow: {
+        paddingHorizontal: 0,
+        marginBottom: 32,
+    },
     statItem: {
         alignItems: 'center',
         gap: 6,
+        flex: 1,
+        minWidth: 0,
     },
     statIconWrap: {
         width: 48,
@@ -360,6 +513,11 @@ const styles = StyleSheet.create({
         color: '#0F172A',
         fontSize: 17,
         fontWeight: '900',
+        width: '100%',
+        textAlign: 'center',
+    },
+    statValueNarrow: {
+        fontSize: 14,
     },
     statLabel: {
         color: '#64748B',
@@ -385,11 +543,39 @@ const styles = StyleSheet.create({
         color: '#64748B',
         fontSize: 15,
         fontWeight: '500',
+        flex: 1,
+        minWidth: 0,
+        marginRight: 12,
     },
     breakdownValue: {
         color: '#0F172A',
         fontSize: 16,
         fontWeight: '700',
+        flexShrink: 0,
+    },
+    feeValue: {
+        color: '#DC2626',
+    },
+    tipBreakdownValue: {
+        color: '#059669',
+    },
+    netEarningsRow: {
+        borderBottomWidth: 0,
+        paddingTop: 2,
+        paddingBottom: 0,
+    },
+    netEarningsLabel: {
+        color: '#0F172A',
+        fontSize: 16,
+        fontWeight: '800',
+        flex: 1,
+        minWidth: 0,
+        marginRight: 12,
+    },
+    netEarningsValue: {
+        color: '#0F172A',
+        fontSize: 18,
+        fontWeight: '900',
     },
     ratingReceivedCard: {
         marginBottom: 48,

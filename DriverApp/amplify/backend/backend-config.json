@@ -18,6 +18,9 @@
               "userPoolConfig": {
                 "userPoolId": "authauthgodeluxe"
               }
+            },
+            {
+              "authenticationType": "AWS_IAM"
             }
           ],
           "defaultAuthentication": {

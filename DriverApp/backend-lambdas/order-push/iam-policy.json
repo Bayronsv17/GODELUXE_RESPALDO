@@ -1,0 +1,65 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadAndDeduplicateOrderPushEvents",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:699167785952:table/Order-ighbnatywjdc3jucff2n4suz7u-dev"
+    },
+    {
+      "Sid": "FindEligibleDriversForOrderPush",
+      "Effect": "Allow",
+      "Action": "dynamodb:Scan",
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:699167785952:table/Car-ighbnatywjdc3jucff2n4suz7u-dev",
+        "arn:aws:dynamodb:us-east-1:699167785952:table/Provider-ighbnatywjdc3jucff2n4suz7u-dev"
+      ]
+    },
+    {
+      "Sid": "ClearInvalidProviderFcmTokens",
+      "Effect": "Allow",
+      "Action": "dynamodb:UpdateItem",
+      "Resource": "arn:aws:dynamodb:us-east-1:699167785952:table/Provider-ighbnatywjdc3jucff2n4suz7u-dev"
+    },
+    {
+      "Sid": "ReadAndUpdateDriverOrderDeclines",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:699167785952:table/DriverOrderDecline-*-dev"
+    },
+    {
+      "Sid": "ConsumeDriverOrderDeclineStream",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:699167785952:table/DriverOrderDecline-*-dev/stream/*"
+    },
+    {
+      "Sid": "ListDynamoStreamsForEventSourceMapping",
+      "Effect": "Allow",
+      "Action": "dynamodb:ListStreams",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ScheduleAndConsumeOrderReoffers",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": "arn:aws:sqs:us-east-1:699167785952:godeluxe-order-reoffer"
+    }
+  ]
+}

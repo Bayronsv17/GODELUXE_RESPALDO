@@ -1,28 +1,60 @@
+import type { ResourcesConfig } from 'aws-amplify';
 import { config } from './env';
 
-export const amplifyRuntimeConfig = {
-  aws_project_region: config.AMPLIFY.PROJECT_REGION,
-  aws_appsync_graphqlEndpoint: config.AMPLIFY.APPSYNC_GRAPHQL_ENDPOINT,
-  aws_appsync_region: config.AMPLIFY.APPSYNC_REGION,
-  aws_appsync_authenticationType: config.AMPLIFY.APPSYNC_AUTH_TYPE,
-  ...(config.AMPLIFY.APPSYNC_API_KEY ? { ['aws_appsync_' + 'apiKey']: config.AMPLIFY.APPSYNC_API_KEY } : {}),
-  aws_cognito_identity_pool_id: config.AMPLIFY.COGNITO_IDENTITY_POOL_ID,
-  aws_cognito_region: config.AMPLIFY.COGNITO_REGION,
-  aws_user_pools_id: config.AMPLIFY.USER_POOL_ID,
-  aws_user_pools_web_client_id: config.AMPLIFY.USER_POOL_WEB_CLIENT_ID,
-  oauth: {},
-  aws_cognito_username_attributes: ['EMAIL'],
-  aws_cognito_social_providers: [],
-  aws_cognito_signup_attributes: ['EMAIL'],
-  aws_cognito_mfa_configuration: 'OFF',
-  aws_cognito_mfa_types: ['SMS'],
-  aws_cognito_password_protection_settings: {
-    passwordPolicyMinLength: 8,
-    passwordPolicyCharacters: [],
+const graphQlAuthMode = (() => {
+  switch (config.AMPLIFY.APPSYNC_AUTH_TYPE) {
+    case 'AMAZON_COGNITO_USER_POOLS':
+      return 'userPool' as const;
+    case 'AWS_IAM':
+      return 'iam' as const;
+    case 'OPENID_CONNECT':
+      return 'oidc' as const;
+    case 'AWS_LAMBDA':
+      return 'lambda' as const;
+    case 'API_KEY':
+    default:
+      return 'apiKey' as const;
+  }
+})();
+
+/**
+ * Runtime configuration for the Driver App only.
+ *
+ * This deliberately uses Amplify's current resource-config shape. The legacy
+ * aws-exports shape cannot describe Cognito passwordless SMS OTP, causing the
+ * client SDK to incorrectly require a password during sign-up.
+ */
+export const amplifyRuntimeConfig: ResourcesConfig = {
+  API: {
+    GraphQL: {
+      endpoint: config.AMPLIFY.APPSYNC_GRAPHQL_ENDPOINT,
+      region: config.AMPLIFY.APPSYNC_REGION,
+      defaultAuthMode: graphQlAuthMode,
+      ...(config.AMPLIFY.APPSYNC_API_KEY ? { apiKey: config.AMPLIFY.APPSYNC_API_KEY } : {}),
+    },
   },
-  aws_cognito_verification_mechanisms: ['EMAIL'],
-  aws_user_files_s3_bucket: config.AMPLIFY.S3_BUCKET,
-  aws_user_files_s3_bucket_region: config.AMPLIFY.S3_BUCKET_REGION,
+  Auth: {
+    Cognito: {
+      identityPoolId: config.AMPLIFY.COGNITO_IDENTITY_POOL_ID,
+      userPoolId: config.AMPLIFY.USER_POOL_ID,
+      userPoolClientId: config.AMPLIFY.USER_POOL_WEB_CLIENT_ID,
+      loginWith: { phone: true },
+      userAttributes: {
+        phone_number: { required: true },
+      },
+      mfa: { status: 'off' },
+      passwordless: {
+        smsOtpEnabled: true,
+        preferredChallenge: 'SMS_OTP',
+      },
+    },
+  },
+  Storage: {
+    S3: {
+      bucket: config.AMPLIFY.S3_BUCKET,
+      region: config.AMPLIFY.S3_BUCKET_REGION,
+    },
+  },
 };
 
 export default amplifyRuntimeConfig;

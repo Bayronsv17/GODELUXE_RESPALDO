@@ -13,7 +13,7 @@ export function ErrorBanner({ message }: ErrorBannerProps) {
 
   return (
     <View style={styles.errorBanner}>
-      <Icon name="alert-circle-outline" size={20} color={C.error} style={styles.errorIcon} />
+      <Icon name="information-circle" size={22} color={C.error} style={styles.errorIcon} />
       <Text style={styles.errorBannerText}>{message}</Text>
     </View>
   );

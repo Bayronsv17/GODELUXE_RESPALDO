@@ -17,10 +17,8 @@ import { calculateFare } from '../utils/fareUtils';
 import { APP_CONFIG } from '../config/appConfig';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import { normalizeServiceType, serviceAliasesFor, TIER_MOCK_DATA } from '../constants/driverConstants';
-
-const orderDiagnostics = (..._args: unknown[]) => {
-  void _args;
-};
+import { logOrderDiagnostic as orderDiagnostics } from '../utils/secureDiagnostics';
+import { createDriverOrderDecline } from '../graphql/mutations';
 
 interface MutationExecutionOptions {
   allowOfflineQueue?: boolean;
@@ -156,6 +154,8 @@ const LIST_PENDING_ORDERS = /* GraphQL */ `
 `;
 
 const PENDING_ORDERS_PAGE_LIMIT = 1000;
+const COMPLETED_ORDERS_CURSOR_PREFIX = 'completedOrdersCursor:';
+const COMPLETED_ORDERS_INTERNAL_PAGE_LIMIT = 50;
 
 const LIST_ORDERS_BY_CAR = /* GraphQL */ `
   query OrdersByCarId($carId: ID!, $limit: Int, $nextToken: String) {
@@ -172,7 +172,21 @@ const LIST_COMPLETED_ORDERS_BY_CAR = /* GraphQL */ `
       carId: $carId
       createdAt: { ge: $fromDate }
       sortDirection: DESC
-      filter: { status: { eq: "COMPLETED" } }
+      limit: $limit
+      nextToken: $nextToken
+    ) {
+      items { ${ORDER_FIELDS} }
+      nextToken
+    }
+  }
+`;
+
+const LIST_COMPLETED_ORDERS_BY_CAR_RANGE = /* GraphQL */ `
+  query CompletedOrdersByCarIdRange($carId: ID!, $fromDate: String, $toDate: String, $limit: Int, $nextToken: String) {
+    ordersByCarCreatedAt(
+      carId: $carId
+      createdAt: { between: [$fromDate, $toDate] }
+      sortDirection: DESC
       limit: $limit
       nextToken: $nextToken
     ) {
@@ -360,6 +374,38 @@ export const updateDriverLocation = async (
  * - Usa el fareTotal del servidor si existe. Solo calcula localmente como FALLBACK cuando
  *   el servidor genuinamente no envió precio (null o undefined), nunca para 0.
  */
+export interface DriverOrderDeclineRecord {
+  id: string;
+  orderId: string;
+  driverUserId: string;
+  declinedAt: string;
+  ttl: number;
+}
+
+export const recordDriverOrderDecline = async (
+  orderId: string,
+  driverUserId: string,
+  declinedAtMs = Date.now(),
+): Promise<DriverOrderDeclineRecord> => {
+  const declinedAt = new Date(declinedAtMs).toISOString();
+  const input: DriverOrderDeclineRecord = {
+    id: `${driverUserId}:${orderId}:${declinedAtMs}`,
+    orderId,
+    driverUserId,
+    declinedAt,
+    ttl: Math.floor(declinedAtMs / 1000) + 24 * 60 * 60,
+  };
+  const response: any = await authenticatedGraphQL({
+    query: createDriverOrderDecline,
+    variables: { input },
+  });
+  return requireGraphQLField<DriverOrderDeclineRecord>(
+    response,
+    'createDriverOrderDecline',
+    'No se pudo programar la reoferta del viaje.',
+  );
+};
+
 const normalizeOrder = (o: any): Order => {
   const originLatitude = o.originLatitude ?? 0;
   const originLongitude = o.originLongitude ?? 0;
@@ -544,39 +590,93 @@ export interface CompletedOrdersPage {
   hasMore: boolean;
 }
 
+interface CompletedOrdersPageCursor {
+  appSyncNextToken: string | null;
+  bufferedItems: Order[];
+}
+
+const encodeCompletedOrdersCursor = (cursor: CompletedOrdersPageCursor): string =>
+  `${COMPLETED_ORDERS_CURSOR_PREFIX}${encodeURIComponent(JSON.stringify(cursor))}`;
+
+const decodeCompletedOrdersCursor = (token?: string | null): CompletedOrdersPageCursor => {
+  if (!token) {
+    return { appSyncNextToken: null, bufferedItems: [] };
+  }
+
+  if (!token.startsWith(COMPLETED_ORDERS_CURSOR_PREFIX)) {
+    return { appSyncNextToken: token, bufferedItems: [] };
+  }
+
+  try {
+    const parsed = JSON.parse(decodeURIComponent(token.slice(COMPLETED_ORDERS_CURSOR_PREFIX.length)));
+    return {
+      appSyncNextToken: parsed?.appSyncNextToken ?? null,
+      bufferedItems: Array.isArray(parsed?.bufferedItems) ? parsed.bufferedItems : [],
+    };
+  } catch {
+    return { appSyncNextToken: null, bufferedItems: [] };
+  }
+};
+
+const isCompletedOrderInRange = (order: Order, fromDate: string, toDate?: string | null): boolean => {
+  if (order.status !== 'COMPLETED') return false;
+  if (!order.createdAt) return true;
+
+  const createdAt = Date.parse(order.createdAt);
+  if (!Number.isFinite(createdAt)) return false;
+  if (createdAt < Date.parse(fromDate)) return false;
+  return toDate ? createdAt <= Date.parse(toDate) : true;
+};
+
 export const fetchCompletedOrdersPage = async ({
   carId,
   limit = 20,
   nextToken,
   fromDate,
+  toDate,
 }: {
   carId: string;
   limit?: number;
   nextToken?: string | null;
   fromDate: string;
+  toDate?: string | null;
 }): Promise<CompletedOrdersPage> => {
-  const res: any = await client.graphql({
-    query: LIST_COMPLETED_ORDERS_BY_CAR,
-    variables: {
-      carId,
-      fromDate,
-      limit,
-      nextToken: nextToken ?? null,
-    },
-  });
+  const visibleLimit = Math.max(1, limit);
+  const cursor = decodeCompletedOrdersCursor(nextToken);
+  const collected: Order[] = cursor.bufferedItems
+    .map(normalizeOrder)
+    .filter((order) => isCompletedOrderInRange(order, fromDate, toDate));
+  let appSyncNextToken = cursor.appSyncNextToken;
+  let shouldFetch = !nextToken;
 
-  const connection = res?.data?.ordersByCarCreatedAt;
-  const items: Order[] = (connection?.items ?? []).map(normalizeOrder);
-  const filtered = items.filter((o) => {
-    if (o.status !== 'COMPLETED') return false;
-    if (!o.createdAt) return true;
-    return Date.parse(o.createdAt) >= Date.parse(fromDate);
-  });
+  while (collected.length <= visibleLimit && (shouldFetch || appSyncNextToken)) {
+    shouldFetch = false;
+
+    const res: any = await client.graphql({
+      query: toDate ? LIST_COMPLETED_ORDERS_BY_CAR_RANGE : LIST_COMPLETED_ORDERS_BY_CAR,
+      variables: {
+        carId,
+        fromDate,
+        ...(toDate ? { toDate } : {}),
+        limit: Math.max(COMPLETED_ORDERS_INTERNAL_PAGE_LIMIT, visibleLimit + 1),
+        nextToken: appSyncNextToken ?? null,
+      },
+    });
+
+    const connection = res?.data?.ordersByCarCreatedAt;
+    const pageItems: Order[] = (connection?.items ?? []).map(normalizeOrder);
+    collected.push(...pageItems.filter((order) => isCompletedOrderInRange(order, fromDate, toDate)));
+    appSyncNextToken = connection?.nextToken ?? null;
+  }
+
+  const visibleItems = collected.slice(0, visibleLimit);
+  const bufferedItems = collected.slice(visibleLimit);
+  const hasMore = visibleItems.length === visibleLimit && bufferedItems.length > 0;
 
   return {
-    items: filtered,
-    nextToken: connection?.nextToken ?? null,
-    hasMore: Boolean(connection?.nextToken),
+    items: visibleItems,
+    nextToken: hasMore ? encodeCompletedOrdersCursor({ appSyncNextToken, bufferedItems }) : null,
+    hasMore,
   };
 };
 

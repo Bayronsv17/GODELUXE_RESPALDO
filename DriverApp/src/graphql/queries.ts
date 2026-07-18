@@ -121,6 +121,10 @@ export const getProviderById = /* GraphQL */ `
       blockedReason
       blockedAt
       fcmToken
+      activeSessionId
+      activeSessionStartedAt
+      activeSessionLastSeenAt
+      activeSessionExpiresAt
       createdAt
       updatedAt
     }
@@ -157,6 +161,10 @@ export const providersByUserId = /* GraphQL */ `
         blockedReason
         blockedAt
         fcmToken
+        activeSessionId
+        activeSessionStartedAt
+        activeSessionLastSeenAt
+        activeSessionExpiresAt
         createdAt
         updatedAt
       }

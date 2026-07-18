@@ -42,4 +42,8 @@ export interface DriverAccount {
   isBlocked?: boolean | null;
   blockedReason?: string | null;
   blockedAt?: string | null;
+  activeSessionId?: string | null;
+  activeSessionStartedAt?: string | null;
+  activeSessionLastSeenAt?: string | null;
+  activeSessionExpiresAt?: string | null;
 }

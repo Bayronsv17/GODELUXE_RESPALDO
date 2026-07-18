@@ -119,6 +119,7 @@ function DrawerMenuComponent({
     { id: 'analytics', iconName: 'stats-chart-outline', label: t('drawer.performance', 'My Performance'), guarded: true },
     { id: 'inbox', iconName: 'mail-outline', label: t('drawer.inbox', 'Inbox'), guarded: true },
     { id: 'account', iconName: 'person-outline', label: t('drawer.profile', 'My Profile'), guarded: true },
+    { id: 'guide', iconName: 'compass-outline', label: t('drawer.guide', 'App Guide'), guarded: true },
     { id: 'support', iconName: 'headset-outline', label: t('drawer.support', 'Support') },
   ];
 

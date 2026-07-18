@@ -1,10 +1,6 @@
-export type AuthView =
-  | 'login'
-  | 'register_email'
-  | 'register_password'
-  | 'register_confirm'
-  | 'forgot'
-  | 'forgot_confirm';
+export type AuthView = 'login' | 'otp' | 'registrationVerified';
+
+export type PhoneOtpScreenMode = 'createAccount' | 'continueRegistration' | 'signIn';
 
 export type AlertConfig = {
   title?: string;

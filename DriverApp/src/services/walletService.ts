@@ -17,7 +17,6 @@
 
 import { APP_CONFIG } from '../config/appConfig';
 import { client } from './amplifyConfig';
-import { getProviderStripeStatus } from '../graphql/queries';
 import { onPayoutUpdated, onProviderStripeUpdated } from '../graphql/subscriptions';
 
 // â”€â”€â”€ Tipos y Interfaces â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -73,6 +72,14 @@ export interface StripeConnectAccount {
     bankName?: string;
 }
 
+/**
+ * Payout history belongs to the Connect account, not to its current ability to
+ * receive new payouts. An account can retain valid historical payouts while
+ * verification is pending or it is temporarily restricted.
+ */
+export const canLoadPayoutHistory = (account: StripeConnectAccount | null | undefined) =>
+    Boolean(account?.accountId && account.status !== 'NOT_CONNECTED');
+
 export interface WalletOnboardingLink {
     url: string;
     expiresAt: string;
@@ -125,6 +132,12 @@ export interface WalletTripPage {
     hasMore: boolean;
 }
 
+export interface WalletTransactionPage {
+    items: WalletTransaction[];
+    nextToken: string | null;
+    hasMore: boolean;
+}
+
 export interface WalletSettleResponse {
     balance: DriverBalance;
     movement: DriverBalanceMovement;
@@ -160,6 +173,7 @@ const buildApiErrorMessage = (data: any, status: number, fallback: string): stri
 
 const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
+/* eslint-disable no-bitwise, no-div-regex */
 function b64Decode(input: string): string {
     const str = input.replace(/=+$/, '');
     let output = '';
@@ -177,6 +191,7 @@ function b64Decode(input: string): string {
     }
     return output;
 }
+/* eslint-enable no-bitwise, no-div-regex */
 
 export function getUserIdFromToken(token: string): string | null {
     try {
@@ -186,21 +201,7 @@ export function getUserIdFromToken(token: string): string | null {
         const decoded = b64Decode(payloadB64);
         const payload = JSON.parse(decoded);
         return payload.sub || null;
-    } catch (e) {
-        void 0;
-        return null;
-    }
-}
-
-function getEmailFromToken(token: string): string | null {
-    try {
-        const parts = token.split('.');
-        if (parts.length !== 3) return null;
-        const payloadB64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const decoded = b64Decode(payloadB64);
-        const payload = JSON.parse(decoded);
-        return payload.email || null;
-    } catch (e) {
+    } catch {
         return null;
     }
 }
@@ -211,41 +212,39 @@ function getEmailFromToken(token: string): string | null {
  * 1. Verificar Estado de Cuenta Stripe (REST)
  * Consulta el estado actual de vinculaciÃ³n de Stripe Connect llamando directamente al backend REST.
  */
-export async function fetchStripeAccount(driverToken: string): Promise<StripeConnectAccount> {
-    try {
-        const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/account`;
-        const response = await fetch(endpoint, {
-            method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${driverToken}`
-            }
-        });
+export async function fetchStripeAccount(
+    driverToken: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<StripeConnectAccount> {
+    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/account`;
+    const response = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+            'Authorization': `Bearer ${driverToken}`
+        },
+        signal: options.signal,
+    });
 
-        const data = await response.json();
-        if (response.ok) {
-            const stripeAccountStatus = (data.status || 'NOT_CONNECTED') as AccountStatus;
-            const stripeExternalAccountLast4 = data.bankLast4 || undefined;
-            const stripeExternalAccountBank = data.bankName || (stripeExternalAccountLast4 ? 'Cuenta de débito' : undefined);
-
-            return {
-                status: stripeAccountStatus,
-                accountId: data.accountId || '',
-                chargesEnabled: stripeAccountStatus === 'ACTIVE',
-                payoutsEnabled: stripeAccountStatus === 'ACTIVE',
-                bankLast4: stripeExternalAccountLast4,
-                bankName: stripeExternalAccountBank,
-            };
-        } else {
-            void 0;
-        }
-    } catch (err) {
-        void 0;
+    const data = await parseApiResponse(response);
+    if (!response.ok) {
+        throw new Error(buildApiErrorMessage(
+            data,
+            response.status,
+            'No se pudo consultar el estado de Stripe Connect.',
+        ));
     }
 
+    const stripeAccountStatus = (data.status || 'NOT_CONNECTED') as AccountStatus;
+    const stripeExternalAccountLast4 = data.bankLast4 || undefined;
+    const stripeExternalAccountBank = data.bankName || (stripeExternalAccountLast4 ? 'Cuenta de débito' : undefined);
+
     return {
-        status: 'NOT_CONNECTED',
-        chargesEnabled: false,
-        payoutsEnabled: false,
+        status: stripeAccountStatus,
+        accountId: data.accountId || undefined,
+        chargesEnabled: stripeAccountStatus === 'ACTIVE',
+        payoutsEnabled: stripeAccountStatus === 'ACTIVE',
+        bankLast4: stripeExternalAccountLast4,
+        bankName: stripeExternalAccountBank,
     };
 }
 
@@ -293,16 +292,20 @@ export async function generateOnboardingLink(
  * 3. Consultar Saldo Disponible (REST)
  * Consulta el saldo actual en Stripe del conductor.
  */
-export async function fetchWalletBalance(driverToken: string): Promise<WalletBalance> {
+export async function fetchWalletBalance(
+    driverToken: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<WalletBalance> {
     const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/balance`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
             'Authorization': `Bearer ${driverToken}`
-        }
+        },
+        signal: options.signal,
     });
 
-    const data = await response.json();
+    const data = await parseApiResponse(response);
     if (!response.ok) {
         throw new Error(data.error || 'No se pudo consultar el saldo en Stripe.');
     }
@@ -349,7 +352,7 @@ export async function settleWalletTrip(
 
 export async function fetchWalletTripsPage(
     driverToken: string,
-    opts: { limit?: number; nextToken?: string | null; fromDate?: string | null } = {}
+    opts: { limit?: number; nextToken?: string | null; fromDate?: string | null; signal?: AbortSignal } = {}
 ): Promise<WalletTripPage> {
     const params = new URLSearchParams();
     if (opts.limit) params.append('limit', String(opts.limit));
@@ -361,7 +364,8 @@ export async function fetchWalletTripsPage(
         method: 'GET',
         headers: {
             'Authorization': `Bearer ${driverToken}`
-        }
+        },
+        signal: opts.signal,
     });
 
     const data = await parseApiResponse(response);
@@ -382,27 +386,29 @@ export async function fetchWalletTripsPage(
  */
 export async function fetchStripeTransactions(
     driverToken: string,
-    opts: { limit?: number; startingAfter?: string } = {}
-): Promise<WalletTransaction[]> {
+    opts: { limit?: number; startingAfter?: string | null; fromDate?: string | null; signal?: AbortSignal } = {}
+): Promise<WalletTransactionPage> {
     const params: string[] = [];
     if (opts.limit) params.push(`limit=${encodeURIComponent(String(opts.limit))}`);
     if (opts.startingAfter) params.push(`startingAfter=${encodeURIComponent(opts.startingAfter)}`);
+    if (opts.fromDate) params.push(`fromDate=${encodeURIComponent(opts.fromDate)}`);
     const qs = params.join('&');
     const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transactions${qs ? `?${qs}` : ''}`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
             'Authorization': `Bearer ${driverToken}`
-        }
+        },
+        signal: opts.signal,
     });
 
-    const data = await response.json();
+    const data = await parseApiResponse(response);
     if (!response.ok) {
         throw new Error(data.error || 'No se pudo consultar el historial de payouts.');
     }
 
-    // El endpoint /wallet/transactions devuelve directamente un array de objetos de transacciones ya formateado.
-    return (data || []).map((p: any) => {
+    const rawItems = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+    const items = rawItems.map((p: any) => {
         let status: TransactionStatus = 'PENDING';
         if (p.status === 'COMPLETED' || p.status === 'paid') {
             status = 'COMPLETED';
@@ -424,15 +430,19 @@ export async function fetchStripeTransactions(
             availableAt: p.availableAt || p.createdAt
         };
     });
+
+    return {
+        items,
+        nextToken: Array.isArray(data) ? null : (data?.nextToken ?? null),
+        hasMore: Array.isArray(data) ? false : Boolean(data?.hasMore),
+    };
 }
 
 /**
  * Los payouts manuales no estan disponibles para conductores.
  * El backend ejecuta depositos semanales automaticos.
  */
-export async function requestPayout(driverToken: string, amountCents = 0): Promise<WalletPayout> {
-    void driverToken;
-    void amountCents;
+export async function requestPayout(_driverToken: string, _amountCents = 0): Promise<WalletPayout> {
     throw new Error('Los retiros manuales estan deshabilitados. Los depositos se ejecutan automaticamente cada semana.');
 }
 
@@ -452,7 +462,6 @@ export function subscribeToPayoutUpdates(
             if (raw) onNext(raw);
         },
         error: (err: any) => {
-            void 0;
             if (onError) onError(err);
         }
     });
@@ -473,7 +482,6 @@ export function subscribeToProviderStripeUpdates(
             if (raw) onNext(raw);
         },
         error: (err: any) => {
-            void 0;
             if (onError) onError(err);
         }
     });

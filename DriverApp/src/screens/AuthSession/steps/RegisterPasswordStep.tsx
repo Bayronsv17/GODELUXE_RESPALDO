@@ -55,7 +55,13 @@ export function RegisterPasswordStep({
         onPress={onRegister}
         disabled={!password || loading}
       >
-        {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('registration.next', 'Next')}</Text>}
+        {loading ? (
+          <ActivityIndicator color="#FFF" />
+        ) : (
+          <Text style={styles.primaryButtonText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>
+            {t('registration.next', 'Next')}
+          </Text>
+        )}
       </TouchableOpacity>
     </>
   );

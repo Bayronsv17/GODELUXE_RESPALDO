@@ -3,6 +3,7 @@ import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PassengerPreference } from '../types';
 
 type PreferenceConfig = {
@@ -34,6 +35,7 @@ export default function PassengerPreferencesCard({
   onDismiss,
 }: Props) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [visible, setVisible] = useState(true);
   const translateY = useRef(new Animated.Value(-24)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -76,6 +78,7 @@ export default function PassengerPreferencesCard({
     <Animated.View
       style={[
         styles.container,
+        { top: Math.max(insets.top + 76, 96) },
         {
           opacity,
           transform: [{ translateY }],
@@ -85,7 +88,7 @@ export default function PassengerPreferencesCard({
     >
       <View style={styles.card}>
         <View style={styles.header}>
-          <Text style={styles.title}>
+          <Text style={styles.title} numberOfLines={2} ellipsizeMode="tail">
             {passengerName ? t('preferences.titleWithName', { name: passengerName }) : t('preferences.title', 'Passenger preferences')}
           </Text>
           <TouchableOpacity
@@ -121,7 +124,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 20,
     right: 20,
-    top: 96,
     zIndex: 30,
   },
   card: {
@@ -143,6 +145,7 @@ const styles = StyleSheet.create({
   },
   title: {
     flex: 1,
+    minWidth: 0,
     color: '#1C1C1E',
     fontSize: 15,
     fontWeight: '800',
@@ -150,6 +153,7 @@ const styles = StyleSheet.create({
   closeButton: {
     width: 30,
     height: 30,
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

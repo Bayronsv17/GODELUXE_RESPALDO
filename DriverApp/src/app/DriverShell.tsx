@@ -4,7 +4,7 @@ import AnalyticsDashboardScreen from '../screens/AnalyticsDashboardScreen';
 import ChatScreen from '../screens/ChatScreen';
 import HomeScreen from '../screens/HomeScreen';
 import InboxScreen from '../screens/InboxScreen';
-import OnboardingScreen from '../screens/OnboardingScreen';
+import OnboardingScreen, { OnboardingExitReason } from '../screens/OnboardingScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import WalletScreen from '../screens/WalletScreen';
 import { DrawerMenu } from '../components/DrawerMenu';
@@ -19,7 +19,7 @@ interface Props {
   driverAccount: DriverAccount;
   hasOnboarding: boolean;
   onDeleteAccount: () => void;
-  onFinishOnboarding: () => void;
+  onExitOnboarding: (reason: OnboardingExitReason) => void;
   onSignOut: () => void;
 }
 
@@ -29,7 +29,7 @@ export function DriverShell({
   driverAccount,
   hasOnboarding,
   onDeleteAccount,
-  onFinishOnboarding,
+  onExitOnboarding,
   onSignOut,
 }: Props) {
   const {
@@ -54,7 +54,13 @@ export function DriverShell({
   }, [closeOverlay]);
 
   if (hasOnboarding) {
-    return <OnboardingScreen onDone={onFinishOnboarding} />;
+    return (
+      <OnboardingScreen
+        mode="approval"
+        driverFirstName={driverAccount.firstName}
+        onExit={onExitOnboarding}
+      />
+    );
   }
 
   return (
@@ -84,7 +90,11 @@ export function DriverShell({
           closing={closingOverlayRoute === 'account'}
           onClosed={handleOverlayClosed}
         >
-          <ProfileScreen onBack={requestCloseOverlay} onDeleteAccount={onDeleteAccount} />
+          <ProfileScreen
+            onBack={requestCloseOverlay}
+            onOpenSupport={() => navigate('support')}
+            onDeleteAccount={onDeleteAccount}
+          />
         </ScreenOverlay>
       )}
 
@@ -110,11 +120,24 @@ export function DriverShell({
         </ScreenOverlay>
       )}
 
+      {(overlay.showGuide || closingOverlayRoute === 'guide') && (
+        <ScreenOverlay
+          closing={closingOverlayRoute === 'guide'}
+          onClosed={handleOverlayClosed}
+        >
+          <OnboardingScreen
+            mode="replay"
+            driverFirstName={driverAccount.firstName}
+            onExit={requestCloseOverlay}
+          />
+        </ScreenOverlay>
+      )}
+
       <DrawerMenu
         isOpen={isDrawerOpen}
         activeRouteId={activeRouteId}
         driverAccount={driverAccount}
-        email={authUser.email}
+        email={authUser.email || authUser.phone || ''}
         hasActiveOrder={Boolean(activeOrder)}
         onClose={closeDrawer}
         onNavigate={navigate}

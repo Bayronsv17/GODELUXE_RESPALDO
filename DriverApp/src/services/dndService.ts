@@ -5,7 +5,7 @@
  *
  * NIVEL 1 (implementado aquí — sin permisos extra):
  *   - Un flag de memoria `_isDriving` que cualquier parte de la app puede consultar
- *     antes de mostrar una notificación local para suprimirla si el conductor está en ruta.
+ *     antes de mostrar avisos in-app si el conductor está en ruta.
  *   - Persiste el estado en AsyncStorage para recuperarlo tras un restart.
  *
  * NIVEL 2 (comentado, requiere permiso especial del OS):
@@ -22,8 +22,8 @@
  *   // Al completar/cancelar:
  *   await exitDrivingMode();
  *
- *   // Antes de mostrar una notificación local:
- *   if (!isDrivingMode()) { showLocalNotification(...); }
+ *   // Antes de mostrar un aviso in-app:
+ *   if (!isDrivingMode()) { mostrarAvisoEnPantalla(); }
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';

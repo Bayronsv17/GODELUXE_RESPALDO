@@ -1,7 +1,18 @@
 ﻿const crypto = require('crypto');
 const https = require('https');
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
-const { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
+const { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
+const {
+    addFinancialData,
+    buildPerformanceSummary,
+    createValidationError,
+    decodeWalletTripsCursor,
+    encodeWalletTripsCursor,
+    getSafeTripsLimit,
+    getWalletTripsOrderKey,
+    parseOptionalTripDateRange,
+    parsePerformanceDateRange,
+} = require('./performance-helpers');
 
 const dbClient = new DynamoDBClient({ region: "us-east-1" });
 const docClient = DynamoDBDocumentClient.from(dbClient);
@@ -788,53 +799,260 @@ const parseJsonBody = (event) => {
     }
 };
 
-const encodePageToken = (key) => key ? Buffer.from(JSON.stringify(key), 'utf8').toString('base64') : null;
-const decodePageToken = (token) => {
-    if (!token) return undefined;
-    try {
-        return JSON.parse(Buffer.from(token, 'base64').toString('utf8'));
-    } catch {
-        return undefined;
+const chunkItems = (items, size) => {
+    const chunks = [];
+    for (let index = 0; index < items.length; index += size) {
+        chunks.push(items.slice(index, index + size));
     }
+    return chunks;
 };
 
-const listWalletTrips = async ({ providerUserId, limit = 20, nextToken, fromDate }) => {
+const batchGetAllItems = async ({
+    tableName,
+    keys,
+    unavailableMessage,
+    projectionExpression,
+    expressionAttributeNames,
+}) => {
+    const fetchChunk = async (chunkKeys) => {
+        let pendingKeys = chunkKeys;
+        const found = [];
+
+        for (let attempt = 0; pendingKeys.length > 0 && attempt < 4; attempt += 1) {
+            if (attempt > 0) {
+                await new Promise(resolve => setTimeout(resolve, 25 * (2 ** (attempt - 1))));
+            }
+
+            const result = await docClient.send(new BatchGetCommand({
+                RequestItems: {
+                    [tableName]: {
+                        Keys: pendingKeys,
+                        ...(projectionExpression ? { ProjectionExpression: projectionExpression } : {}),
+                        ...(expressionAttributeNames ? { ExpressionAttributeNames: expressionAttributeNames } : {}),
+                    },
+                },
+            }));
+            found.push(...(result.Responses?.[tableName] || []));
+            pendingKeys = result.UnprocessedKeys?.[tableName]?.Keys || [];
+        }
+
+        if (pendingKeys.length > 0) {
+            const error = new Error(unavailableMessage);
+            error.statusCode = 503;
+            error.code = 'BATCH_DATA_UNAVAILABLE';
+            throw error;
+        }
+
+        return found;
+    };
+
+    const batches = await Promise.all(chunkItems(keys, 100).map(fetchChunk));
+    return batches.flat();
+};
+
+const getSettlementMovements = async (orders, providerUserId) => {
+    const movementIds = [...new Set((orders || [])
+        .map(order => order?.id)
+        .filter(Boolean)
+        .map(orderId => `settle:${orderId}`))];
+    if (movementIds.length === 0) return new Map();
+    const movements = await batchGetAllItems({
+        tableName: DRIVER_BALANCE_MOVEMENT_TABLE_NAME,
+        keys: movementIds.map(id => ({ id })),
+        unavailableMessage: 'No se pudieron consultar todos los movimientos financieros',
+        projectionExpression: '#id, #providerUserId, #orderId, #movementType, #grossCents, #platformFeeCents, #netCents, #currency',
+        expressionAttributeNames: {
+            '#id': 'id',
+            '#providerUserId': 'providerUserId',
+            '#orderId': 'orderId',
+            '#movementType': 'movementType',
+            '#grossCents': 'grossCents',
+            '#platformFeeCents': 'platformFeeCents',
+            '#netCents': 'netCents',
+            '#currency': 'currency',
+        },
+    });
+    return new Map(movements
+        .filter(movement => (
+            movement?.providerUserId === providerUserId
+            && movement.id === `settle:${movement.orderId}`
+            && movement.movementType === 'TRIP_SETTLED'
+        ))
+        .map(movement => [movement.id, movement]));
+};
+
+const hydrateLegacyBufferedTrips = async (bufferedItems, carId) => {
+    if (!bufferedItems.length) return [];
+    if (bufferedItems.length > 50) {
+        throw createValidationError('nextToken contiene demasiados elementos', 'INVALID_CURSOR');
+    }
+
+    const requestedById = new Map(bufferedItems.map(item => [item.id, item]));
+    const storedItems = await batchGetAllItems({
+        tableName: ORDER_TABLE_NAME,
+        keys: [...requestedById.keys()].map(id => ({ id })),
+        unavailableMessage: 'No se pudo validar el cursor anterior',
+    });
+    const storedById = new Map(storedItems.map(item => [item.id, item]));
+
+    return bufferedItems
+        .map(candidate => storedById.get(candidate.id))
+        .filter((stored) => (
+            stored?.status === 'COMPLETED'
+            && stored.carId === carId
+            && stored.createdAt === requestedById.get(stored.id)?.createdAt
+        ));
+};
+
+const buildTripsKeyCondition = ({ carId, fromDate, toDate }) => {
+    const expressionValues = {
+        ':carId': carId,
+        ':completed': 'COMPLETED',
+    };
+    let keyCondition = 'carId = :carId';
+
+    if (fromDate && toDate) {
+        keyCondition += ' AND createdAt BETWEEN :fromDate AND :toDate';
+        expressionValues[':fromDate'] = fromDate;
+        expressionValues[':toDate'] = toDate;
+    } else if (fromDate) {
+        keyCondition += ' AND createdAt >= :fromDate';
+        expressionValues[':fromDate'] = fromDate;
+    } else if (toDate) {
+        keyCondition += ' AND createdAt <= :toDate';
+        expressionValues[':toDate'] = toDate;
+    }
+
+    return { expressionValues, keyCondition };
+};
+
+const listWalletTrips = async ({ providerUserId, limit = 20, nextToken, fromDate, toDate, includeFinancial = false }) => {
+    const dateRange = parseOptionalTripDateRange(fromDate, toDate);
     const car = await getCarByUserId(providerUserId);
     if (!car?.id) {
         return { items: [], nextToken: null, hasMore: false };
     }
 
-    const safeLimit = Math.max(1, Math.min(50, Number.parseInt(String(limit), 10) || 20));
-    const expressionValues = {
-        ':carId': car.id,
-        ':completed': 'COMPLETED',
-    };
-    let keyCondition = 'carId = :carId';
+    const safeLimit = getSafeTripsLimit(limit);
+    const cursor = decodeWalletTripsCursor(nextToken, car.id);
+    const collected = await hydrateLegacyBufferedTrips(cursor.bufferedItems, car.id);
+    let exclusiveStartKey = cursor.exclusiveStartKey;
+    let shouldQuery = !nextToken || Boolean(exclusiveStartKey);
+    const { expressionValues, keyCondition } = buildTripsKeyCondition({
+        carId: car.id,
+        ...dateRange,
+    });
 
-    if (fromDate) {
-        keyCondition += ' AND createdAt >= :fromDate';
-        expressionValues[':fromDate'] = fromDate;
+    while (collected.length < safeLimit + 1 && shouldQuery) {
+        const result = await docClient.send(new QueryCommand({
+            TableName: ORDER_TABLE_NAME,
+            IndexName: 'byCarCreatedAt',
+            KeyConditionExpression: keyCondition,
+            FilterExpression: '#status = :completed',
+            ExpressionAttributeNames: {
+                '#status': 'status',
+            },
+            ExpressionAttributeValues: expressionValues,
+            ScanIndexForward: false,
+            Limit: Math.max(25, safeLimit),
+            ExclusiveStartKey: exclusiveStartKey,
+        }));
+
+        collected.push(...(result.Items || []));
+        exclusiveStartKey = result.LastEvaluatedKey;
+        shouldQuery = Boolean(exclusiveStartKey);
     }
 
-    const result = await docClient.send(new QueryCommand({
-        TableName: ORDER_TABLE_NAME,
-        IndexName: 'byCarCreatedAt',
-        KeyConditionExpression: keyCondition,
-        FilterExpression: '#status = :completed',
-        ExpressionAttributeNames: {
-            '#status': 'status',
-        },
-        ExpressionAttributeValues: expressionValues,
-        ScanIndexForward: false,
-        Limit: safeLimit,
-        ExclusiveStartKey: decodePageToken(nextToken),
-    }));
+    const selectedItems = collected.slice(0, safeLimit);
+    const hasMore = collected.length > safeLimit;
+    const lastReturnedKey = hasMore ? getWalletTripsOrderKey(selectedItems[selectedItems.length - 1]) : null;
+    if (hasMore && !lastReturnedKey) {
+        const error = new Error('No se pudo construir el cursor del historial');
+        error.statusCode = 500;
+        error.code = 'CURSOR_BUILD_FAILED';
+        throw error;
+    }
+
+    const items = includeFinancial
+        ? addFinancialData(selectedItems, await getSettlementMovements(selectedItems, providerUserId))
+        : selectedItems;
 
     return {
-        items: result.Items || [],
-        nextToken: encodePageToken(result.LastEvaluatedKey),
-        hasMore: Boolean(result.LastEvaluatedKey),
+        items,
+        nextToken: hasMore ? encodeWalletTripsCursor(lastReturnedKey) : null,
+        hasMore,
     };
+};
+
+const listCompletedOrdersForPerformance = async ({ carId, fromDate, toDate }) => {
+    const orders = [];
+    let exclusiveStartKey;
+    const { expressionValues, keyCondition } = buildTripsKeyCondition({ carId, fromDate, toDate });
+
+    do {
+        const result = await docClient.send(new QueryCommand({
+            TableName: ORDER_TABLE_NAME,
+            IndexName: 'byCarCreatedAt',
+            KeyConditionExpression: keyCondition,
+            FilterExpression: '#status = :completed',
+            ExpressionAttributeNames: {
+                '#status': 'status',
+                '#id': 'id',
+                '#distance': 'distance',
+                '#providerRating': 'providerRating',
+                '#currency': 'currency',
+            },
+            ProjectionExpression: '#id, #distance, #providerRating, #currency',
+            ExpressionAttributeValues: expressionValues,
+            ScanIndexForward: false,
+            ExclusiveStartKey: exclusiveStartKey,
+        }));
+        orders.push(...(result.Items || []));
+        exclusiveStartKey = result.LastEvaluatedKey;
+    } while (exclusiveStartKey);
+
+    return orders;
+};
+
+const getWalletPerformanceSummary = async ({ providerUserId, fromDate, toDate }) => {
+    const range = parsePerformanceDateRange(fromDate, toDate);
+    const car = await getCarByUserId(providerUserId);
+    if (!car?.id) return buildPerformanceSummary([], new Map());
+
+    const orders = await listCompletedOrdersForPerformance({
+        carId: car.id,
+        fromDate: range.fromDate,
+        toDate: range.toDate,
+    });
+    const movements = await getSettlementMovements(orders, providerUserId);
+    return buildPerformanceSummary(orders, movements);
+};
+
+const isWalletReadRoute = (path, method) => method === 'GET' && (
+    path.endsWith('/wallet/performance/summary')
+    || path.endsWith('/wallet/trips')
+);
+
+const handleWalletReadRoute = async (event, path, driver) => {
+    const params = event.queryStringParameters || {};
+    if (path.endsWith('/wallet/performance/summary')) {
+        const summary = await getWalletPerformanceSummary({
+            providerUserId: driver.sub,
+            fromDate: params.fromDate,
+            toDate: params.toDate,
+        });
+        return c(200, summary);
+    }
+
+    const page = await listWalletTrips({
+        providerUserId: driver.sub,
+        limit: params.limit,
+        nextToken: params.nextToken,
+        fromDate: params.fromDate,
+        toDate: params.toDate,
+        includeFinancial: String(params.includeFinancial || '').toLowerCase() === 'true',
+    });
+    return c(200, page);
 };
 
 const getProviderByUserId = async (driverId) => {
@@ -849,6 +1067,219 @@ const getProviderByUserId = async (driverId) => {
     }));
 
     return result.Items?.[0] || null;
+};
+
+const hashSessionToken = (sessionToken) =>
+    crypto.createHash('sha256').update(String(sessionToken || ''), 'utf8').digest('hex');
+
+const sanitizeSessionResponse = (provider) => ({
+    activeSessionId: provider?.activeSessionId || null,
+    activeSessionStartedAt: provider?.activeSessionStartedAt || null,
+    activeSessionLastSeenAt: provider?.activeSessionLastSeenAt || null,
+    activeSessionExpiresAt: provider?.activeSessionExpiresAt || null,
+});
+
+const parseDriverSessionBody = (event) => {
+    const body = parseJsonBody(event);
+    return {
+        sessionId: typeof body.sessionId === 'string' ? body.sessionId.trim() : '',
+        sessionToken: typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '',
+        fcmToken: typeof body.fcmToken === 'string' ? body.fcmToken.trim() : '',
+    };
+};
+
+const claimDriverSession = async (driverId, body) => {
+    if (!body.sessionId || !body.sessionToken) {
+        return c(400, { ok: false, code: 'SESSION_REQUIRED', error: 'sessionId y sessionToken son requeridos' });
+    }
+
+    const provider = await getProviderByUserId(driverId);
+    if (!provider?.id) {
+        return c(200, { ok: true, skipped: true, code: 'PROVIDER_NOT_FOUND' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const tokenHash = hashSessionToken(body.sessionToken);
+
+    try {
+        const updateNames = {
+            '#activeSessionId': 'activeSessionId',
+            '#activeSessionTokenHash': 'activeSessionTokenHash',
+            '#activeSessionStartedAt': 'activeSessionStartedAt',
+            '#activeSessionLastSeenAt': 'activeSessionLastSeenAt',
+            '#activeSessionExpiresAt': 'activeSessionExpiresAt',
+            '#fcmToken': 'fcmToken',
+        };
+        const updateValues = {
+            ':sessionId': body.sessionId,
+            ':tokenHash': tokenHash,
+            ':now': nowIso,
+        };
+        let updateExpression = 'SET #activeSessionId = :sessionId, #activeSessionTokenHash = :tokenHash, #activeSessionStartedAt = :now, #activeSessionLastSeenAt = :now';
+
+        if (body.fcmToken) {
+            updateValues[':fcmToken'] = body.fcmToken;
+            updateExpression += ', #fcmToken = :fcmToken';
+        }
+
+        // A new login replaces the previous device session. This session is
+        // intentionally not a TTL-based lease: drivers may be inactive or
+        // offline without being signed out.
+        // Until the new device registers its FCM token, remove the old
+        // device token so trip notifications cannot be sent to it.
+        const fieldsToRemove = ['#activeSessionExpiresAt'];
+        if (!body.fcmToken) fieldsToRemove.push('#fcmToken');
+        updateExpression += ` REMOVE ${fieldsToRemove.join(', ')}`;
+
+        const result = await docClient.send(new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { id: provider.id },
+            UpdateExpression: updateExpression,
+            ExpressionAttributeNames: updateNames,
+            ExpressionAttributeValues: updateValues,
+            ReturnValues: 'ALL_NEW',
+        }));
+
+        return c(200, {
+            ok: true,
+            code: 'SESSION_CLAIMED',
+            session: sanitizeSessionResponse(result.Attributes),
+        });
+    } catch (err) {
+        throw err;
+    }
+};
+
+const updateActiveDriverSession = async (driverId, body, options = {}) => {
+    if (!body.sessionId || !body.sessionToken) {
+        return c(400, { ok: false, code: 'SESSION_REQUIRED', error: 'sessionId y sessionToken son requeridos' });
+    }
+
+    const provider = await getProviderByUserId(driverId);
+    if (!provider?.id) {
+        return c(404, { ok: false, code: 'PROVIDER_NOT_FOUND', error: 'Provider no encontrado' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const tokenHash = hashSessionToken(body.sessionToken);
+
+    if (!provider.activeSessionId) {
+        return claimDriverSession(driverId, body);
+    }
+
+    if (
+        provider.activeSessionId !== body.sessionId ||
+        provider.activeSessionTokenHash !== tokenHash
+    ) {
+        return c(401, {
+            ok: false,
+            code: 'SESSION_REPLACED',
+            error: 'La sesion fue iniciada en otro dispositivo',
+            session: sanitizeSessionResponse(provider),
+        });
+    }
+
+    const updateNames = {
+        '#activeSessionLastSeenAt': 'activeSessionLastSeenAt',
+        '#activeSessionExpiresAt': 'activeSessionExpiresAt',
+    };
+    const updateValues = {
+        ':now': nowIso,
+        ':sessionId': body.sessionId,
+        ':tokenHash': tokenHash,
+    };
+    let updateExpression = 'SET #activeSessionLastSeenAt = :now';
+
+    if (options.updateFcmToken && body.fcmToken) {
+        updateNames['#fcmToken'] = 'fcmToken';
+        updateValues[':fcmToken'] = body.fcmToken;
+        updateExpression += ', #fcmToken = :fcmToken';
+    }
+
+    updateExpression += ' REMOVE #activeSessionExpiresAt';
+
+    try {
+        const result = await docClient.send(new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { id: provider.id },
+            UpdateExpression: updateExpression,
+            ConditionExpression: '#activeSessionId = :sessionId AND #activeSessionTokenHash = :tokenHash',
+            ExpressionAttributeNames: {
+                ...updateNames,
+                '#activeSessionId': 'activeSessionId',
+                '#activeSessionTokenHash': 'activeSessionTokenHash',
+            },
+            ExpressionAttributeValues: updateValues,
+            ReturnValues: 'ALL_NEW',
+        }));
+
+        return c(200, {
+            ok: true,
+            code: options.updateFcmToken ? 'FCM_TOKEN_UPDATED' : 'SESSION_ACTIVE',
+            session: sanitizeSessionResponse(result.Attributes),
+        });
+    } catch (err) {
+        if (err?.name === 'ConditionalCheckFailedException') {
+            return c(401, { ok: false, code: 'SESSION_NOT_ACTIVE', error: 'Sesion no valida' });
+        }
+        throw err;
+    }
+};
+
+const releaseDriverSession = async (driverId, body) => {
+    if (!body.sessionId || !body.sessionToken) {
+        return c(400, { ok: false, code: 'SESSION_REQUIRED', error: 'sessionId y sessionToken son requeridos' });
+    }
+
+    const provider = await getProviderByUserId(driverId);
+    if (!provider?.id) {
+        return c(200, { ok: true, skipped: true, code: 'PROVIDER_NOT_FOUND' });
+    }
+
+    const tokenHash = hashSessionToken(body.sessionToken);
+    try {
+        await docClient.send(new UpdateCommand({
+            TableName: TABLE_NAME,
+            Key: { id: provider.id },
+            UpdateExpression: 'REMOVE activeSessionId, activeSessionTokenHash, activeSessionStartedAt, activeSessionLastSeenAt, activeSessionExpiresAt, fcmToken',
+            ConditionExpression: '#activeSessionId = :sessionId AND #activeSessionTokenHash = :tokenHash',
+            ExpressionAttributeNames: {
+                '#activeSessionId': 'activeSessionId',
+                '#activeSessionTokenHash': 'activeSessionTokenHash',
+            },
+            ExpressionAttributeValues: {
+                ':sessionId': body.sessionId,
+                ':tokenHash': tokenHash,
+            },
+        }));
+
+        return c(200, { ok: true, code: 'SESSION_RELEASED' });
+    } catch (err) {
+        if (err?.name === 'ConditionalCheckFailedException') {
+            return c(200, { ok: true, skipped: true, code: 'SESSION_NOT_ACTIVE' });
+        }
+        throw err;
+    }
+};
+
+const handleDriverSessionRoute = async (event, method, path, driver) => {
+    const body = parseDriverSessionBody(event);
+    if (path.endsWith('/driver/session/claim') && method === 'POST') {
+        return claimDriverSession(driver.sub, body);
+    }
+    if (path.endsWith('/driver/session/heartbeat') && method === 'POST') {
+        return updateActiveDriverSession(driver.sub, body);
+    }
+    if (path.endsWith('/driver/session/validate') && method === 'POST') {
+        return updateActiveDriverSession(driver.sub, body);
+    }
+    if (path.endsWith('/driver/session/fcm-token') && method === 'POST') {
+        return updateActiveDriverSession(driver.sub, body, { updateFcmToken: true });
+    }
+    if (path.endsWith('/driver/session/release') && method === 'POST') {
+        return releaseDriverSession(driver.sub, body);
+    }
+    return null;
 };
 
 const getCarByUserId = async (driverId) => {
@@ -1041,6 +1472,44 @@ exports.handler = async (event) => {
         };
     }
 
+    if (path.includes('/driver/session/')) {
+        const driver = getDriverInfoFromToken(event);
+        if (!driver || !driver.sub) {
+            return c(401, { ok: false, code: 'UNAUTHORIZED', error: 'No autorizado. Se requiere token JWT valido.' });
+        }
+
+        try {
+            const sessionResponse = await handleDriverSessionRoute(event, method, path, driver);
+            if (sessionResponse) return sessionResponse;
+            return c(404, { ok: false, code: 'NOT_FOUND', error: 'Ruta de sesion no encontrada' });
+        } catch (err) {
+            void 0;
+            return c(err.statusCode || 500, {
+                ok: false,
+                code: err.code || 'DRIVER_SESSION_ERROR',
+                error: err.message || 'Error procesando sesion de conductor',
+            });
+        }
+    }
+
+    // Performance and trip history only read local DynamoDB data. Keep them
+    // authenticated, but do not make their availability depend on Stripe/SSM.
+    if (isWalletReadRoute(path, method)) {
+        const driver = getDriverInfoFromToken(event);
+        if (!driver || !driver.sub) {
+            return c(401, { error: 'No autorizado. Se requiere token JWT valido.' });
+        }
+
+        try {
+            return await handleWalletReadRoute(event, path, driver);
+        } catch (err) {
+            return c(err.statusCode || 500, {
+                error: err.message || 'Error consultando datos de Wallet',
+                code: err.code,
+            });
+        }
+    }
+
     // Resolver parÃ¡metros secretos en ejecuciÃ³n
     if (!stripeSecretKey) {
         await internalAmplifyFunctionResolveSsmParams();
@@ -1079,17 +1548,6 @@ exports.handler = async (event) => {
     }
 
     try {
-        if (path.endsWith('/wallet/trips') && method === 'GET') {
-            const params = event.queryStringParameters || {};
-            const page = await listWalletTrips({
-                providerUserId: driver.sub,
-                limit: params.limit,
-                nextToken: params.nextToken,
-                fromDate: params.fromDate
-            });
-            return c(200, page);
-        }
-
         if (path.endsWith('/wallet/trips/settle') && method === 'POST') {
             const reqBody = parseJsonBody(event);
             if (!reqBody.orderId) {
@@ -1335,7 +1793,7 @@ exports.handler = async (event) => {
         if (path.endsWith('/wallet/transactions') && method === 'GET') {
             const accountId = await getStripeAccountIdFromDB(driver.sub);
             if (!accountId) {
-                return c(200, []); // Array vacÃ­o
+                return c(200, { items: [], nextToken: null, hasMore: false });
             }
 
             const params = event.queryStringParameters || {};
@@ -1343,6 +1801,10 @@ exports.handler = async (event) => {
             const stripeParams = new URLSearchParams();
             stripeParams.set('limit', String(payoutLimit));
             if (params.startingAfter) stripeParams.set('starting_after', params.startingAfter);
+            if (params.fromDate) {
+                const fromTs = Math.floor(new Date(params.fromDate).getTime() / 1000);
+                if (Number.isFinite(fromTs)) stripeParams.set('created[gte]', String(fromTs));
+            }
 
             const payouts = await Y(`https://api.stripe.com/v1/payouts?${stripeParams.toString()}`, {
                 method: "GET",
@@ -1365,7 +1827,11 @@ exports.handler = async (event) => {
                 availableAt: new Date(p.arrival_date * 1000).toISOString()
             }));
 
-            return c(200, list);
+            return c(200, {
+                items: list,
+                nextToken: payouts.has_more && payouts.data?.length ? payouts.data[payouts.data.length - 1].id : null,
+                hasMore: Boolean(payouts.has_more),
+            });
         }
 
         // â”€â”€â”€ 5.5. CAPTURA O CONFIRMACIÃ“N OFF-SESSION (/wallet/capture) â”€â”€â”€
@@ -1519,6 +1985,9 @@ exports.handler = async (event) => {
 
     } catch (err) {
         void 0;
-        return c(500, { error: err.message || 'Error interno del servidor de pagos' });
+        return c(err.statusCode || 500, {
+            error: err.message || 'Error interno del servidor de pagos',
+            code: err.code,
+        });
     }
 };

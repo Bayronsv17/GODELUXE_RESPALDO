@@ -1,85 +1,64 @@
 import React from 'react';
 import { ActivityIndicator, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { useTranslation } from 'react-i18next';
-import Icon from 'react-native-vector-icons/Ionicons';
 import { C } from '../../../theme/colors';
 import { styles } from '../styles';
 
 type LoginStepProps = {
-  email: string;
-  password: string;
-  showPass: boolean;
+  phone: string;
   loading: boolean;
   errorNode: React.ReactNode;
-  onEmailChange: (value: string) => void;
-  onPasswordChange: (value: string) => void;
-  onTogglePassword: () => void;
-  onLogin: () => void;
-  onForgot: () => void;
-  onRegister: () => void;
+  onPhoneChange: (value: string) => void;
+  onContinue: () => void;
+  onCreateAccount: () => void;
 };
 
 export function LoginStep({
-  email,
-  password,
-  showPass,
+  phone,
   loading,
   errorNode,
-  onEmailChange,
-  onPasswordChange,
-  onTogglePassword,
-  onLogin,
-  onForgot,
-  onRegister,
+  onPhoneChange,
+  onContinue,
+  onCreateAccount,
 }: LoginStepProps) {
-  const { t } = useTranslation();
   return (
     <>
-      <Text style={styles.title}>{t('auth.welcomeBack', 'Bienvenido de nuevo')}</Text>
+      <Text style={styles.title}>Inicia sesión</Text>
+      <Text style={styles.wizardSubtitle}>Ingresa tu número celular.</Text>
 
-      <TextInput
-        style={styles.cleanInput}
-        placeholder={t('auth.email', 'Correo electronico')}
-        placeholderTextColor={C.textMuted}
-        value={email}
-        onChangeText={onEmailChange}
-        keyboardType="email-address"
-        autoCapitalize="none"
-      />
-      <View style={styles.cleanDivider} />
-
-      <View style={styles.passwordRow}>
+      <View style={styles.phoneInputRow}>
+        <Text style={styles.phonePrefix}>+52</Text>
         <TextInput
-          style={[styles.cleanInput, { flex: 1, borderBottomWidth: 0, marginBottom: 0 }]}
-          placeholder={t('auth.password', 'Contraseña')}
+          style={styles.phoneInput}
+          placeholder="000 000 0000"
           placeholderTextColor={C.textMuted}
-          value={password}
-          onChangeText={onPasswordChange}
-          secureTextEntry={!showPass}
+          value={phone}
+          onChangeText={onPhoneChange}
+          keyboardType="phone-pad"
+          textContentType="telephoneNumber"
+          autoComplete="tel"
+          maxLength={14}
+          returnKeyType="done"
+          onSubmitEditing={onContinue}
         />
-        <TouchableOpacity onPress={onTogglePassword} style={styles.eyeIcon}>
-          <Icon name={showPass ? 'eye-off-outline' : 'eye-outline'} size={22} color={C.textPrimary} />
-        </TouchableOpacity>
       </View>
       <View style={styles.cleanDivider} />
 
-      <TouchableOpacity onPress={onForgot} style={{ alignSelf: 'flex-start', marginTop: 16 }}>
-        <Text style={styles.linkText}>{t('auth.forgotPassword', '¿Olvidaste tu contraseña?')}</Text>
-      </TouchableOpacity>
-
       <View style={styles.loginActions}>
         {errorNode}
-
         <TouchableOpacity
           style={[styles.primaryButton, loading && styles.disabledButton]}
-          onPress={onLogin}
+          onPress={onContinue}
           disabled={loading}
         >
-          {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>{t('auth.login', 'Iniciar sesion')}</Text>}
+          {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.primaryButtonText}>Iniciar sesión</Text>}
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={onRegister} style={styles.footerRow}>
-          <Text style={styles.linkTextDark}>{t('auth.createAccount', 'Crear una cuenta nueva')}</Text>
+        <TouchableOpacity
+          onPress={onCreateAccount}
+          style={[styles.secondaryButton, loading && styles.secondaryButtonDisabled]}
+          disabled={loading}
+        >
+          <Text style={styles.secondaryButtonText}>Crear o continuar registro</Text>
         </TouchableOpacity>
       </View>
     </>

@@ -91,6 +91,10 @@ export const onUpdateProviderByUserId = /* GraphQL */ `
       circulationCardPhotoUri
       reviewedAt
       rejectionReason
+      activeSessionId
+      activeSessionStartedAt
+      activeSessionLastSeenAt
+      activeSessionExpiresAt
       createdAt
       updatedAt
     }

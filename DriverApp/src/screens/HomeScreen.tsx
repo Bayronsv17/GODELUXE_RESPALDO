@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import {
   View,
@@ -13,6 +13,7 @@ import {
   Alert,
   Linking,
   Modal,
+  ToastAndroid,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,10 +35,17 @@ import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
 import ChatScreen from './ChatScreen';
 import { Car, DriverAccount, DriverStatus, Order } from '../types';
-import { haversineDistanceKm, EARTH_RADIUS_KM } from '../utils/locationUtils';
 import { useDriverLocation, DriverLocation, openLocationSettings } from '../hooks/useDriverLocation';
 import { useOrderManagement } from '../hooks/useOrderManagement';
 import { APP_CONFIG } from '../config/appConfig';
+import {
+  formatDistanceMeters,
+  getDirectionsLegMetrics,
+  GoogleDirectionsResult,
+  kilometersToMeters,
+  normalizeDirectionsResult,
+  RouteMetrics,
+} from '../utils/distanceUtils';
 import { getDemandZones, DemandZone, DEMAND_COLORS } from '../utils/demandZonesService';
 import { L } from '../theme/layout';
 import { useDriverStore } from '../store/useDriverStore';
@@ -58,18 +66,6 @@ interface Props {
   onSwitchAccount: () => Promise<void> | void;
 }
 
-type TravelInfo = {
-  distance?: number;
-  duration?: number;
-};
-
-type NavigationInstruction = {
-  distanceText?: string;
-  instructionText?: string;
-  maneuver?: string;
-  distanceMeters?: number;
-};
-
 type MapCoordinate = {
   latitude: number;
   longitude: number;
@@ -89,17 +85,20 @@ type RoutePlan = {
   key: string;
   origin: MapCoordinate;
   destination: MapCoordinate;
+  waypoints?: MapCoordinate[];
   markers: RoutePointMarkerConfig[];
 } | null;
 
-const sanitizeInstructionText = (raw?: string) => {
-  if (!raw) return '';
-  return raw
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
+type PreviewRouteMetrics = {
+  orderId: string;
+  routeKey: string;
+  pickup: RouteMetrics;
+  trip: RouteMetrics;
+};
+
+type ActiveRouteMetrics = {
+  routeKey: string;
+  metrics: RouteMetrics;
 };
 
 const translateInstruction = (text: string | undefined, t: (key: string) => string) => {
@@ -118,21 +117,8 @@ const translateInstruction = (text: string | undefined, t: (key: string) => stri
   return text;
 };
 
-const formatStepDistance = (meters?: number, fallbackText?: string) => {
-  if (typeof meters !== 'number' || Number.isNaN(meters)) {
-    return fallbackText || '--';
-  }
-
-  if (meters < 1000) {
-    return `${Math.max(1, Math.round(meters))} m`;
-  }
-
-  const km = meters / 1000;
-  if (km >= 10) return `${Math.round(km)} km`;
-  return `${km.toFixed(1)} km`;
-};
-
 const formatCurrency = (value: number) => `$${value.toFixed(2)}`;
+const OFFLINE_MAP_RECENTER_DELAY_MS = 1000;
 
 const getInstructionIconName = (maneuver?: string) => {
   if (!maneuver) return 'arrow-up-outline';
@@ -147,8 +133,33 @@ const getInstructionIconName = (maneuver?: string) => {
   return 'arrow-up-outline';
 };
 
-const shouldRouteToPickup = (status: DriverStatus) =>
+const isPickupPhase = (status: DriverStatus) =>
   status === 'ACCEPTED' || status === 'PICKING_UP_CLIENT' || status === 'ARRIVED';
+
+const shouldRouteToPickup = (status: DriverStatus) =>
+  status === 'ACCEPTED' || status === 'PICKING_UP_CLIENT';
+
+const toMapCoordinate = (latitude: unknown, longitude: unknown): MapCoordinate | null => {
+  if (
+    typeof latitude !== 'number' ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return null;
+  }
+
+  return {
+    // A decimetre-level precision is unnecessary for Directions and causes
+    // needless re-requests from normal GPS jitter.
+    latitude: Number(latitude.toFixed(4)),
+    longitude: Number(longitude.toFixed(4)),
+  };
+};
 
 export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
   const { t, i18n } = useTranslation();
@@ -164,15 +175,19 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   );
   const isConnected = useOfflineQueueStore(state => state.isConnected);
   const mapRef = useRef<MapView | null>(null);
+  const offlineRecenterTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const goPowerAnim = useRef(new Animated.Value(0)).current;
   const previewFittedOrderIdRef = useRef<string | null>(null);
   const lastNavigationSyncRef = useRef<number>(0);
-  const previousRoutePlanKeyRef = useRef<string | null>(null);
+  const currentRoutePlanKeyRef = useRef<string | null>(null);
+  const routeLocationRefreshKeyRef = useRef<string | null>(null);
   const isTogglingRef = useRef(false);
-  const [mapResetKey, setMapResetKey] = useState(0);
   // ── Sweep animation — ventana deslizante sobre coordenadas reales (iOS + Android) ──
   const {
     currentLocation,
+    liveLocation,
+    cachedLocation,
+    hasFreshLocation,
     hasLocationPermission,
     locationPermissionDenied,
     showLocationDisclosure,
@@ -181,15 +196,29 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     refreshCurrentLocation,
   } = useDriverLocation(car, setCar, mapRef as any, user?.userId);
 
-  const [travelInfo, setTravelInfo] = useState<TravelInfo>({});
-  const [navigationInstruction, setNavigationInstruction] = useState<NavigationInstruction>({});
+  const [activeRouteMetricsState, setActiveRouteMetrics] = useState<ActiveRouteMetrics | null>(null);
+  const [previewRouteMetricsState, setPreviewRouteMetrics] = useState<PreviewRouteMetrics | null>(null);
   const [loadingCar, setLoadingCar] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
   const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
   const [chatOrderId, setChatOrderId] = useState<string | null>(null);
   const [showRatingScreen, setShowRatingScreen] = useState(false);
   const earningsMultiplier = user?.earningsMultiplier ?? 1;
-  const matchingLocation = currentLocation ?? lastLocation ?? (APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION : null);
+  const developmentLocation = APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK
+    ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION
+    : null;
+  // Order discovery and backend location reporting must only use a fresh GPS
+  // reading. Route rendering may temporarily use the last known coordinate so
+  // accepting an order never removes the route while Android obtains a new fix.
+  const visibleLocation = liveLocation ?? cachedLocation ?? lastLocation ?? developmentLocation;
+  const routeOriginLocation = toMapCoordinate(
+    visibleLocation?.latitude,
+    visibleLocation?.longitude,
+  );
+  const clearRouteMetrics = useCallback(() => {
+    setActiveRouteMetrics(null);
+    setPreviewRouteMetrics(null);
+  }, []);
 
   // ─── Demand zones (heatmap) ────────────────────────────────────────────────
   const [demandZones, setDemandZones] = useState<DemandZone[]>([]);
@@ -217,9 +246,8 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     setCar,
     earningsMultiplier,
     vehicleTier: user?.vehicleTier,
-    travelInfoDistance: travelInfo.distance,
-    clearTravelInfo: () => setTravelInfo({}),
-    driverLocation: matchingLocation,
+    clearTravelInfo: clearRouteMetrics,
+    driverLocation: hasFreshLocation ? liveLocation : developmentLocation,
     driverId: user?.userId,           // UUID de Cognito = driverId del backend REST
   });
 
@@ -259,64 +287,62 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
   const previewOrder = nextOrder;
-  const effectiveCurrentLocation = matchingLocation;
   const shouldShowPreview = showPopup;
+  const routeLifecycleKey = (() => {
+    if (activeOrder) {
+      if (shouldRouteToPickup(driverStatus)) return `${activeOrder.id}:pickup`;
+      if (driverStatus === 'ARRIVED') return `${activeOrder.id}:arrived`;
+      if (driverStatus === 'STARTED') return `${activeOrder.id}:destination`;
+      return `${activeOrder.id}:none`;
+    }
+
+    if (shouldShowPreview && previewOrder) {
+      return `${previewOrder.id}:preview`;
+    }
+
+    return 'none';
+  })();
+
+  // The location watcher can take a few seconds to emit after the map remounts
+  // for a new order. Request one immediate fix as well; the last known location
+  // keeps the route visible in the meantime.
+  useEffect(() => {
+    if (routeLifecycleKey === 'none' || !hasLocationPermission || locationPermissionDenied) {
+      routeLocationRefreshKeyRef.current = null;
+      return;
+    }
+
+    if (hasFreshLocation) {
+      routeLocationRefreshKeyRef.current = null;
+      return;
+    }
+
+    if (routeLocationRefreshKeyRef.current === routeLifecycleKey) return;
+    routeLocationRefreshKeyRef.current = routeLifecycleKey;
+    refreshCurrentLocation().catch(() => undefined);
+  }, [
+    hasFreshLocation,
+    hasLocationPermission,
+    locationPermissionDenied,
+    refreshCurrentLocation,
+    routeLifecycleKey,
+  ]);
   const mapDirectionsLanguage = useMemo(() => {
     const lang = (i18n.resolvedLanguage || i18n.language || 'en').toLowerCase().replace('_', '-');
     return lang.split('-')[0] || 'en';
   }, [i18n.language, i18n.resolvedLanguage]);
 
-  const popupMetrics = useMemo(() => {
-    const order = ordersQueue[0];
-    if (!order) return null;
-    let pickupDist = 0;
-    if (effectiveCurrentLocation && order.originLatitude && order.originLongitude) {
-      pickupDist = haversineDistanceKm(
-        effectiveCurrentLocation.latitude,
-        effectiveCurrentLocation.longitude,
-        order.originLatitude,
-        order.originLongitude,
-      );
-    }
-    const pickupEta = Math.ceil((pickupDist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
-
-    let tripDist = 0;
-    if (order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude) {
-      tripDist = haversineDistanceKm(
-        order.originLatitude,
-        order.originLongitude,
-        order.destLatitude,
-        order.destLongitude,
-      );
-    }
-    const tripEta = Math.ceil((tripDist / APP_CONFIG.LOCATION.AVG_DRIVE_KMH) * 60) || 1;
-
-    return {
-      order,
-      pickupDistanceKm: pickupDist,
-      pickupEtaMinutes: pickupEta,
-      tripDistanceKm: tripDist,
-      tripEtaMinutes: tripEta,
-      totalDistanceKm: pickupDist + tripDist,
-      totalEtaMinutes: pickupEta + tripEta,
-    };
-  }, [ordersQueue, effectiveCurrentLocation]);
-
   // Solo pasamos initialRegion al MapView cuando ya tenemos la ubicación GPS real o cacheada.
   // 1. Prioridad: lastLocation (Memoria persistente - Uber Style - Instantáneo)
-  // 2. Fallback: effectiveCurrentLocation (GPS en vivo)
+  // 2. Fallback: visible live/cache location
   // 3. Fallback final: DEFAULT_REGION (Tepic) para evitar que el mapa arranque desde el espacio
-  const mapInitialRegion = useMemo<Region>(() => {
-    const loc = lastLocation || effectiveCurrentLocation;
-    const baseLoc = loc || APP_CONFIG.LOCATION.DEFAULT_REGION;
-
-    return {
-      latitude: baseLoc.latitude,
-      longitude: baseLoc.longitude,
-      latitudeDelta: 0.03,
-      longitudeDelta: 0.03,
-    };
-  }, []); // solo al montar
+  const initialMapLocation = cachedLocation || lastLocation || visibleLocation || APP_CONFIG.LOCATION.DEFAULT_REGION;
+  const mapInitialRegion: Region = {
+    latitude: initialMapLocation.latitude,
+    longitude: initialMapLocation.longitude,
+    latitudeDelta: 0.03,
+    longitudeDelta: 0.03,
+  };
 
   const uiState = useMemo<HomeUIState>(() => {
     if (activeOrder) return 'TRIP';
@@ -363,58 +389,25 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const destinationLocation = useMemo(() => {
     if (!activeOrder) return null;
     if (shouldRouteToPickup(driverStatus)) {
-      return {
-        latitude: Number(activeOrder.originLatitude.toFixed(4)),
-        longitude: Number(activeOrder.originLongitude.toFixed(4)),
-      };
+      return toMapCoordinate(activeOrder.originLatitude, activeOrder.originLongitude);
     }
-    return {
-      latitude: Number(activeOrder.destLatitude.toFixed(4)),
-      longitude: Number(activeOrder.destLongitude.toFixed(4)),
-    };
-  }, [activeOrder, driverStatus, effectiveCurrentLocation]);
-
-  const originLocation = useMemo(() => {
-    if (effectiveCurrentLocation) {
-      return {
-        latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
-        longitude: Number(effectiveCurrentLocation.longitude.toFixed(4))
-      };
-    }
-    if (activeOrder) {
-      return {
-        latitude: Number(activeOrder.originLatitude.toFixed(4)),
-        longitude: Number(activeOrder.originLongitude.toFixed(4))
-      };
+    if (driverStatus === 'STARTED') {
+      return toMapCoordinate(activeOrder.destLatitude, activeOrder.destLongitude);
     }
     return null;
-  }, [effectiveCurrentLocation, activeOrder]);
+  }, [activeOrder, driverStatus]);
 
-  const previewOriginLocation = useMemo(
-    () =>
-      effectiveCurrentLocation
-        ? {
-          latitude: Number(effectiveCurrentLocation.latitude.toFixed(4)),
-          longitude: Number(effectiveCurrentLocation.longitude.toFixed(4)),
-        }
-        : null,
-    [effectiveCurrentLocation],
-  );
+  const originLocation = routeOriginLocation;
+  const previewOriginLocation = routeOriginLocation;
 
   const previewPickupLocation = useMemo(() => {
     if (!previewOrder) return null;
-    return {
-      latitude: previewOrder.originLatitude,
-      longitude: previewOrder.originLongitude,
-    };
+    return toMapCoordinate(previewOrder.originLatitude, previewOrder.originLongitude);
   }, [previewOrder]);
 
   const previewDestinationLocation = useMemo(() => {
     if (!previewOrder) return null;
-    return {
-      latitude: previewOrder.destLatitude,
-      longitude: previewOrder.destLongitude,
-    };
+    return toMapCoordinate(previewOrder.destLatitude, previewOrder.destLongitude);
   }, [previewOrder]);
 
   const routePlan = useMemo<RoutePlan>(() => {
@@ -423,8 +416,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     if (activeOrder && originLocation && destinationLocation) {
       const mode: RouteMode = shouldRouteToPickup(driverStatus) ? 'pickup' : 'destination';
       const markerCoordinate = mode === 'pickup'
-        ? { latitude: activeOrder.originLatitude, longitude: activeOrder.originLongitude }
-        : { latitude: activeOrder.destLatitude, longitude: activeOrder.destLongitude };
+        ? toMapCoordinate(activeOrder.originLatitude, activeOrder.originLongitude)
+        : toMapCoordinate(activeOrder.destLatitude, activeOrder.destLongitude);
+      if (!markerCoordinate) return null;
       const keyParts = [
         activeOrder.id,
         mode,
@@ -450,10 +444,12 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
       };
     }
 
-    if (shouldShowPreview && previewPickupLocation && previewDestinationLocation) {
+    if (shouldShowPreview && previewOriginLocation && previewPickupLocation && previewDestinationLocation) {
       const keyParts = [
         previewOrder?.id || 'preview',
         'preview',
+        previewOriginLocation.latitude,
+        previewOriginLocation.longitude,
         previewPickupLocation.latitude,
         previewPickupLocation.longitude,
         previewDestinationLocation.latitude,
@@ -463,8 +459,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
       return {
         mode: 'preview',
         key: keyParts.join(':'),
-        origin: previewPickupLocation,
+        origin: previewOriginLocation,
         destination: previewDestinationLocation,
+        waypoints: [previewPickupLocation],
         markers: [
           {
             coordinate: previewPickupLocation,
@@ -490,10 +487,50 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     originLocation,
     previewDestinationLocation,
     previewOrder?.id,
+    previewOriginLocation,
     previewPickupLocation,
     shouldShowPreview,
     t,
   ]);
+
+  const routePlanKey = routePlan?.key ?? null;
+  // Bind metrics to the exact Directions request that produced them so a GPS
+  // update or phase transition can never surface values from an older route.
+  const activeRouteMetrics = activeRouteMetricsState?.routeKey === routePlanKey
+    ? activeRouteMetricsState.metrics
+    : null;
+  const previewRouteMetrics = previewRouteMetricsState?.routeKey === routePlanKey
+    ? previewRouteMetricsState
+    : null;
+
+  const popupMetrics = useMemo(() => {
+    const order = ordersQueue[0];
+    if (!order) return null;
+    const metrics = previewRouteMetrics?.orderId === order.id ? previewRouteMetrics : null;
+    const quotedTripMeters = typeof order.distance === 'number' && order.distance > 0
+      ? kilometersToMeters(order.distance)
+      : null;
+    const pickupDistanceMeters = metrics?.pickup.remainingMeters ?? null;
+    const tripDistanceMeters = quotedTripMeters ?? metrics?.trip.remainingMeters ?? null;
+    const pickupEtaMinutes = metrics?.pickup.durationMinutes ?? null;
+    const tripEtaMinutes = metrics?.trip.durationMinutes ?? null;
+    const totalDistanceMeters = pickupDistanceMeters != null && tripDistanceMeters != null
+      ? pickupDistanceMeters + tripDistanceMeters
+      : null;
+    const totalEtaMinutes = pickupEtaMinutes != null && tripEtaMinutes != null
+      ? pickupEtaMinutes + tripEtaMinutes
+      : null;
+
+    return {
+      order,
+      pickupDistanceMeters,
+      pickupEtaMinutes,
+      tripDistanceMeters,
+      tripEtaMinutes,
+      totalDistanceMeters,
+      totalEtaMinutes,
+    };
+  }, [ordersQueue, previewRouteMetrics]);
 
   useEffect(() => {
     if (!shouldShowPreview || !previewOrder) {
@@ -525,86 +562,67 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     previewDestinationLocation,
   ]);
 
-  // ── Sweep: ventana deslizante sobre las coordenadas reales de la ruta ──────────
-  // Funciona en iOS y Android (no depende de lineDashPhase que es solo iOS).
   useEffect(() => {
     lastNavigationSyncRef.current = 0;
+    setActiveRouteMetrics(null);
+    setPreviewRouteMetrics(null);
+  }, [activeOrder?.id, driverStatus, previewOrder?.id, routePlan?.mode]);
 
-    if (!routePlan || routePlan.mode === 'preview' || driverStatus === 'ONLINE' || driverStatus === 'OFFLINE') {
-      setTravelInfo({});
-      setNavigationInstruction({});
-    }
-
-    if (!routePlan) {
+  useLayoutEffect(() => {
+    currentRoutePlanKeyRef.current = routePlanKey;
+    if (!routePlanKey) {
       previewFittedOrderIdRef.current = null;
-      if (previousRoutePlanKeyRef.current) {
-        previousRoutePlanKeyRef.current = null;
-        setMapResetKey((value) => value + 1);
-      }
-    } else {
-      previousRoutePlanKeyRef.current = routePlan.key;
     }
-  }, [driverStatus, ordersQueue[0]?.id, routePlan?.key, routePlan?.mode]);
+  }, [routePlanKey]);
 
-  const onDirectionReady = (result: any) => {
+  const onDirectionReady = useCallback((result: GoogleDirectionsResult, mode: RouteMode, routeKey: string) => {
+    if (routeKey !== currentRoutePlanKeyRef.current) return;
     const now = Date.now();
-    if (now - lastNavigationSyncRef.current < 5000) {
+    if (mode !== 'preview' && now - lastNavigationSyncRef.current < 5000) {
       return;
     }
-    lastNavigationSyncRef.current = now;
-
-    setTravelInfo((prev) => {
-      const sameDistance = typeof prev.distance === 'number' && Math.abs(prev.distance - result.distance) < 0.05;
-      const sameDuration = typeof prev.duration === 'number' && Math.abs(prev.duration - result.duration) < 0.5;
-      if (sameDistance && sameDuration) return prev;
-      return { distance: result.distance, duration: result.duration };
-    });
-
-    const firstStep = result?.legs?.[0]?.steps?.[0];
-    const nextDistance = firstStep?.distance?.text;
-    const nextDistanceMeters = firstStep?.distance?.value;
-    const nextInstructionRaw = sanitizeInstructionText(firstStep?.html_instructions);
-    const nextInstruction = translateInstruction(nextInstructionRaw, t);
-    const nextManeuver = firstStep?.maneuver;
-    if (nextDistance || nextInstruction) {
-      setNavigationInstruction({
-        distanceText: nextDistance,
-        instructionText: nextInstruction,
-        maneuver: nextManeuver,
-        distanceMeters: nextDistanceMeters,
+    if (mode === 'preview') {
+      if (!previewOrder) return;
+      setPreviewRouteMetrics({
+        orderId: previewOrder.id,
+        routeKey,
+        pickup: getDirectionsLegMetrics(result, 0),
+        trip: getDirectionsLegMetrics(result, 1),
       });
+      return;
     }
 
-    if (!activeOrder) return;
+    lastNavigationSyncRef.current = now;
+    setActiveRouteMetrics({ routeKey, metrics: normalizeDirectionsResult(result) });
+  }, [previewOrder]);
 
-    /* Automatización desactivada para dar control manual al conductor y evitar saltos de estado */
-    /*
-    if (shouldRouteToPickup(driverStatus) && result.distance <= APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM) {
-      markOrderStarted();
+  const onDirectionsError = useCallback((mode: RouteMode, routeKey: string) => {
+    if (routeKey !== currentRoutePlanKeyRef.current) return;
+    if (mode === 'preview') {
+      setPreviewRouteMetrics(null);
+    } else {
+      setActiveRouteMetrics(null);
     }
-    */
-  };
+  }, []);
 
-  const showRidePhaseUi = Boolean(
-    activeOrder && (shouldRouteToPickup(driverStatus) || driverStatus === 'STARTED'),
-  );
-  const showCompleteRidePanel = Boolean(activeOrder && driverStatus === 'STARTED');
-  const isNearDestination = typeof travelInfo.distance === 'number' && travelInfo.distance <= APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM;
+  const nearThresholdMeters = kilometersToMeters(APP_CONFIG.LOCATION.NEAR_THRESHOLD_KM) ?? 0;
+  const isNearDestination = activeRouteMetrics?.remainingMeters != null &&
+    activeRouteMetrics.remainingMeters <= nearThresholdMeters;
   const canCompleteRide =
     Boolean(activeOrder && driverStatus === 'STARTED') &&
     (APP_CONFIG.ORDERS.ALLOW_MANUAL_COMPLETE_WHEN_STARTED || isNearDestination);
-  const ridePhaseLabel =
-    driverStatus === 'STARTED' ? t('home.droppingOffRider') : t('home.pickingUpClient');
-  const instructionDistance = formatStepDistance(
-    navigationInstruction.distanceMeters,
-    navigationInstruction.distanceText,
-  );
   const instructionTitle =
-    navigationInstruction.instructionText ||
+    (activeRouteMetrics?.instruction ? translateInstruction(activeRouteMetrics.instruction, t) : '') ||
     (driverStatus === 'STARTED' ? t('home.headToDestination') : t('home.headToPickup'));
-  const instructionIcon = getInstructionIconName(navigationInstruction.maneuver);
-  const activeRiderLabel = activeOrder?.userId || t('home.clientFallback');
-  const completeRideLabel = t('home.completeRide', { rideType: activeOrder?.type?.toUpperCase() || 'RIDE' });
+  const remainingDistance = driverStatus === 'ARRIVED'
+    ? t('trip.atPickup', 'At pickup point')
+    : activeRouteMetrics?.remainingMeters != null
+      ? formatDistanceMeters(activeRouteMetrics.remainingMeters)
+      : t('trip.routeUpdating', 'Route updating...');
+  const nextManeuverDistance = activeRouteMetrics?.nextManeuverMeters != null
+    ? formatDistanceMeters(activeRouteMetrics.nextManeuverMeters)
+    : null;
+  const instructionIcon = getInstructionIconName(activeRouteMetrics?.maneuver ?? undefined);
   const isGoDisabled = isTogglingAvailability || loadingCar;
 
   const openMainMenu = useCallback(() => {
@@ -686,8 +704,55 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     }, duration);
   }, []);
 
+  const clearOfflineAutoCenter = useCallback(() => {
+    if (offlineRecenterTimeoutRef.current) {
+      clearTimeout(offlineRecenterTimeoutRef.current);
+      offlineRecenterTimeoutRef.current = null;
+    }
+  }, []);
+
+  const scheduleOfflineAutoCenter = useCallback(() => {
+    if (uiState !== 'OFFLINE') return;
+
+    clearOfflineAutoCenter();
+    offlineRecenterTimeoutRef.current = setTimeout(async () => {
+      offlineRecenterTimeoutRef.current = null;
+      const knownLocation = currentLocation ?? cachedLocation ?? lastLocation ?? visibleLocation;
+
+      if (knownLocation) {
+        centerMapOnLocation(knownLocation, 650);
+        return;
+      }
+
+      if (!hasLocationPermission || locationPermissionDenied) return;
+
+      const freshLocation = await refreshCurrentLocation();
+      if (freshLocation) {
+        centerMapOnLocation(freshLocation, 650);
+      }
+    }, OFFLINE_MAP_RECENTER_DELAY_MS);
+  }, [
+    centerMapOnLocation,
+    clearOfflineAutoCenter,
+    currentLocation,
+    cachedLocation,
+    hasLocationPermission,
+    lastLocation,
+    locationPermissionDenied,
+    refreshCurrentLocation,
+    uiState,
+    visibleLocation,
+  ]);
+
+  useEffect(() => {
+    if (uiState !== 'OFFLINE') {
+      clearOfflineAutoCenter();
+    }
+    return clearOfflineAutoCenter;
+  }, [clearOfflineAutoCenter, uiState]);
+
   const handleCenterMap = useCallback(async () => {
-    const immediateLocation = currentLocation ?? lastLocation ?? effectiveCurrentLocation;
+    const immediateLocation = currentLocation ?? cachedLocation ?? lastLocation ?? visibleLocation;
 
     if (immediateLocation) {
       centerMapOnLocation(immediateLocation, 300);
@@ -721,18 +786,19 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   }, [
     centerMapOnLocation,
     currentLocation,
-    effectiveCurrentLocation,
+    cachedLocation,
     handleAcceptLocationDisclosure,
     hasLocationPermission,
     lastLocation,
     locationPermissionDenied,
     refreshCurrentLocation,
+    visibleLocation,
   ]);
 
   const handleNavigate = useCallback(() => {
     if (!activeOrder) return;
-    const lat = shouldRouteToPickup(driverStatus) ? activeOrder.originLatitude : activeOrder.destLatitude;
-    const lng = shouldRouteToPickup(driverStatus) ? activeOrder.originLongitude : activeOrder.destLongitude;
+    const lat = isPickupPhase(driverStatus) ? activeOrder.originLatitude : activeOrder.destLatitude;
+    const lng = isPickupPhase(driverStatus) ? activeOrder.originLongitude : activeOrder.destLongitude;
     const url = Platform.select({
       ios: `maps:0,0?q=${lat},${lng}`,
       android: `geo:0,0?q=${lat},${lng}`,
@@ -749,15 +815,19 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           updateOrderData({
             id: completedOrder.id,
             passengerRating: score,
-            passengerComment: comment || null,
-            passengerReviewedAt: new Date().toISOString(),
+            passengerComment: comment.trim() || null,
           }).catch((e) => {
-            void 0;
+            console.warn('Error al guardar rating del pasajero:', e);
+            const message = t(
+              'rating.saveErrorMessage',
+              'No pudimos guardar la calificación del pasajero.',
+            );
+            if (Platform.OS === 'android') {
+              ToastAndroid.show(message, ToastAndroid.LONG);
+            } else {
+              Alert.alert(t('rating.saveErrorTitle', 'No se guardó la calificación'), message);
+            }
           });
-          setShowRatingScreen(false);
-          finishCompletedFlow();
-        }}
-        onSkip={() => {
           setShowRatingScreen(false);
           finishCompletedFlow();
         }}
@@ -770,8 +840,12 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
       <TripSummaryScreen
         order={completedOrder}
         fareTotal={completedOrder.fareTotal ?? 0}
-        distanceKm={travelInfo.distance ?? 0}
-        durationMin={travelInfo.duration ?? 0}
+        quotedDistanceMeters={
+          typeof completedOrder.distance === 'number' && completedOrder.distance > 0
+            ? kilometersToMeters(completedOrder.distance)
+            : null
+        }
+        durationMin={null}
         onContinue={() => setShowRatingScreen(true)}
       />
     );
@@ -780,7 +854,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   return (
     <GestureHandlerRootView style={styles.container}>
       <MapView
-        key={`driver-map-${mapResetKey}`}
+        key={`driver-map-${routeLifecycleKey}`}
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
@@ -793,6 +867,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         pitchEnabled={true}
         rotateEnabled={true}
         zoomTapEnabled={true}
+        onPanDrag={scheduleOfflineAutoCenter}
       >
         {/* ── Zonas de alta demanda (heatmap) ─────────────────────────────── */}
         {/* Zonas de demanda desactivadas por diseño */}
@@ -801,13 +876,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           routePlan={routePlan}
           language={mapDirectionsLanguage}
           onDirectionsReady={onDirectionReady}
+          onDirectionsError={onDirectionsError}
         />
 
-        {effectiveCurrentLocation && (
+        {visibleLocation && (
           <UserLocationMarker
             coordinate={{
-              latitude: effectiveCurrentLocation.latitude,
-              longitude: effectiveCurrentLocation.longitude,
+              latitude: visibleLocation.latitude,
+              longitude: visibleLocation.longitude,
             }}
           />
         )}
@@ -854,7 +930,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         )}
 
         {/* Header persistente (Botón Menú) - Solo en ONLINE, en TRIP está integrado en el banner */}
-        {uiState === 'ONLINE' && effectiveCurrentLocation && (
+        {uiState === 'ONLINE' && visibleLocation && (
           <TouchableOpacity
             style={[styles.locateButton, { top: insets.top + 12 }]}
             onPress={handleCenterMap}
@@ -896,6 +972,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           <HomeStateOnline
             onDisconnect={toggleAvailability}
             loading={isTogglingAvailability}
+            currentArea={user?.city}
             onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
             onTriggerSOS={handleTriggerSOS}
           />
@@ -905,11 +982,11 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           <HomeStateRequest
             key={ordersQueue[0]?.id}
             order={ordersQueue[0]}
-            pickupDistanceKm={popupMetrics.pickupDistanceKm}
+            pickupDistanceMeters={popupMetrics.pickupDistanceMeters}
             pickupEtaMinutes={popupMetrics.pickupEtaMinutes}
-            tripDistanceKm={popupMetrics.tripDistanceKm}
+            tripDistanceMeters={popupMetrics.tripDistanceMeters}
             tripEtaMinutes={popupMetrics.tripEtaMinutes}
-            totalDistanceKm={popupMetrics.totalDistanceKm}
+            totalDistanceMeters={popupMetrics.totalDistanceMeters}
             totalEtaMinutes={popupMetrics.totalEtaMinutes}
             onAccept={handleAccept}
             onDecline={handleDecline}
@@ -921,7 +998,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             order={activeOrder}
             status={driverStatus}
             instructionTitle={instructionTitle}
-            instructionDistance={instructionDistance}
+            remainingDistance={remainingDistance}
+            nextManeuverDistance={nextManeuverDistance}
+            isRouteUpdating={driverStatus !== 'ARRIVED' && activeRouteMetrics?.remainingMeters == null}
             instructionIcon={instructionIcon}
             onArrived={markOrderArrived}
             onStart={markOrderStarted}
@@ -986,42 +1065,39 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         )}
       </Modal>
 
-      {/* Prominent Location Disclosure Modal (Google Play Compliance) */}
+      {/* Prominent location disclosure shown before the Android permission prompt. */}
       <Modal
         visible={showLocationDisclosure}
         transparent
         animationType="fade"
       >
         <View style={styles.disclosureOverlay}>
-                    <View style={styles.disclosureCard}>
+          <View style={styles.disclosureCard}>
             <View style={styles.disclosureIconContainer}>
-              <Icon name="location" size={36} color="#fbbf24" />
+              <Icon name="location" size={30} color="#fbbf24" />
             </View>
-            <Text style={styles.disclosureTitle}>{t('gpsModal.title', 'Uso de tu ubicación')}</Text>
+            <Text style={styles.disclosureTitle}>{t('gpsModal.title', 'Activa tu ubicación')}</Text>
             <Text style={styles.disclosureText}>
-              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> {t('gpsModal.description', 'recopila datos de tu ubicación en tiempo real, incluso cuando la aplicación está cerrada o no está en uso, con el fin de:')}
+              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> {t('gpsModal.description', 'usa tu ubicación, incluso si la app está cerrada, para asignarte viajes, calcular rutas y ayudarte en una emergencia.')}
             </Text>
-            <View style={styles.disclosureList}>
-              <View style={styles.disclosureItem}>
-                <Icon name="car-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>{t('gpsModal.assignTrips', 'Asignar y sugerir viajes cerca de tu ubicación exacta.')}</Text>
-              </View>
-              <View style={styles.disclosureItem}>
-                <Icon name="shield-checkmark-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>{t('gpsModal.ensureSafety', 'Garantizar tu seguridad durante la ruta (soporte y alerta SOS).')}</Text>
-              </View>
-              <View style={styles.disclosureItem}>
-                <Icon name="cash-outline" size={18} color="#fbbf24" />
-                <Text style={styles.disclosureItemText}>{t('gpsModal.calculateFares', 'Calcular tarifas de viaje exactas basadas en la distancia recorrida.')}</Text>
-              </View>
-            </View>
-            <Text style={styles.disclosureFooter}>{t('gpsModal.revokeInfo', 'Puedes revocar este permiso en cualquier momento desde los ajustes del sistema.')}</Text>
             <View style={styles.disclosureBtnRow}>
-              <TouchableOpacity style={[styles.disclosureBtn, styles.disclosureBtnAccept]} onPress={handleAcceptLocationDisclosure} activeOpacity={0.7}>
-                <Text style={styles.disclosureBtnAcceptText}>{t('gpsModal.allowAccess', 'Permitir Acceso al GPS')}</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('gpsModal.allowAccess', 'Activar ubicación')}
+                style={[styles.disclosureBtn, styles.disclosureBtnAccept]}
+                onPress={handleAcceptLocationDisclosure}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.disclosureBtnAcceptText}>{t('gpsModal.allowAccess', 'Activar ubicación')}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.disclosureBtn, styles.disclosureBtnDecline]} onPress={handleDeclineLocationDisclosure} activeOpacity={0.7}>
-                <Text style={styles.disclosureBtnDeclineText}>{t('gpsModal.maybeLater', 'Quizás más tarde')}</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t('gpsModal.maybeLater', 'Ahora no')}
+                style={[styles.disclosureBtn, styles.disclosureBtnDecline]}
+                onPress={handleDeclineLocationDisclosure}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.disclosureBtnDeclineText}>{t('gpsModal.maybeLater', 'Ahora no')}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -1035,14 +1111,14 @@ function RouteLayer({
   routePlan,
   language,
   onDirectionsReady,
+  onDirectionsError,
 }: {
   routePlan: RoutePlan;
   language: string;
-  onDirectionsReady: (result: any) => void;
+  onDirectionsReady: (result: GoogleDirectionsResult, mode: RouteMode, routeKey: string) => void;
+  onDirectionsError: (mode: RouteMode, routeKey: string) => void;
 }) {
   if (!routePlan) return null;
-
-  const shouldSyncDirections = routePlan.mode !== 'preview';
 
   return (
     <>
@@ -1050,6 +1126,7 @@ function RouteLayer({
         key={`${routePlan.key}:halo`}
         origin={routePlan.origin}
         destination={routePlan.destination}
+        waypoints={routePlan.waypoints}
         apikey={GOOGLE_MAPS_API_KEY}
         language={language}
         mode="DRIVING"
@@ -1060,12 +1137,12 @@ function RouteLayer({
         lineCap="round"
         lineJoin="round"
         resetOnChange
-        onError={() => void 0}
       />
       <MapViewDirections
         key={`${routePlan.key}:main`}
         origin={routePlan.origin}
         destination={routePlan.destination}
+        waypoints={routePlan.waypoints}
         apikey={GOOGLE_MAPS_API_KEY}
         language={language}
         mode="DRIVING"
@@ -1076,8 +1153,8 @@ function RouteLayer({
         lineCap="round"
         lineJoin="round"
         resetOnChange
-        onReady={shouldSyncDirections ? onDirectionsReady : undefined}
-        onError={() => void 0}
+        onReady={(result) => onDirectionsReady(result as GoogleDirectionsResult, routePlan.mode, routePlan.key)}
+        onError={() => onDirectionsError(routePlan.mode, routePlan.key)}
       />
       {routePlan.markers.map((marker) => (
         <RoutePointMarker
@@ -1165,19 +1242,19 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   disclosureIconContainer: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: 'rgba(251, 191, 36, 0.12)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   disclosureTitle: {
     color: '#1C1C1E',
     fontSize: 20,
     fontWeight: '800',
-    marginBottom: 12,
+    marginBottom: 8,
     textAlign: 'center',
     letterSpacing: -0.4,
   },
@@ -1186,34 +1263,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     textAlign: 'center',
-    marginBottom: 16,
-  },
-  disclosureList: {
-    width: '100%',
-    gap: 12,
-    marginBottom: 20,
-    backgroundColor: '#F8F9FA',
-    padding: 16,
-    borderRadius: 16,
-  },
-  disclosureItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-  },
-  disclosureItemText: {
-    flex: 1,
-    color: '#1C1C1E',
-    fontSize: 13,
-    fontWeight: '600',
-    lineHeight: 18,
-  },
-  disclosureFooter: {
-    color: '#8E8E93',
-    fontSize: 11,
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 16,
+    marginBottom: 22,
   },
   disclosureBtnRow: {
     flexDirection: 'column',

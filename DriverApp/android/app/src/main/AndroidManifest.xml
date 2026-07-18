@@ -40,6 +40,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="godeluxe" />
         </intent-filter>
+        <intent-filter>
+            <action android:name="OPEN_ORDER" />
+            <category android:name="android.intent.category.DEFAULT" />
+        </intent-filter>
       </activity>
 
       <meta-data

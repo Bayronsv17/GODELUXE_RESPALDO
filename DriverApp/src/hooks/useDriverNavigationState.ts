@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
-export type DriverRouteId = 'home' | 'wallet' | 'analytics' | 'inbox' | 'account' | 'earnings' | 'support';
+export type DriverRouteId = 'home' | 'wallet' | 'analytics' | 'inbox' | 'account' | 'earnings' | 'guide' | 'support';
 
 export function useDriverNavigationState() {
   const [activeRouteId, setActiveRouteId] = useState<DriverRouteId>('home');
@@ -24,6 +24,7 @@ export function useDriverNavigationState() {
     showInbox: activeRouteId === 'inbox',
     showProfile: activeRouteId === 'account',
     showHistory: activeRouteId === 'earnings',
+    showGuide: activeRouteId === 'guide',
     showSupport: activeRouteId === 'support',
   }), [activeRouteId]);
 

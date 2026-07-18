@@ -1,0 +1,23 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "QueryPerformanceIndexes",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:699167785952:table/Car-ighbnatywjdc3jucff2n4suz7u-dev/index/byUser",
+        "arn:aws:dynamodb:us-east-1:699167785952:table/Order-ighbnatywjdc3jucff2n4suz7u-dev/index/byCarCreatedAt"
+      ]
+    },
+    {
+      "Sid": "ReadPerformanceFinancialRecords",
+      "Effect": "Allow",
+      "Action": "dynamodb:BatchGetItem",
+      "Resource": [
+        "arn:aws:dynamodb:us-east-1:699167785952:table/Order-ighbnatywjdc3jucff2n4suz7u-dev",
+        "arn:aws:dynamodb:us-east-1:699167785952:table/DriverBalanceMovement-ighbnatywjdc3jucff2n4suz7u-dev"
+      ]
+    }
+  ]
+}

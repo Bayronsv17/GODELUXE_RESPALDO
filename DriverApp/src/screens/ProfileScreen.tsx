@@ -1,528 +1,643 @@
-﻿import React from 'react';
+import React from 'react';
 import {
-    View,
-    Text,
-    StyleSheet,
-    TouchableOpacity,
-    ScrollView,
-    StatusBar,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
 } from 'react-native';
-import Icon from 'react-native-vector-icons/Ionicons';
-import { S3Image } from '../components/S3Image';
-import { useDriverStore } from '../store/useDriverStore';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { S3Image } from '../components/S3Image';
+import { AppIcon } from '../components/ui/AppIcon';
+import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
 import { normalizeServiceType } from '../constants/driverConstants';
+import { useDriverStore } from '../store/useDriverStore';
+import { ProviderStatus } from '../types';
 
 interface Props {
-    onBack: () => void;
-    onDeleteAccount?: () => void;
+  onBack: () => void;
+  onOpenSupport: () => void;
+  onDeleteAccount?: () => void;
 }
 
-export default function ProfileScreen({ onBack, onDeleteAccount }: Props) {
-    const { t } = useTranslation();
-    const { driverAccount: user } = useDriverStore();
-    const insets = useSafeAreaInsets();
+type ProfileTone = 'success' | 'warning' | 'error';
 
-    if (!user) return null; // Safety check
+interface ProfileRow {
+  icon: string;
+  label: string;
+  value: string;
+  supporting?: string;
+  selectable?: boolean;
+}
 
-    // Deduplicate and clean names safely (no substring matching - only exact equals or repeated halves)
-    const cleanName = (name?: string) => {
-        if (!name) return '';
-        const t = name.replace(/\s+/g, ' ').trim();
-        const ws = t.split(/\s+/);
-        // Intra-field duplicate: "Juan Manuel Juan Manuel" → "Juan Manuel"
-        if (ws.length > 1 && ws.length % 2 === 0) {
-            const half = ws.length / 2;
-            if (ws.slice(0, half).join(' ').toLowerCase() === ws.slice(half).join(' ').toLowerCase()) {
-                return ws.slice(0, half).join(' ');
-            }
-        }
-        return t;
-    };
+interface DocumentRow {
+  icon: string;
+  label: string;
+  uri?: string;
+}
 
-    const firstNameClean = cleanName(user.firstName);
-    const lastNameClean = cleanName(user.lastName);
+const cleanNamePart = (name?: string) => {
+  if (!name) return '';
+  const trimmed = name.replace(/\s+/g, ' ').trim();
+  const words = trimmed.split(/\s+/);
 
-    // Combine, only deduplicating when first === last exactly
-    let fullName = (!lastNameClean || firstNameClean.toLowerCase() === lastNameClean.toLowerCase())
-        ? firstNameClean
-        : `${firstNameClean} ${lastNameClean}`.trim();
-
-    // Cross-field duplicate check: "Juan Manuel Juan Manuel" after combining
-    const words = fullName.split(/\s+/);
-    if (words.length > 1 && words.length % 2 === 0) {
-        const half = words.length / 2;
-        if (words.slice(0, half).join(' ').toLowerCase() === words.slice(half).join(' ').toLowerCase()) {
-            fullName = words.slice(0, half).join(' ');
-        }
+  if (words.length > 1 && words.length % 2 === 0) {
+    const half = words.length / 2;
+    if (words.slice(0, half).join(' ').toLowerCase() === words.slice(half).join(' ').toLowerCase()) {
+      return words.slice(0, half).join(' ');
     }
+  }
 
-    const infoRows = [
-        { icon: 'call', label: t('profile.phone', 'Phone'), value: user.phone },
-        { icon: 'location', label: t('profile.city', 'City'), value: user.city },
-        { icon: 'card', label: 'CURP', value: user.curp },
-    ];
+  return trimmed;
+};
 
-    const vehicleRows = [
-        { icon: 'car', label: t('profile.model', 'Model'), value: user.vehicleModel },
-        { icon: 'pricetag', label: t('profile.plate', 'Plate'), value: user.vehiclePlate },
-        { icon: 'ribbon', label: t('profile.category', 'Category'), value: normalizeServiceType(user.vehicleTier) ?? user.vehicleTier },
-    ];
+const getFullName = (firstName?: string, lastName?: string) => {
+  const first = cleanNamePart(firstName);
+  const last = cleanNamePart(lastName);
+  const combined = !last || first.toLowerCase() === last.toLowerCase()
+    ? first
+    : `${first} ${last}`.trim();
+  return cleanNamePart(combined);
+};
 
-    const docRows = [
-        { icon: 'document-text', label: t('profile.license', 'Driver license'), uri: user.documents?.licensePhotoUri },
-        { icon: 'document-attach', label: t('profile.circulationCard', 'Vehicle registration card'), uri: user.documents?.circulationCardPhotoUri },
-        { icon: 'person-circle', label: t('profile.profilePhoto', 'Profile photo'), uri: user.documents?.profilePhotoUri },
-    ];
+const joinPresent = (values: Array<string | undefined>, separator = ' · ') =>
+  values.map(value => value?.trim()).filter(Boolean).join(separator);
 
-    const isApproved = user.status === 'APPROVED';
+const getVehicleName = (brand?: string, model?: string) => {
+  const cleanBrand = brand?.trim() ?? '';
+  const cleanModel = model?.trim() ?? '';
+  if (!cleanBrand) return cleanModel;
+  if (!cleanModel || cleanModel.toLowerCase().startsWith(cleanBrand.toLowerCase())) return cleanModel || cleanBrand;
+  return `${cleanBrand} ${cleanModel}`;
+};
 
-    return (
-        <View style={[styles.container, { backgroundColor: '#F8F9FB' }]}>
-            <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+const tonePalette = (tone: ProfileTone) => {
+  if (tone === 'success') return { foreground: P.success, background: P.successContainer };
+  if (tone === 'warning') return { foreground: P.warning, background: P.warningContainer };
+  return { foreground: P.error, background: P.errorContainer };
+};
 
-            {/* Header */}
-            <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-                <TouchableOpacity onPress={onBack} style={styles.backBtn} activeOpacity={0.7}>
-                    <Icon name="arrow-back" size={22} color="#1C1C1E" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>{t('profile.title', 'My Profile')}</Text>
-                <View style={{ width: 40 }} />
-            </View>
+function ProfileIcon({ name, size = 20, color = P.text }: { name: string; size?: number; color?: string }) {
+  return (
+    <AppIcon
+      name={name}
+      size={size}
+      color={color}
+      testID={`profile-icon-${name}`}
+    />
+  );
+}
 
-            <ScrollView 
-                contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]} 
-                showsVerticalScrollIndicator={false}
-            >
-                {/* Hero Card */}
-                <View style={styles.heroCard}>
-                    <View style={styles.avatarContainer}>
-                        <View style={[styles.avatarCircle, isApproved && styles.avatarCircleVerified]}>
-                            {user.documents?.profilePhotoUri ? (
-                                <S3Image path={user.documents.profilePhotoUri} style={styles.avatarImg} />
-                            ) : (
-                                <Icon name="person" size={48} color="#AEAEB2" />
-                            )}
-                        </View>
-                        {isApproved && (
-                            <View style={styles.verifiedBadgeContainer}>
-                                <Icon name="checkmark-circle" size={24} color="#34C759" />
-                            </View>
-                        )}
-                    </View>
+function SectionTitle({ title, supporting }: { title: string; supporting?: string }) {
+  return (
+    <View style={styles.sectionHeading}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {supporting ? <Text style={styles.sectionSupporting}>{supporting}</Text> : null}
+    </View>
+  );
+}
 
-                    <Text style={styles.fullName}>{fullName}</Text>
-                    
-                    <View style={[styles.statusBadge, isApproved ? styles.statusBadgeApproved : styles.statusBadgePending]}>
-                        <View style={[styles.statusDot, isApproved ? styles.statusDotApproved : styles.statusDotPending]} />
-                        <Text style={[styles.statusText, isApproved ? styles.statusTextApproved : styles.statusTextPending]}>
-                            {isApproved ? t('profile.verified', 'Verified') : t('profile.pendingApproval', 'Pending Approval')}
-                        </Text>
-                    </View>
-                </View>
-
-                {/* Multiplier / VIP Card */}
-                <View style={styles.vipCard}>
-                    <View style={styles.vipCardLeft}>
-                        <View style={styles.vipIconCircle}>
-                            <Icon name="trending-up-outline" size={19} color="#1C1C1E" />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.vipLabel}>{t('profile.multiplier', 'MULTIPLIER')}</Text>
-                            <Text style={styles.vipSubtitle}>{t('profile.multiplierDesc', 'Factor applied to the base fare')}</Text>
-                        </View>
-                    </View>
-                    <Text style={styles.vipValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
-                </View>
-
-                {/* Personal Info Card */}
-                <Text style={styles.sectionHeader}>{t('profile.personalInfo', 'PERSONAL INFORMATION')}</Text>
-                <View style={styles.infoGroupCard}>
-                    {infoRows.map((row, index) => (
-                        <View key={row.label} style={styles.infoRow}>
-                            <View style={styles.iconWrapper}>
-                                <Icon name={row.icon} size={18} color="#3C3C43" />
-                            </View>
-                            <View style={[styles.infoTextContainer, index < infoRows.length - 1 && styles.rowBorder]}>
-                                <Text style={styles.infoLabel}>{row.label}</Text>
-                                <Text style={styles.infoValue}>{row.value || t('profile.notProvided', 'Not provided')}</Text>
-                            </View>
-                        </View>
-                    ))}
-                </View>
-
-                {/* Vehicle Info Card */}
-                <Text style={styles.sectionHeader}>{t('profile.vehicle', 'ASSOCIATED VEHICLE')}</Text>
-                <View style={styles.infoGroupCard}>
-                    {vehicleRows.map((row, index) => (
-                        <View key={row.label} style={styles.infoRow}>
-                            <View style={styles.iconWrapper}>
-                                <Icon name={row.icon} size={18} color="#3C3C43" />
-                            </View>
-                            <View style={[styles.infoTextContainer, index < vehicleRows.length - 1 && styles.rowBorder]}>
-                                <Text style={styles.infoLabel}>{row.label}</Text>
-                                <Text style={styles.infoValue}>{row.value || t('profile.notProvided', 'Not provided')}</Text>
-                            </View>
-                        </View>
-                    ))}
-                </View>
-
-                {/* Documents Card */}
-                <Text style={styles.sectionHeader}>{t('profile.documentation', 'DOCUMENTATION')}</Text>
-                <View style={styles.infoGroupCard}>
-                    {docRows.map((doc, index) => (
-                        <View key={doc.label} style={styles.infoRow}>
-                            <View style={styles.iconWrapper}>
-                                <Icon name={doc.icon} size={18} color="#3C3C43" />
-                            </View>
-                            <View style={[styles.docRowRight, index < docRows.length - 1 && styles.rowBorder]}>
-                                <Text style={styles.docLabel}>{doc.label}</Text>
-                                <View style={[styles.docBadge, doc.uri ? styles.docBadgeOk : styles.docBadgeMissing]}>
-                                    <Icon name={doc.uri ? 'checkmark-sharp' : 'close-sharp'} size={11} color={doc.uri ? '#34C759' : '#FF3B30'} />
-                                    <Text style={[styles.docBadgeText, doc.uri ? styles.docBadgeTextOk : styles.docBadgeTextMissing]}>
-                                        {doc.uri ? t('profile.uploaded', 'Uploaded') : t('profile.pending', 'Pending')}
-                                    </Text>
-                                </View>
-                            </View>
-                        </View>
-                    ))}
-                </View>
-
-                {/* Legal notice */}
-                <View style={styles.supportNotice}>
-                    <Icon name="lock-closed" size={16} color="#8E8E93" />
-                    <Text style={styles.supportNoticeText}>
-                        {t('profile.supportNotice', 'To modify your information or update official vehicle documents, please contact the support channel.')}
-                    </Text>
-                </View>
-
-                {/* Account Deletion */}
-                {onDeleteAccount && (
-                    <TouchableOpacity
-                        style={styles.deleteBtn}
-                        onPress={onDeleteAccount}
-                        activeOpacity={0.7}
-                    >
-                        <Icon name="trash-outline" size={18} color="#FFFFFF" />
-                        <Text style={styles.deleteText}>{t('profile.deleteAccount', 'Delete my account')}</Text>
-                    </TouchableOpacity>
-                )}
-            </ScrollView>
+function InfoList({ rows }: { rows: ProfileRow[] }) {
+  return (
+    <View style={styles.listCard}>
+      {rows.map((row, index) => (
+        <View key={`${row.label}-${row.value}`} style={styles.infoRow}>
+          <View style={styles.rowIconBox}>
+            <ProfileIcon name={row.icon} />
+          </View>
+          <View style={[styles.rowCopy, index < rows.length - 1 && styles.rowDivider]}>
+            <Text style={styles.rowLabel}>{row.label}</Text>
+            <Text style={styles.rowValue} selectable={row.selectable}>{row.value}</Text>
+            {row.supporting ? <Text style={styles.rowSupporting}>{row.supporting}</Text> : null}
+          </View>
         </View>
-    );
+      ))}
+    </View>
+  );
+}
+
+function getStatusPresentation(status: ProviderStatus, t: (key: string, fallback: string) => string) {
+  switch (status) {
+    case 'APPROVED':
+      return { label: t('profile.verified', 'Verified'), icon: 'verified', tone: 'success' as const };
+    case 'REJECTED':
+      return { label: t('profile.needsAttention', 'Needs attention'), icon: 'error-outline', tone: 'error' as const };
+    case 'PENDING_APPROVAL':
+    default:
+      return { label: t('profile.underReview', 'Under review'), icon: 'hourglass-top', tone: 'warning' as const };
+  }
+}
+
+export default function ProfileScreen({ onBack, onOpenSupport, onDeleteAccount }: Props) {
+  const { t } = useTranslation();
+  const user = useDriverStore(state => state.driverAccount);
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isNarrowScreen = width < 360;
+
+  if (!user) return null;
+
+  const fullName = getFullName(user.firstName, user.lastName) || t('profile.driverFallback', 'Driver');
+  const serviceType = normalizeServiceType(user.vehicleTier) ?? user.vehicleTier;
+  const vehicleName = getVehicleName(user.vehicleBrand, user.vehicleModel);
+  const vehicleMeta = joinPresent([user.vehicleYear, user.autoColor]);
+  const profileSummary = joinPresent([serviceType, vehicleName]);
+  const notProvided = t('profile.notProvided', 'Not provided');
+  const status = getStatusPresentation(user.status, (key, fallback) => t(key, fallback));
+  const statusColors = tonePalette(status.tone);
+
+  const infoRows: ProfileRow[] = [
+    { icon: 'phone', label: t('profile.phone', 'Phone'), value: user.phone || notProvided, selectable: true },
+    { icon: 'location-on', label: t('profile.city', 'City'), value: user.city || notProvided },
+    { icon: 'badge', label: 'CURP', value: user.curp || notProvided, selectable: true },
+  ];
+
+  const vehicleRows: ProfileRow[] = [
+    {
+      icon: 'directions-car',
+      label: t('profile.model', 'Vehicle'),
+      value: vehicleName || notProvided,
+      supporting: vehicleMeta || undefined,
+    },
+    { icon: 'pin', label: t('profile.plate', 'Plate'), value: user.vehiclePlate || notProvided, selectable: true },
+    { icon: 'category', label: t('profile.category', 'Category'), value: serviceType || notProvided },
+  ];
+
+  const documents: DocumentRow[] = [
+    { icon: 'description', label: t('profile.license', 'Driver license'), uri: user.documents?.licensePhotoUri },
+    { icon: 'credit-card', label: t('profile.circulationCard', 'Vehicle registration card'), uri: user.documents?.circulationCardPhotoUri },
+    { icon: 'account-circle', label: t('profile.profilePhoto', 'Profile photo'), uri: user.documents?.profilePhotoUri },
+  ];
+  const uploadedDocuments = documents.filter(document => Boolean(document.uri?.trim())).length;
+  const documentProgress = t('profile.documentProgress', '{{completed}} of {{total}} documents uploaded', {
+    completed: uploadedDocuments,
+    total: documents.length,
+  });
+
+  return (
+    <View style={styles.screen} testID="profile-screen">
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+
+      <View style={[styles.header, { paddingTop: insets.top }]}>
+        <Pressable
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel={t('profile.back', 'Back')}
+          hitSlop={4}
+          style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
+          testID="profile-back"
+        >
+          <ProfileIcon name="arrow-back" size={24} />
+        </Pressable>
+        <Text style={styles.headerTitle}>{t('profile.title', 'My Profile')}</Text>
+        <View style={styles.headerSpacer} />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          isNarrowScreen && styles.scrollContentNarrow,
+          { paddingBottom: insets.bottom + 32 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.summaryCard, isNarrowScreen && styles.summaryCardNarrow]} testID="profile-summary">
+          <View style={[styles.avatar, isNarrowScreen && styles.avatarNarrow, { borderColor: statusColors.foreground }]}>
+            {user.documents?.profilePhotoUri ? (
+              <S3Image
+                path={user.documents.profilePhotoUri}
+                style={styles.avatarImage}
+                resizeMode="cover"
+              />
+            ) : (
+              <ProfileIcon name="account-circle" size={isNarrowScreen ? 52 : 58} color={P.textSecondary} />
+            )}
+          </View>
+
+          <View style={styles.summaryCopy}>
+            <Text style={styles.fullName}>{fullName}</Text>
+            {profileSummary ? <Text style={styles.profileSummary}>{profileSummary}</Text> : null}
+            <View
+              style={[styles.statusChip, { backgroundColor: statusColors.background }]}
+              accessibilityLabel={status.label}
+              testID={`profile-status-${user.status.toLowerCase()}`}
+            >
+              <ProfileIcon name={status.icon} size={16} color={statusColors.foreground} />
+              <Text style={[styles.statusText, { color: statusColors.foreground }]}>{status.label}</Text>
+            </View>
+          </View>
+        </View>
+
+        {user.status === 'REJECTED' ? (
+          <View style={styles.rejectionNotice} testID="profile-rejection-reason">
+            <ProfileIcon name="error-outline" color={P.error} />
+            <View style={styles.noticeCopy}>
+              <Text style={styles.rejectionTitle}>{t('profile.reviewRequired', 'Review required')}</Text>
+              <Text style={styles.rejectionText}>
+                {user.rejectionReason || t('profile.rejectionFallback', 'Contact support to review your account status.')}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.multiplierCard} testID="profile-multiplier">
+          <View style={styles.rowIconBox}>
+            <ProfileIcon name="trending-up" />
+          </View>
+          <View style={styles.multiplierCopy}>
+            <Text style={styles.multiplierTitle}>{t('profile.multiplier', 'Earnings multiplier')}</Text>
+            <Text style={styles.multiplierDescription}>{t('profile.multiplierDesc', 'Factor applied to the base fare')}</Text>
+          </View>
+          <Text style={styles.multiplierValue}>×{user.earningsMultiplier?.toFixed(2) ?? '1.00'}</Text>
+        </View>
+
+        <SectionTitle title={t('profile.personalInfo', 'Personal information')} />
+        <InfoList rows={infoRows} />
+
+        <SectionTitle title={t('profile.vehicle', 'Associated vehicle')} />
+        <InfoList rows={vehicleRows} />
+
+        <SectionTitle title={t('profile.documentation', 'Documentation')} supporting={documentProgress} />
+        <View style={styles.listCard}>
+          {documents.map((document, index) => {
+            const uploaded = Boolean(document.uri?.trim());
+            const documentTone = uploaded ? tonePalette('success') : tonePalette('warning');
+            return (
+              <View key={document.label} style={styles.infoRow}>
+                <View style={styles.rowIconBox}>
+                  <ProfileIcon name={document.icon} />
+                </View>
+                <View style={[styles.documentRowCopy, index < documents.length - 1 && styles.rowDivider]}>
+                  <Text style={styles.documentLabel}>{document.label}</Text>
+                  <View
+                    style={[styles.documentStatus, { backgroundColor: documentTone.background }]}
+                    accessibilityLabel={`${document.label}: ${uploaded ? t('profile.uploaded', 'Uploaded') : t('profile.pending', 'Pending')}`}
+                  >
+                    <ProfileIcon name={uploaded ? 'check-circle' : 'schedule'} size={15} color={documentTone.foreground} />
+                    <Text style={[styles.documentStatusText, { color: documentTone.foreground }]}>
+                      {uploaded ? t('profile.uploaded', 'Uploaded') : t('profile.pending', 'Pending')}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+
+        <SectionTitle title={t('profile.helpAndSupport', 'Help and support')} />
+        <Pressable
+          onPress={onOpenSupport}
+          accessibilityRole="button"
+          accessibilityLabel={t('profile.contactSupport', 'Contact support')}
+          style={({ pressed }) => [styles.actionCard, pressed && styles.pressedCard]}
+          testID="profile-open-support"
+        >
+          <View style={styles.rowIconBox}>
+            <ProfileIcon name="support-agent" />
+          </View>
+          <View style={styles.actionCopy}>
+            <Text style={styles.actionTitle}>{t('profile.contactSupport', 'Contact support')}</Text>
+            <Text style={styles.actionDescription}>{t('profile.supportNotice', 'Contact support to update your information or official documents.')}</Text>
+          </View>
+          <ProfileIcon name="chevron-right" size={22} color={P.textSecondary} />
+        </Pressable>
+
+        {onDeleteAccount ? (
+          <Pressable
+            onPress={onDeleteAccount}
+            accessibilityRole="button"
+            accessibilityLabel={t('profile.deleteAccount', 'Delete my account')}
+            style={({ pressed }) => [styles.deleteAction, pressed && styles.deleteActionPressed]}
+            testID="profile-delete-account"
+          >
+            <ProfileIcon name="delete-outline" size={20} color={P.error} />
+            <Text style={styles.deleteText}>{t('profile.deleteAccount', 'Delete my account')}</Text>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 16,
-        paddingBottom: 12,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#E5E5EA',
-        backgroundColor: '#F8F9FB',
-    },
-    backBtn: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        backgroundColor: '#FFFFFF',
-        alignItems: 'center',
-        justifyContent: 'center',
-        shadowColor: '#000',
-        shadowOpacity: 0.05,
-        shadowRadius: 4,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 2,
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#1C1C1E',
-        letterSpacing: -0.4,
-    },
-    scroll: {
-        paddingHorizontal: 16,
-        paddingTop: 16,
-    },
-    
-    // Hero Card
-    heroCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 20,
-        padding: 24,
-        alignItems: 'center',
-        shadowColor: '#000',
-        shadowOpacity: 0.03,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 3,
-        marginBottom: 16,
-    },
-    avatarContainer: {
-        position: 'relative',
-        marginBottom: 14,
-    },
-    avatarCircle: {
-        width: 96,
-        height: 96,
-        borderRadius: 48,
-        backgroundColor: '#F2F2F7',
-        borderWidth: 2,
-        borderColor: '#E5E5EA',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-    },
-    avatarCircleVerified: {
-        borderColor: '#34C759',
-    },
-    avatarImg: {
-        width: 96,
-        height: 96,
-        borderRadius: 48,
-    },
-    verifiedBadgeContainer: {
-        position: 'absolute',
-        bottom: 0,
-        right: 0,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
-        width: 24,
-        height: 24,
-        alignItems: 'center',
-        justifyContent: 'center',
-        shadowColor: '#000',
-        shadowOpacity: 0.15,
-        shadowRadius: 3,
-        shadowOffset: { width: 0, height: 1 },
-        elevation: 2,
-    },
-    fullName: {
-        fontSize: 22,
-        fontWeight: '700',
-        color: '#1C1C1E',
-        textAlign: 'center',
-        marginBottom: 8,
-        letterSpacing: -0.5,
-    },
-    statusBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 100,
-        borderWidth: 1,
-    },
-    statusBadgeApproved: {
-        backgroundColor: '#EAF8EF',
-        borderColor: '#BFE8CC',
-    },
-    statusBadgePending: {
-        backgroundColor: '#FFF6D8',
-        borderColor: '#F5C04A',
-    },
-    statusDot: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-    },
-    statusDotApproved: {
-        backgroundColor: '#34C759',
-    },
-    statusDotPending: {
-        backgroundColor: '#FF9500',
-    },
-    statusText: {
-        fontSize: 12,
-        fontWeight: '600',
-    },
-    statusTextApproved: {
-        color: '#34C759',
-    },
-    statusTextPending: {
-        color: '#FF9500',
-    },
-
-    // VIP Multiplier Card
-    vipCard: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        padding: 16,
-        shadowColor: '#000',
-        shadowOpacity: 0.03,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: 2,
-        marginBottom: 24,
-        borderWidth: 1,
-        borderColor: '#E5E5EA',
-    },
-    vipCardLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-        flex: 1,
-    },
-    vipIconCircle: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: '#F2F2F7',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    vipLabel: {
-        fontSize: 11,
-        fontWeight: '800',
-        color: '#8E8E93',
-        letterSpacing: 0.8,
-    },
-    vipSubtitle: {
-        fontSize: 12,
-        color: '#636366',
-        marginTop: 2,
-    },
-    vipValue: {
-        fontSize: 24,
-        fontWeight: '800',
-        color: '#1C1C1E',
-        letterSpacing: -0.5,
-    },
-
-    // Section Titles
-    sectionHeader: {
-        fontSize: 12,
-        fontWeight: '700',
-        color: '#8E8E93',
-        letterSpacing: 1.0,
-        marginBottom: 8,
-        marginLeft: 4,
-    },
-
-    // Grouped Cards
-    infoGroupCard: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        shadowColor: '#000',
-        shadowOpacity: 0.02,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 2,
-        marginBottom: 20,
-        overflow: 'hidden',
-    },
-    infoRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingLeft: 16,
-    },
-    iconWrapper: {
-        width: 36,
-        height: 36,
-        borderRadius: 18,
-        backgroundColor: '#F0F0F3',
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: 14,
-    },
-    infoTextContainer: {
-        flex: 1,
-        paddingRight: 16,
-        paddingVertical: 14,
-    },
-    rowBorder: {
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: '#E5E5EA',
-    },
-    infoLabel: {
-        fontSize: 11,
-        color: '#8E8E93',
-        marginBottom: 4,
-        fontWeight: '500',
-    },
-    infoValue: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#1C1C1E',
-    },
-
-    // Document Specific Row
-    docRowRight: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingRight: 16,
-        paddingVertical: 16,
-    },
-    docLabel: {
-        fontSize: 15,
-        fontWeight: '600',
-        color: '#1C1C1E',
-    },
-    docBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
-    },
-    docBadgeOk: {
-        backgroundColor: '#EAF8EF',
-    },
-    docBadgeMissing: {
-        backgroundColor: '#FFE9E8',
-    },
-    docBadgeText: {
-        fontSize: 11,
-        fontWeight: '700',
-    },
-    docBadgeTextOk: {
-        color: '#34C759',
-    },
-    docBadgeTextMissing: {
-        color: '#FF3B30',
-    },
-
-    // Legal & Support Notice
-    supportNotice: {
-        flexDirection: 'row',
-        gap: 10,
-        backgroundColor: '#F2F2F7',
-        borderRadius: 14,
-        padding: 14,
-        marginTop: 8,
-    },
-    supportNoticeText: {
-        color: '#8E8E93',
-        fontSize: 12,
-        lineHeight: 18,
-        flex: 1,
-    },
-    deleteBtn: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: '#FF3B30',
-        borderRadius: 14,
-        paddingVertical: 14,
-        marginTop: 20,
-        gap: 8,
-    },
-    deleteText: {
-        color: '#FFFFFF',
-        fontSize: 14,
-        fontWeight: '800',
-    },
+  screen: {
+    flex: 1,
+    backgroundColor: P.background,
+  },
+  header: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+    backgroundColor: P.background,
+  },
+  headerButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerSpacer: {
+    width: 48,
+    height: 48,
+  },
+  headerTitle: {
+    flex: 1,
+    color: P.text,
+    fontSize: 18,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  pressed: {
+    backgroundColor: P.surfaceVariant,
+  },
+  scrollContent: {
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 12,
+  },
+  scrollContentNarrow: {
+    paddingHorizontal: 12,
+  },
+  summaryCard: {
+    minHeight: 124,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    padding: 20,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+  },
+  summaryCardNarrow: {
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 16,
+  },
+  avatar: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    backgroundColor: P.surfaceVariant,
+  },
+  avatarNarrow: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  summaryCopy: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+  },
+  fullName: {
+    color: P.text,
+    fontSize: 20,
+    lineHeight: 25,
+    fontWeight: '700',
+  },
+  profileSummary: {
+    color: P.textSecondary,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  statusChip: {
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    marginTop: 10,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  rejectionNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F2B8B5',
+    backgroundColor: P.errorContainer,
+    marginTop: 12,
+  },
+  noticeCopy: {
+    flex: 1,
+  },
+  rejectionTitle: {
+    color: P.error,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  rejectionText: {
+    color: P.error,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 3,
+  },
+  multiplierCard: {
+    minHeight: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+    marginTop: 12,
+    marginBottom: 26,
+  },
+  multiplierCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  multiplierTitle: {
+    color: P.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  multiplierDescription: {
+    color: P.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  multiplierValue: {
+    flexShrink: 0,
+    color: P.primary,
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  sectionHeading: {
+    marginHorizontal: 4,
+    marginBottom: 8,
+  },
+  sectionTitle: {
+    color: P.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  sectionSupporting: {
+    color: P.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  listCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+    overflow: 'hidden',
+    marginBottom: 24,
+  },
+  infoRow: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 12,
+  },
+  rowIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: P.surfaceVariant,
+  },
+  rowCopy: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+    paddingVertical: 11,
+    marginLeft: 12,
+    paddingRight: 14,
+  },
+  rowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: P.outlineVariant,
+  },
+  rowLabel: {
+    color: P.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '500',
+  },
+  rowValue: {
+    color: P.text,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  rowSupporting: {
+    color: P.textSecondary,
+    fontSize: 11,
+    lineHeight: 15,
+    marginTop: 2,
+  },
+  documentRowCopy: {
+    minHeight: 64,
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginLeft: 12,
+    paddingRight: 12,
+    paddingVertical: 10,
+  },
+  documentLabel: {
+    flex: 1,
+    minWidth: 0,
+    color: P.text,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  documentStatus: {
+    flexShrink: 0,
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  documentStatusText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  actionCard: {
+    minHeight: 76,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+  },
+  pressedCard: {
+    backgroundColor: '#F7F5F0',
+  },
+  actionCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  actionTitle: {
+    color: P.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  actionDescription: {
+    color: P.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  deleteAction: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    marginTop: 16,
+  },
+  deleteActionPressed: {
+    backgroundColor: P.errorContainer,
+  },
+  deleteText: {
+    color: P.error,
+    fontSize: 14,
+    fontWeight: '700',
+  },
 });

@@ -1,52 +1,72 @@
-import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Platform, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, ActivityIndicator, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
-import { L } from '../../theme/layout';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { Order } from '../../types';
 import { normalizeServiceType } from '../../constants/driverConstants';
+import { formatDistanceMeters } from '../../utils/distanceUtils';
 
 interface Props {
   order: Order;
-  pickupDistanceKm: number;
-  pickupEtaMinutes: number;
-  tripDistanceKm: number;
-  tripEtaMinutes: number;
-  totalDistanceKm: number;
-  totalEtaMinutes: number;
+  pickupDistanceMeters: number | null;
+  pickupEtaMinutes: number | null;
+  tripDistanceMeters: number | null;
+  tripEtaMinutes: number | null;
+  totalDistanceMeters: number | null;
+  totalEtaMinutes: number | null;
   onAccept: () => Promise<void> | void;
   onDecline: () => void;
 }
 
 export const HomeStateRequest: React.FC<Props> = React.memo(({
   order,
-  pickupDistanceKm,
+  pickupDistanceMeters,
   pickupEtaMinutes,
-  tripDistanceKm,
+  tripDistanceMeters,
   tripEtaMinutes,
-  totalDistanceKm,
+  totalDistanceMeters,
   totalEtaMinutes,
   onAccept,
   onDecline,
 }) => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const isNarrowScreen = width < 360;
+  const isCompactHeight = height < 680;
+  const cardMaxHeight = Math.max(320, height - insets.top - insets.bottom - 64);
   const progressAnim = useRef(new Animated.Value(1)).current;
   const cardTranslateY = useRef(new Animated.Value(400)).current;
   const onDeclineRef = useRef(onDecline);
   onDeclineRef.current = onDecline;
 
   const [isAccepting, setIsAccepting] = useState(false);
+  const formatRouteMetric = (distanceMeters: number | null, etaMinutes: number | null) => {
+    if (distanceMeters == null) {
+      return t('request.routeUpdating', 'Route updating...');
+    }
+
+    const distance = formatDistanceMeters(distanceMeters);
+    if (etaMinutes == null) return distance;
+    return `${Math.max(0, Math.round(etaMinutes))} min (${distance})`;
+  };
+
+  const totalRouteMetric = totalDistanceMeters == null
+    ? t('request.routeUpdating', 'Route updating...')
+    : `${formatRouteMetric(totalDistanceMeters, totalEtaMinutes)} ${t('request.total', 'total')}`;
+  const pickupRouteMetric = formatRouteMetric(pickupDistanceMeters, pickupEtaMinutes);
+  const tripRouteMetric = formatRouteMetric(tripDistanceMeters, tripEtaMinutes);
+
   const handleAcceptPress = async () => {
     if (isAccepting) return;
     setIsAccepting(true);
     try {
       await onAccept();
-    } catch (err) {
-      void 0;
+    } catch {
+      // The parent flow surfaces acceptance failures; always restore the button.
     } finally {
       setIsAccepting(false);
     }
@@ -86,11 +106,20 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
       style={[
         styles.bottomCard,
         { paddingBottom: Math.max(insets.bottom, 20) },
+        { maxHeight: cardMaxHeight },
+        isNarrowScreen && styles.bottomCardNarrow,
+        isCompactHeight && styles.bottomCardCompact,
         { transform: [{ translateY: cardTranslateY }] },
       ]}
       pointerEvents="box-none"
     >
-      <View style={styles.content}>
+      <ScrollView
+        testID="request-card-scroll"
+        style={styles.scrollArea}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
 
         {/* ── Encabezado: badge + precio ── */}
         <View style={styles.header}>
@@ -101,20 +130,22 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             <Text style={styles.agreedText}>{t('request.estimatedEarnings', 'Estimated earnings')}</Text>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <Text style={[T.h1, styles.price]}>
+            <Text
+              style={[T.h1, styles.price]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.76}
+            >
               ${(order.fareTotal || 0).toFixed(2)}
             </Text>
-            {order.multiplierApplied && order.multiplierApplied !== 1 && (
-              <Text style={styles.multiplierText}>{t('request.multiplierApplied', { value: order.multiplierApplied })}</Text>
-            )}
           </View>
         </View>
 
         {/* ── Resumen del viaje ── */}
         <View style={styles.summaryRow}>
           <Icon name="time-outline" size={18} color={C.textPrimary} />
-          <Text style={styles.summaryText}>
-            {totalEtaMinutes} min ({totalDistanceKm.toFixed(1)} km) {t('request.total', 'total')}
+          <Text style={styles.summaryText} numberOfLines={2}>
+            {totalRouteMetric}
           </Text>
         </View>
 
@@ -126,8 +157,8 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
               <View style={styles.verticalLine} />
             </View>
             <View style={styles.addressTextCol}>
-              <Text style={styles.legMetricsText}>
-                {pickupEtaMinutes} min ({pickupDistanceKm.toFixed(1)} km) {t('request.toPickup', 'to pickup')}
+              <Text style={styles.legMetricsText} numberOfLines={1}>
+                {pickupRouteMetric} {t('request.toPickup', 'to pickup')}
               </Text>
               <Text style={styles.addressText} numberOfLines={1}>
                 {order.originAddress || t('request.pickupPoint', 'Pickup point')}
@@ -139,8 +170,8 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
               <View style={[styles.dot, { backgroundColor: C.textPrimary }]} />
             </View>
             <View style={styles.addressTextCol}>
-              <Text style={styles.legMetricsText}>
-                {tripEtaMinutes} min ({tripDistanceKm.toFixed(1)} km) {t('request.onTrip', 'trip')}
+              <Text style={styles.legMetricsText} numberOfLines={1}>
+                {tripRouteMetric} {t('request.onTrip', 'trip')}
               </Text>
               <Text style={styles.addressText} numberOfLines={1}>
                 {order.destAddress || t('request.destinationPoint', 'Destination point')}
@@ -150,18 +181,18 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
         </View>
 
         {/* ── Botones de Acción ── */}
-        <View style={styles.actions}>
-          <TouchableOpacity 
-            style={[styles.declineButton, isAccepting && { opacity: 0.5 }]} 
+        <View testID="request-actions" style={[styles.actions, isNarrowScreen && styles.actionsNarrow]}>
+          <TouchableOpacity
+            style={[styles.declineButton, isNarrowScreen && styles.fullWidthActionButton, isAccepting && { opacity: 0.5 }]}
             onPress={onDecline} 
             activeOpacity={0.7}
             disabled={isAccepting}
           >
-            <Text style={styles.declineText}>{t('request.decline', 'DECLINE')}</Text>
+            <Text style={styles.declineText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('request.decline', 'DECLINE')}</Text>
           </TouchableOpacity>
           
-          <TouchableOpacity 
-            style={[styles.acceptButton, isAccepting && { opacity: 0.8 }]} 
+          <TouchableOpacity
+            style={[styles.acceptButton, isNarrowScreen && styles.fullWidthActionButton, isAccepting && { opacity: 0.8 }]}
             onPress={handleAcceptPress} 
             activeOpacity={0.9}
             disabled={isAccepting}
@@ -185,12 +216,12 @@ export const HomeStateRequest: React.FC<Props> = React.memo(({
             {isAccepting ? (
               <ActivityIndicator color="white" style={{ zIndex: 2 }} />
             ) : (
-              <Text style={styles.acceptText}>{t('request.accept', 'ACCEPT')}</Text>
+              <Text style={styles.acceptText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('request.accept', 'ACCEPT')}</Text>
             )}
           </TouchableOpacity>
         </View>
 
-      </View>
+      </ScrollView>
     </Animated.View>
   );
 });
@@ -214,6 +245,15 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#f1f5f9',
     zIndex: 100,
+  },
+  bottomCardNarrow: {
+    paddingHorizontal: 18,
+  },
+  bottomCardCompact: {
+    paddingTop: 16,
+  },
+  scrollArea: {
+    width: '100%',
   },
   content: {
     width: '100%',
@@ -251,6 +291,8 @@ const styles = StyleSheet.create({
     borderColor: '#f1f5f9',
   },
   summaryText: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 14,
     color: C.textPrimary,
     fontWeight: '700',
@@ -292,6 +334,7 @@ const styles = StyleSheet.create({
     color: '#64748b',
     fontWeight: '600',
     marginBottom: 3,
+    flexShrink: 1,
   },
   addressText: {
     fontSize: 15,
@@ -305,8 +348,17 @@ const styles = StyleSheet.create({
     gap: 16,
     marginTop: 4,
   },
+  actionsNarrow: {
+    flexDirection: 'column',
+    gap: 10,
+  },
+  fullWidthActionButton: {
+    width: '100%',
+    flex: 0,
+  },
   declineButton: {
     flex: 1,
+    minWidth: 0,
     height: 56,
     borderRadius: 16,
     backgroundColor: '#f1f5f9',
@@ -317,6 +369,7 @@ const styles = StyleSheet.create({
   },
   acceptButton: {
     flex: 2,
+    minWidth: 0,
     height: 56,
     borderRadius: 16,
     backgroundColor: '#e2e8f0', // Fondo gris de fondo
@@ -337,5 +390,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     letterSpacing: 0.8,
     zIndex: 2, 
+    textAlign: 'center',
   },
 });

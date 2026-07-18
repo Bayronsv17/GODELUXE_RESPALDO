@@ -102,6 +102,10 @@ export const createProvider = /* GraphQL */ `
       reviewedAt
       rejectionReason
       fcmToken
+      activeSessionId
+      activeSessionStartedAt
+      activeSessionLastSeenAt
+      activeSessionExpiresAt
       createdAt
       updatedAt
     }
@@ -134,6 +138,10 @@ export const updateProvider = /* GraphQL */ `
       reviewedAt
       rejectionReason
       fcmToken
+      activeSessionId
+      activeSessionStartedAt
+      activeSessionLastSeenAt
+      activeSessionExpiresAt
       createdAt
       updatedAt
     }
@@ -161,6 +169,19 @@ export const createAdminNotification = /* GraphQL */ `
   }
 `;
 export const createMessage = `mutation CreateMessage($input: CreateMessageInput!) { createMessage(input: $input) { id orderId senderId senderRole content iv createdAt } }`;
+
+export const createDriverOrderDecline = /* GraphQL */ `
+  mutation CreateDriverOrderDecline($input: CreateDriverOrderDeclineInput!) {
+    createDriverOrderDecline(input: $input) {
+      id
+      orderId
+      driverUserId
+      declinedAt
+      ttl
+      createdAt
+    }
+  }
+`;
 
 export const sendSecureChatMessage = /* GraphQL */ `
   mutation SendSecureChatMessage(
