@@ -204,13 +204,10 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const [chatOrderId, setChatOrderId] = useState<string | null>(null);
   const [showRatingScreen, setShowRatingScreen] = useState(false);
   const earningsMultiplier = user?.earningsMultiplier ?? 1;
-  const developmentLocation = APP_CONFIG.DEVELOPMENT.USE_STATIC_DRIVER_FALLBACK
-    ? APP_CONFIG.DEVELOPMENT.STATIC_DRIVER_LOCATION
-    : null;
   // Order discovery and backend location reporting must only use a fresh GPS
   // reading. Route rendering may temporarily use the last known coordinate so
   // accepting an order never removes the route while Android obtains a new fix.
-  const visibleLocation = liveLocation ?? cachedLocation ?? lastLocation ?? developmentLocation;
+  const visibleLocation = liveLocation ?? cachedLocation ?? lastLocation;
   const routeOriginLocation = toMapCoordinate(
     visibleLocation?.latitude,
     visibleLocation?.longitude,
@@ -247,7 +244,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     earningsMultiplier,
     vehicleTier: user?.vehicleTier,
     clearTravelInfo: clearRouteMetrics,
-    driverLocation: hasFreshLocation ? liveLocation : developmentLocation,
+    driverLocation: hasFreshLocation ? liveLocation : null,
     driverId: user?.userId,           // UUID de Cognito = driverId del backend REST
   });
 

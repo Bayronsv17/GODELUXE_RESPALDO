@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import ReactNativeBiometrics from 'react-native-biometrics';
 import { useTranslation } from 'react-i18next';
 import { syncLanguageWithDevice } from '../i18n';
-import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { LAST_LOCATION_KEY } from './useDriverLocation';
 import { hasCompletedDriverOnboarding } from '../services/onboardingService';
 import { updateDriverCar } from '../services/amplifyDataService';
@@ -273,7 +273,7 @@ export function useDriverBootstrap() {
       const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
       if (!fullAccount) return;
       const serviceType = normalizeServiceType(fullAccount.vehicleTier) ?? 'Go Taxi';
-      const tierInfo = TIER_MOCK_DATA[serviceType];
+      const tierInfo = SERVICE_TIER_CONFIG[serviceType];
       if (tierInfo && fullAccount.earningsMultiplier === 1.0 && tierInfo.multiplier !== 1.0) {
         void updateProviderMultiplier(authUser.userId, tierInfo.multiplier).catch(() => undefined);
         fullAccount.earningsMultiplier = tierInfo.multiplier;

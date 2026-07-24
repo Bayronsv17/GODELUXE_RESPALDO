@@ -25,7 +25,7 @@ import { closeSession } from '../services/authService';
 import { releaseDriverSession } from '../services/driverSessionService';
 import { submitProviderOnboarding } from '../services/providerOnboardingService';
 import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
-import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { saveSecureData } from '../utils/secureStorage';
 
 const PHONE_LENGTH = 10;
@@ -393,7 +393,7 @@ export default function DriverRegistrationScreen() {
         vehicleTier: canonicalSelectedTier,
         licenseNumberText: licenseNumberText.trim(),
         autoColor: autoColor.trim(),
-        earningsMultiplier: TIER_MOCK_DATA[canonicalSelectedTier].multiplier,
+        earningsMultiplier: SERVICE_TIER_CONFIG[canonicalSelectedTier].multiplier,
         documents: {
           profilePhotoUri,
           licensePhotoUri,
@@ -617,7 +617,7 @@ export default function DriverRegistrationScreen() {
 
               <View style={styles.tierList}>
                 {CANONICAL_DRIVER_SERVICES.map((key) => {
-                  const item = TIER_MOCK_DATA[key];
+                  const item = SERVICE_TIER_CONFIG[key];
                   const isActive = canonicalSelectedTier === key;
                   return (
                     <TouchableOpacity

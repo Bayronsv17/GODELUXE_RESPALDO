@@ -1,6 +1,22 @@
 # OSX
 #
 .DS_Store
+Thumbs.db
+desktop.ini
+
+# Local tooling and editors
+#
+.agents/
+.vscode/
+.idea/
+.cache/
+.eslintcache
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.log
 
 # Xcode
 #
@@ -25,7 +41,6 @@ DerivedData
 # Android/IntelliJ
 #
 build/
-.idea
 .gradle
 local.properties
 *.iml
@@ -58,6 +73,15 @@ src/aws-exports.js
 src/amplifyconfiguration.json
 amplify_outputs.json
 
+# Amplify Gen 1 generated/local state
+amplify/#current-cloud-backend/
+amplify/.config/local-*
+amplify/logs/
+amplify/mock-data/
+amplify/backend/amplify-meta.json
+amplify/backend/awscloudformation/
+amplify/backend/.temp/
+
 # Android debug logs & crash files
 crash.txt
 logcat.txt
@@ -82,6 +106,7 @@ out.txt
 *.apk
 *.aab
 *.zip
+dist/
 
 # Ruby / CocoaPods
 **/Pods/

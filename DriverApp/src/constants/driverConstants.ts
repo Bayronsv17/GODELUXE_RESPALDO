@@ -17,7 +17,7 @@ type ServiceConfig = {
   image: any;
 };
 
-export const TIER_MOCK_DATA: Record<VehicleTier, ServiceConfig> = {
+export const SERVICE_TIER_CONFIG: Record<VehicleTier, ServiceConfig> = {
   'Go Taxi': {
     label: 'Go Taxi',
     desc: 'Taxi local regular con respaldo, monitoreo y seguridad de la plataforma.',

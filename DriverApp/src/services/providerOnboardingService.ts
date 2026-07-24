@@ -15,7 +15,7 @@ import { providersByUserId } from '../graphql/queries';
 import { onUpdateProviderByUserId } from '../graphql/subscriptions';
 import { AuthSessionUser, DriverAccount, ProviderStatus } from '../types';
 import { hasProviderDocumentsNeedingUpload, uploadProviderDocumentsIfNeeded } from './documentUploadService';
-import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 
 const isDuplicateCreateError = (error: any) => {
   const errors = error?.errors || [];
@@ -95,7 +95,7 @@ export const submitProviderOnboarding = async (sessionUser: AuthSessionUser, acc
     ? await uploadProviderDocumentsIfNeeded(sessionUser, account)
     : account;
   const vehicleTier = normalizeServiceType(accountWithUploadedDocuments.vehicleTier) ?? account.vehicleTier;
-  const earningsMultiplier = TIER_MOCK_DATA[vehicleTier].multiplier;
+  const earningsMultiplier = SERVICE_TIER_CONFIG[vehicleTier].multiplier;
 
   await ensureUser(sessionUser);
 
@@ -214,7 +214,7 @@ export const fetchFullProviderAccount = async (userId: string, email?: string | 
     vehicleTier,
     licenseNumberText: p.licenseNumber || '',
     autoColor: p.autoColor || '',
-    earningsMultiplier: p.earningsMultiplier || TIER_MOCK_DATA[vehicleTier].multiplier,
+    earningsMultiplier: p.earningsMultiplier || SERVICE_TIER_CONFIG[vehicleTier].multiplier,
     serviceType: 'AUTO',
     createdAt: p.createdAt || new Date().toISOString(),
     status: p.status,

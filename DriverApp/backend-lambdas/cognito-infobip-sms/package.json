@@ -1,14 +1,14 @@
 {
   "name": "cognito-infobip-sms",
   "version": "1.0.0",
-  "main": "index.js",
+  "description": "Cognito custom SMS sender for Go Deluxe driver authentication",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --check index.mjs"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "description": "",
   "dependencies": {
     "@aws-crypto/client-node": "^5.0.0",
     "@aws-sdk/client-ssm": "^3.1086.0"

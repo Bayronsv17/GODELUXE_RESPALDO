@@ -38,14 +38,6 @@ export const APP_CONFIG = {
         NEAR_THRESHOLD_KM: 0.2,
         AVG_DRIVE_KMH: 35, // coarse ETA estimate for popup
     },
-    DEVELOPMENT: {
-        USE_STATIC_DRIVER_FALLBACK: false,
-        STATIC_DRIVER_LOCATION: {
-            latitude: 37.5407,
-            longitude: -122.5184,
-            heading: 20,
-        },
-    },
     ORDERS: {
         ALLOW_MANUAL_COMPLETE_WHEN_STARTED: true,
     },

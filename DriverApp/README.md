@@ -2,7 +2,31 @@
 
 Estructura base para la app del conductor. Incluye autenticación Amplify, mapa, tracking de ubicación y cola de órdenes.
 
-### 1) Conectar con Amplify
+### 1) Instalación local
+
+Requisitos: Node.js 20 o superior, el entorno nativo de React Native y acceso
+al backend de desarrollo.
+
+```sh
+cd DriverApp
+npm ci
+cp .env.example .env
+npm start
+```
+
+Completa `.env` con valores locales válidos antes de ejecutar Android o iOS.
+El archivo contiene configuración sensible y nunca debe subirse.
+
+```sh
+npm run android
+# o
+npm run ios
+```
+
+En iOS, ejecuta `bundle install` y `bundle exec pod install` dentro de `ios/`
+después de cambiar dependencias nativas.
+
+### 2) Conectar con Amplify
 
 1. Colócate en `DriverApp` y ejecuta:
 
@@ -10,23 +34,16 @@ Estructura base para la app del conductor. Incluye autenticación Amplify, mapa,
 amplify pull --appId <APP_ID> --envName <ENV> --providers awscloudformation --pullBackend --yes --disable-iam-auth
 ```
 
-Usa metadata only para no sobrescribir. La app consume `src/amplifyconfiguration.json` y debe usar Cognito User Pools, no API Key.
+La app consume `src/amplifyconfiguration.json` y debe usar Cognito User Pools,
+no API Key. Los archivos `src/amplifyconfiguration.json`, `src/aws-exports.js`,
+`amplify_outputs.json`, `amplify/#current-cloud-backend` y `.config/local-*`
+son generados o locales y no se versionan. El código fuente de infraestructura
+que sí se mantiene en Git está en `amplify/backend`.
 
-### 2) Claves de Google Maps
+### 3) Claves de Google Maps
 
 - Android: coloca la clave en `android/app/src/main/res/values/strings.xml` (`google_maps_api_key`).
 - iOS: añade la clave en AppDelegate/GoogleMaps si usas provider Google o deja vacío para Apple Maps por defecto.
-
-### 3) Instalación y arranque
-
-```sh
-cd DriverApp
-npm install
-npm start            # metro
-npm run android      # o npm run ios
-```
-
-iOS: `bundle install && bundle exec pod install` dentro de `ios/` tras cambios nativos.
 
 ### 4) Flujo por partes implementado
 
@@ -119,9 +136,11 @@ type Order @model @auth(rules: [{allow: private, provider: userPools}]) {
 - `src/screens/AuthSessionScreen.tsx`: login/registro/recuperación.
 - `src/components/NewOrderPopup.tsx`: pop-up para aceptar/rechazar.
 - `src/graphql/*`: queries/mutations/subscriptions manuales.
-- `src/services/amplifyConfig.ts`: configuración de Amplify usando `config/awsConfig.ts` local.
+- `src/services/amplifyConfig.ts`: inicialización de Amplify.
+- `src/config/env.ts`: validación centralizada de las variables de `.env`.
 - `src/services/authService.ts`: sesiones y recuperación de contraseña.
 - `src/services/providerOnboardingService.ts`: alta de proveedor + notificación admin + suscripción de estado.
+- `backend-lambdas/`: las tres Lambdas del conductor y sus instrucciones de despliegue.
 
 ### 7) Notas de comportamiento
 
@@ -132,6 +151,9 @@ amplify push
 ```
 
 - Para que login/recuperación funcionen, `amplifyconfiguration.json` debe incluir configuración de Cognito (User Pool).
+
+- No subas APK, AAB, ZIP, logs, cachés, `node_modules`, builds nativos ni
+  credenciales. Todos esos artefactos están cubiertos por `.gitignore`.
 
 - El botón **GO** alterna `Car.isActive` en backend y activa suscripciones a órdenes nuevas.
 - Al iniciar sesión se busca/crea `Car` (UberX, offline por defecto) y se actualiza en cada cambio de ubicación con throttle.

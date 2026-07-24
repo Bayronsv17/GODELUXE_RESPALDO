@@ -14,7 +14,7 @@ import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import MapViewDirections from 'react-native-maps-directions';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import { Order } from '../types';
-import { normalizeServiceType, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { getAppLocale } from '../i18n';
 import { PLATFORM_FEE_RATE } from '../services/walletService';
 import { formatDistanceMeters } from '../utils/distanceUtils';
@@ -147,7 +147,7 @@ export default function TripSummaryScreen({
             : t('summary.estimatedNetEarnings', 'Estimated net earnings');
 
     const normalizedType = normalizeServiceType(order.type) ?? 'Go Taxi';
-    const tierData = TIER_MOCK_DATA[normalizedType];
+    const tierData = SERVICE_TIER_CONFIG[normalizedType];
     const locale = getAppLocale();
     const formatCurrency = (value: number) =>
         `$${value.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

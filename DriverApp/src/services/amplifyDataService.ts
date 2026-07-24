@@ -16,7 +16,7 @@ import { haversineDistanceKm } from '../utils/locationUtils';
 import { calculateFare } from '../utils/fareUtils';
 import { APP_CONFIG } from '../config/appConfig';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
-import { normalizeServiceType, serviceAliasesFor, TIER_MOCK_DATA } from '../constants/driverConstants';
+import { normalizeServiceType, serviceAliasesFor, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { logOrderDiagnostic as orderDiagnostics } from '../utils/secureDiagnostics';
 import { createDriverOrderDecline } from '../graphql/mutations';
 
@@ -432,7 +432,7 @@ const normalizeOrder = (o: any): Order => {
   // Determinar multiplicador según el tipo de vehículo (Insensible a mayúsculas)
   const distKm = haversineDistanceKm(originLatitude, originLongitude, destLatitude, destLongitude);
   const serviceType = normalizeServiceType(o.type);
-  const multiplier = serviceType ? TIER_MOCK_DATA[serviceType].multiplier : 1.0;
+  const multiplier = serviceType ? SERVICE_TIER_CONFIG[serviceType].multiplier : 1.0;
 
   const fareTotal = calculateFare(distKm, multiplier);
   void 0;

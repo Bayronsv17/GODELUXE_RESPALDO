@@ -2,9 +2,10 @@
   "name": "godeluxe-stripe-wallet",
   "version": "1.0.0",
   "description": "Lambda function for handling Go Deluxe driver Stripe Connect payouts",
+  "private": true,
   "main": "index.js",
   "scripts": {
-    "start": "node local-dev.js"
+    "test": "node --test performance-helpers.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1075.0",

@@ -2,6 +2,7 @@ declare module '@env' {
     export const GOOGLE_MAPS_API_KEY: string;
     export const REST_GEO_BASE_URL: string;
     export const REST_MAIN_BASE_URL: string;
+    export const DEMAND_ZONES_URL: string | undefined;
     export const STRIPE_PAYMENTS_API_URL: string;
     export const STRIPE_PUBLISHABLE_KEY: string;
     export const AMPLIFY_PROJECT_REGION: string;

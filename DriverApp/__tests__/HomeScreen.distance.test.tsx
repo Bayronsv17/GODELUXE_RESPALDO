@@ -44,10 +44,6 @@ jest.mock('../src/config/env', () => ({
 
 jest.mock('../src/config/appConfig', () => ({
   APP_CONFIG: {
-    DEVELOPMENT: {
-      USE_STATIC_DRIVER_FALLBACK: false,
-      STATIC_DRIVER_LOCATION: { latitude: 0, longitude: 0 },
-    },
     LOCATION: {
       DEFAULT_REGION: {
         latitude: 21.5,

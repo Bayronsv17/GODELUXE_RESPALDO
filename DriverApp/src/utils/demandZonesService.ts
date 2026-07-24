@@ -3,21 +3,18 @@
  *
  * Estrategia de costo CERO:
  *  1. Primero intenta leer el caché local (AsyncStorage) si tiene < TTL segundos.
- *  2. Si el caché está vencido, descarga el JSON de S3/CloudFront (configurar DEMAND_ZONES_URL).
- *  3. Si la red falla, usa el JSON estático bundleado como fallback.
+ *  2. Si el caché está vencido, descarga el JSON configurado en DEMAND_ZONES_URL.
+ *  3. Si no hay URL o la red falla, no muestra zonas.
  *
  * Esto hace que 99% de las lecturas sean locales → 0 requests al servidor.
  * El archivo JSON pesa ~3KB y se renueva cada 5 minutos por la Lambda scheduler.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { config } from '../config/env';
 
-// URL de CloudFront donde la Lambda sube el JSON cada 5 min.
-// Cambiar por la URL real de CloudFront cuando se configure la Lambda.
-const DEMAND_ZONES_URL = 'https://your-cloudfront.net/demand_zones.json';
-
-const CACHE_KEY = '@godeluxe_demand_zones';
-const CACHE_TIMESTAMP_KEY = '@godeluxe_demand_zones_ts';
+const CACHE_KEY = '@godeluxe_demand_zones_v2';
+const CACHE_TIMESTAMP_KEY = '@godeluxe_demand_zones_ts_v2';
 
 export type DemandLevel = 'low' | 'medium' | 'high';
 
@@ -70,8 +67,10 @@ export async function getDemandZones(userCity?: string): Promise<DemandZone[]> {
       }
     }
 
-    // 2. Descargar desde CloudFront (archivo estático, extremadamente barato)
-    const response = await fetch(DEMAND_ZONES_URL, {
+    if (!config.DEMAND_ZONES_URL) return [];
+
+    // 2. Descargar desde el origen configurado.
+    const response = await fetch(config.DEMAND_ZONES_URL, {
       headers: { 'Cache-Control': 'no-cache' },
     });
 
@@ -85,16 +84,10 @@ export async function getDemandZones(userCity?: string): Promise<DemandZone[]> {
       return filterByCity(data.zones, userCity);
     }
   } catch {
-    // Red no disponible o URL no configurada → fallback silencioso
+    // Red no disponible o respuesta inválida.
   }
 
-  // 3. Fallback: usar JSON bundleado en la app
-  try {
-    const bundled: DemandZonesData = require('../data/demandZones.json');
-    return filterByCity(bundled.zones, userCity);
-  } catch {
-    return [];
-  }
+  return [];
 }
 
 /**
