@@ -62,7 +62,7 @@ const isRecord = (value: unknown): value is JsonRecord =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const buildEndpoint = (path: string, params: URLSearchParams) => {
-  const baseUrl = APP_CONFIG.REST_API.MAIN_BASE_URL.replace(/\/$/, '');
+  const baseUrl = APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/$/, '');
   return `${baseUrl}${path}?${params.toString()}`;
 };
 

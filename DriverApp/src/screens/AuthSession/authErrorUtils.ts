@@ -12,63 +12,86 @@ export const getAuthErrorParts = (err: unknown) => {
 
 export const translateAuthError = (err: unknown): string => {
   if (!err) return i18n.t('auth.errors.unexpected', 'Ocurrió un error inesperado.');
+  if (typeof err === 'string') return err;
 
   const { message, name } = getAuthErrorParts(err);
   const lowerMessage = message.toLowerCase();
   const lowerName = name.toLowerCase();
+  const details = `${lowerName} ${lowerMessage}`;
 
-  // Validation errors generated locally already describe the Mexican phone
-  // number requirement and should be shown unchanged.
+  // Keep local phone validation compatible with the preserved SMS rollback.
   if (lowerMessage.includes('número celular') || lowerMessage.includes('numero celular')) return message;
 
-  // Account preflight messages are generated before Cognito/Infobip is called.
+  // SMS fallback preflight messages are already safe and user-facing.
   if (lowerMessage.includes('no se envió ningún sms')) return message;
 
   if (
-    lowerName.includes('codemismatch') ||
-    lowerMessage.includes('mismatch') ||
-    lowerMessage.includes('incorrect') ||
+    details.includes('codemismatch') ||
+    (lowerMessage.includes('code') && lowerMessage.includes('mismatch')) ||
     lowerMessage.includes('código incorrecto') ||
     lowerMessage.includes('codigo incorrecto')
   ) {
-    return 'El código no es correcto. Revísalo e inténtalo de nuevo.';
+    return i18n.t('auth.errors.cognitoCodeMismatch');
   }
 
-  // An SMS OTP is attached to the active Cognito sign-in challenge. In React
-  // Native Amplify only keeps that challenge in memory, so a reload or an
-  // expired challenge can invalidate the session while the numeric code is
-  // still correct. Do not present this as a wrong-code error.
   if (
     lowerMessage.includes('invalid session') ||
     lowerMessage.includes('invalid sign in state') ||
     lowerMessage.includes('invalid sign-in state') ||
     lowerMessage.includes('sign in state')
   ) {
-    return 'La sesión de acceso de este código ya no está activa. No se envió ningún SMS adicional.';
+    return i18n.t('auth.errors.sessionExpired');
   }
 
-  if (lowerName.includes('expiredcode') || lowerMessage.includes('expired') || lowerMessage.includes('expirado')) {
-    return 'El código venció. Solicita uno nuevo.';
-  }
-
-  if (lowerName.includes('limitexceeded') || lowerMessage.includes('limit exceeded') || lowerMessage.includes('excedido')) {
-    return 'Has solicitado muchos códigos. Inténtalo de nuevo más tarde.';
+  if (details.includes('expiredcode') || lowerMessage.includes('expirado')) {
+    return i18n.t('auth.errors.cognitoExpiredCode');
   }
 
   if (
-    lowerName.includes('code delivery') ||
-    lowerMessage.includes('code delivery') ||
-    lowerMessage.includes('sms')
+    details.includes('limitexceeded') ||
+    details.includes('toomanyrequests') ||
+    lowerMessage.includes('excedido')
   ) {
+    return i18n.t('auth.errors.cognitoLimitExceeded');
+  }
+
+  if (lowerMessage.includes('sms')) {
     return 'No fue posible enviar el SMS. Verifica tu número e inténtalo de nuevo.';
   }
 
-  if (lowerName.includes('usernotfound')) {
-    return 'No encontramos una cuenta con este número. Regresa para verificarlo y crear una cuenta.';
+  if (details.includes('codedelivery')) {
+    return i18n.t('auth.errors.emailDelivery');
   }
 
-  if (lowerName.includes('notauthorized')) {
-    return 'No pudimos validar el acceso. Revisa el código o solicita uno nuevo.';
+  if (details.includes('usernameexists') || details.includes('aliasexists')) {
+    return i18n.t('auth.errors.cognitoEmailExists');
+  }
+
+  if (
+    details.includes('invalidpassword') ||
+    (details.includes('invalidparameter') && lowerMessage.includes('password'))
+  ) {
+    return i18n.t('auth.errors.passwordPolicy');
+  }
+
+  if (details.includes('invalidparameter') && lowerMessage.includes('email')) {
+    return i18n.t('auth.errors.cognitoInvalidEmail');
+  }
+
+  if (details.includes('passwordresetrequired')) {
+    return i18n.t('auth.errors.passwordResetRequired');
+  }
+
+  if (details.includes('usernotconfirmed')) {
+    return i18n.t('auth.errors.cognitoUserNotConfirmed');
+  }
+
+  if (details.includes('usernotfound')) {
+    return i18n.t('auth.errors.cognitoUserNotFound');
+  }
+
+  if (details.includes('notauthorized')) {
+    return i18n.t('auth.errors.cognitoNotAuthorized');
   }
 
   return message;

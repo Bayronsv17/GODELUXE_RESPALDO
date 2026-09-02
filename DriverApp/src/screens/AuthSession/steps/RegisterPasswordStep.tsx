@@ -37,6 +37,8 @@ export function RegisterPasswordStep({
           value={password}
           onChangeText={onPasswordChange}
           secureTextEntry={!showPass}
+          textContentType="newPassword"
+          autoComplete="new-password"
           autoFocus
         />
         <TouchableOpacity onPress={onTogglePassword} style={styles.eyeIcon}>
@@ -45,7 +47,7 @@ export function RegisterPasswordStep({
       </View>
       <View style={styles.cleanDivider} />
 
-      <Text style={styles.helperText}>{t('auth.passwordHelper', 'Must contain at least 8 characters.')}</Text>
+      <Text style={styles.helperText}>{t('auth.passwordHelper')}</Text>
 
       <View style={styles.spacer} />
       {errorNode}

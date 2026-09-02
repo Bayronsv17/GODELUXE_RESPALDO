@@ -1,226 +1,250 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import type { UserAttributeKey } from 'aws-amplify/auth';
 import {
-  PhoneOtpPurpose,
   closeSession,
-  confirmPhoneAccess,
-  resendPhoneAccessCode,
-  restoreCurrentSession,
-  startPhoneRegistration,
-  startPhoneSignIn,
-  normalizeMexicoPhone,
+  completeNewPassword,
+  confirmPasswordRecovery,
+  confirmRegistration,
+  registerWithEmail,
+  resendVerificationCode,
+  sendPasswordRecoveryCode,
+  signInWithEmail,
 } from '../../../services/authService';
-import { driverAccountExistsForPhone } from '../../../services/driverAccountLookupService';
 import { claimDriverSession, isDriverProviderMissing } from '../../../services/driverSessionService';
 import { useAuthStore } from '../../../store/useAuthStore';
-import { OTP_LENGTH, SIGN_UP_OTP_MIN_LENGTH } from '../constants';
-import { getAuthErrorParts, translateAuthError } from '../authErrorUtils';
-import { AlertConfig, AuthView, PhoneOtpScreenMode } from '../types';
+import {
+  EMAIL_CONFIRMATION_CODE_LENGTH,
+  isPasswordPolicyCompliant,
+} from '../constants';
+import {
+  isPostConfirmationError,
+  isUserNotConfirmedError,
+  isUsernameExistsError,
+  translateAuthError,
+} from '../authErrorUtils';
+import { AlertConfig, AuthView } from '../types';
 
-type PhoneAuthIntent = 'signIn' | 'register';
+const RESEND_COOLDOWN_SECONDS = 60;
+const RESEND_WINDOW_MS = 60 * 60 * 1000;
+const MAX_RESENDS_PER_HOUR = 3;
 
 export function useAuthSessionFlow() {
-  const RESEND_COOLDOWN_SECONDS = 60;
-  const RESEND_WINDOW_MS = 60 * 60 * 1000;
-  const MAX_RESENDS_PER_HOUR = 3;
   const { t } = useTranslation();
   const { setAuthUser } = useAuthStore();
   const [view, setView] = useState<AuthView>('login');
-  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
-  const [otpPurpose, setOtpPurpose] = useState<PhoneOtpPurpose>('signIn');
-  const [authIntent, setAuthIntent] = useState<PhoneAuthIntent>('signIn');
+  const [newPassword, setNewPassword] = useState('');
+  const [newPasswordMissingAttributes, setNewPasswordMissingAttributes] = useState<UserAttributeKey[]>([]);
+  const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [alertConfig, setAlertConfig] = useState<AlertConfig | null>(null);
   const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
+
+  const shakeAnim = useRef(new Animated.Value(0)).current;
   const resendTimestampsRef = useRef<number[]>([]);
 
   useEffect(() => {
     if (resendCooldownSeconds <= 0) return undefined;
-
     const timer = setInterval(() => {
       setResendCooldownSeconds((current) => Math.max(0, current - 1));
     }, 1000);
-
     return () => clearInterval(timer);
   }, [resendCooldownSeconds]);
-  const showError = (message: unknown) => {
-    setError(translateAuthError(message));
+
+  const shake = () => {
+    Animated.sequence([
+      Animated.timing(shakeAnim, { toValue: 8, duration: 60, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: -8, duration: 60, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 6, duration: 60, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: -4, duration: 60, useNativeDriver: true }),
+      Animated.timing(shakeAnim, { toValue: 0, duration: 50, useNativeDriver: true }),
+    ]).start();
   };
 
-  const logOtpConfirmationFailure = (confirmationError: unknown) => {
-    if (!(globalThis as { __DEV__?: boolean }).__DEV__) return;
-    const { name, message } = getAuthErrorParts(confirmationError);
-    console.warn('[auth][confirm-otp] Cognito rejected the OTP challenge', { name, message });
+  const showError = (message: unknown) => {
+    setError(translateAuthError(message));
+    shake();
   };
 
   const authorizeSingleSession = async () => {
     try {
       await claimDriverSession();
     } catch (sessionError) {
-      // New Cognito users do not have a Provider record until they finish
-      // DriverRegistrationScreen. Keep their authenticated session so the
-      // app can take them directly to that registration flow.
+      // A new account has no Provider until the driver sends the onboarding.
       if (isDriverProviderMissing(sessionError)) return;
       await closeSession().catch(() => undefined);
       throw sessionError;
     }
   };
 
-  const finishSession = async (user: Awaited<ReturnType<typeof restoreCurrentSession>>) => {
-    if (!user) throw new Error('No fue posible recuperar tu sesión.');
+  const finishSession = async (
+    user: Extract<Awaited<ReturnType<typeof signInWithEmail>>, { isSignedIn: true }>['user'],
+  ) => {
     await authorizeSingleSession();
     setAuthUser(user);
   };
 
-  const handleCodeChange = (value: string) => {
-    setRecoveryCode(value.replace(/\D/g, '').slice(0, OTP_LENGTH));
-  };
-
-  const accountExistsWithoutSms = async (normalizedPhone: string) => {
-    try {
-      return await driverAccountExistsForPhone(normalizedPhone);
-    } catch {
-      throw new Error('No pudimos comprobar tu cuenta. Revisa tu conexión.');
-    }
-  };
-
-  const restoreMatchingSession = async (normalizedPhone: string) => {
-    const currentUser = await restoreCurrentSession().catch(() => null);
-    if (!currentUser) return null;
-
-    let currentPhone = '';
-    try {
-      currentPhone = currentUser.phone ? normalizeMexicoPhone(currentUser.phone) : '';
-    } catch {
-      currentPhone = '';
+  const continueEmailSignIn = async (result: Awaited<ReturnType<typeof signInWithEmail>>) => {
+    if (!result.isSignedIn) {
+      setPassword('');
+      setNewPassword('');
+      setNewPasswordMissingAttributes(result.missingAttributes);
+      setError('');
+      setView('new_password_required');
+      return false;
     }
 
-    if (currentPhone === normalizedPhone) return currentUser;
-    await closeSession().catch(() => undefined);
-    return null;
+    await finishSession(result.user);
+    return true;
   };
 
-  const showOtp = (purpose: PhoneOtpPurpose) => {
-    setOtpPurpose(purpose);
+  const clearForm = () => {
+    setError('');
+    setPassword('');
     setRecoveryCode('');
-    setResendCooldownSeconds(RESEND_COOLDOWN_SECONDS);
-    setView('otp');
+    setNewPassword('');
+    setNewPasswordMissingAttributes([]);
   };
 
-  const handleContinue = async () => {
-    if (!phone.trim()) return showError('Ingresa tu número celular.');
+  const gotoView = useCallback((nextView: AuthView) => {
+    clearForm();
+    setView(nextView);
+  }, []);
+
+  const beginRegister = () => gotoView('register_email');
+
+  const handleCodeChange = (value: string) => {
+    setRecoveryCode(value.replace(/\D/g, '').slice(0, EMAIL_CONFIRMATION_CODE_LENGTH));
+  };
+
+  const handleLogin = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return showError(t('auth.errors.emailRequired'));
+    if (!password) return showError(t('auth.errors.passwordRequired'));
 
     setLoading(true);
     setError('');
     try {
-      const normalizedPhone = normalizeMexicoPhone(phone);
-      const accountExists = await accountExistsWithoutSms(normalizedPhone);
-      if (!accountExists) {
-        showError('No encontramos un perfil de conductor terminado.');
-        return;
+      await continueEmailSignIn(await signInWithEmail(normalizedEmail, password));
+    } catch (loginError) {
+      if (isUserNotConfirmedError(loginError)) {
+        try {
+          await resendVerificationCode(normalizedEmail);
+          setRecoveryCode('');
+          setResendCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+          setView('register_confirm');
+          setAlertConfig({
+            title: t('auth.pendingAccountTitle'),
+            message: t('auth.pendingAccountMessage'),
+            confirmText: t('auth.enterCodeAction'),
+          });
+        } catch (resendError) {
+          showError(resendError);
+        }
+      } else {
+        showError(loginError);
       }
-
-      setAuthIntent('signIn');
-      const currentUser = await restoreMatchingSession(normalizedPhone);
-      if (currentUser) {
-        await finishSession(currentUser);
-        return;
-      }
-
-      const result = await startPhoneSignIn(phone);
-      if (result.isSignedIn) {
-        await finishSession(await restoreCurrentSession());
-        return;
-      }
-
-      showOtp(result.purpose ?? 'signIn');
-    } catch (err) {
-      showError(err);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateAccount = async () => {
-    if (!phone.trim()) return showError('Ingresa tu número celular para crear tu cuenta.');
-
-    setLoading(true);
-    setError('');
-    try {
-      const normalizedPhone = normalizeMexicoPhone(phone);
-      const accountExists = await accountExistsWithoutSms(normalizedPhone);
-      if (accountExists) {
-        showError('Ya tienes un perfil de conductor. Inicia sesión.');
-        return;
-      }
-
-      setAuthIntent('register');
-      const currentUser = await restoreMatchingSession(normalizedPhone);
-      if (currentUser) {
-        await finishSession(currentUser);
-        return;
-      }
-
-      const result = await startPhoneRegistration(phone);
-      if (result.isSignedIn) {
-        await finishSession(await restoreCurrentSession());
-        return;
-      }
-
-      showOtp(result.purpose ?? 'signUp');
-    } catch (err) {
-      showError(err);
-    } finally {
-      setLoading(false);
+  const advanceToPassword = () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      showError(t('auth.errors.invalidEmail'));
+      return;
     }
+    setEmail(normalizedEmail);
+    setError('');
+    setView('register_password');
   };
 
-  const handleConfirmOtp = async () => {
-    const minimumCodeLength = otpPurpose === 'signUp' ? SIGN_UP_OTP_MIN_LENGTH : OTP_LENGTH;
-    if (recoveryCode.length < minimumCodeLength) {
-      return showError(
-        otpPurpose === 'signUp'
-          ? 'Ingresa el código de verificación que recibiste por SMS.'
-          : 'Ingresa los 8 dígitos del código.',
-      );
+  const handleRegister = async () => {
+    if (!isPasswordPolicyCompliant(password)) {
+      return showError(t('auth.errors.passwordPolicy'));
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     setLoading(true);
     setError('');
     try {
-      const result = await confirmPhoneAccess(phone, recoveryCode, otpPurpose);
-      if (result.isSignedIn) {
-        await finishSession(result.user);
+      const result = await registerWithEmail(normalizedEmail, password);
+      if (result.isSignUpComplete) {
+        await continueEmailSignIn(await signInWithEmail(normalizedEmail, password));
         return;
       }
 
-      setOtpPurpose('signIn');
       setRecoveryCode('');
-      setResendCooldownSeconds(0);
-      setView('registrationVerified');
-    } catch (err) {
-      logOtpConfirmationFailure(err);
-      showError(err);
+      setResendCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+      setView('register_confirm');
+    } catch (registerError) {
+      if (isUsernameExistsError(registerError)) {
+        try {
+          await resendVerificationCode(normalizedEmail);
+          setRecoveryCode('');
+          setResendCooldownSeconds(RESEND_COOLDOWN_SECONDS);
+          setView('register_confirm');
+          setAlertConfig({
+            title: t('auth.pendingAccountTitle'),
+            message: t('auth.pendingRegisterMessage'),
+            confirmText: t('auth.enterCodeAction'),
+          });
+        } catch {
+          showError(t('auth.errors.emailExists'));
+        }
+      } else {
+        showError(registerError);
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  const handleRequestSignInOtp = async () => {
+  const finishConfirmedRegistration = async () => {
+    try {
+      const didFinish = await continueEmailSignIn(await signInWithEmail(email, password));
+      if (didFinish) {
+        setAlertConfig({
+          title: t('auth.accountVerifiedTitle'),
+          message: t('auth.accountVerifiedMessage'),
+          confirmText: t('registration.next'),
+        });
+      }
+    } catch (signInError) {
+      setPassword('');
+      setRecoveryCode('');
+      setView('login');
+      setAlertConfig({
+        title: t('auth.accountVerifiedTitle'),
+        message: t('auth.accountAlreadyVerifiedMessage'),
+        confirmText: t('auth.login'),
+      });
+      if (isUserNotConfirmedError(signInError)) showError(signInError);
+    }
+  };
+
+  const handleConfirmRegistration = async () => {
+    if (recoveryCode.length !== EMAIL_CONFIRMATION_CODE_LENGTH) {
+      return showError(t('auth.errors.codeSixDigits'));
+    }
+
     setLoading(true);
     setError('');
     try {
-      const result = await startPhoneSignIn(phone);
-      if (result.isSignedIn) {
-        await finishSession(await restoreCurrentSession());
-        return;
+      await confirmRegistration(email, recoveryCode);
+      await finishConfirmedRegistration();
+    } catch (confirmationError) {
+      if (isPostConfirmationError(confirmationError)) {
+        await finishConfirmedRegistration();
+      } else {
+        showError(confirmationError);
       }
-
-      showOtp(result.purpose ?? 'signIn');
-    } catch (err) {
-      showError(err);
     } finally {
       setLoading(false);
     }
@@ -228,7 +252,7 @@ export function useAuthSessionFlow() {
 
   const handleResendCode = async () => {
     if (resendCooldownSeconds > 0) {
-      showError(`Espera ${resendCooldownSeconds} segundos antes de solicitar otro cÃ³digo.`);
+      showError(t('auth.errors.resendCooldown', { seconds: resendCooldownSeconds }));
       return;
     }
 
@@ -236,67 +260,130 @@ export function useAuthSessionFlow() {
     resendTimestampsRef.current = resendTimestampsRef.current.filter(
       (timestamp) => now - timestamp < RESEND_WINDOW_MS,
     );
-
     if (resendTimestampsRef.current.length >= MAX_RESENDS_PER_HOUR) {
-      showError('Alcanzaste el mÃ¡ximo de 3 reenvÃ­os por hora. IntÃ©ntalo mÃ¡s tarde.');
+      showError(t('auth.errors.resendHourlyLimit'));
       return;
     }
 
     setLoading(true);
     setError('');
     try {
-      await resendPhoneAccessCode(phone, otpPurpose);
-      resendTimestampsRef.current.push(Date.now());
+      await resendVerificationCode(email);
+      resendTimestampsRef.current.push(now);
       setResendCooldownSeconds(RESEND_COOLDOWN_SECONDS);
       setAlertConfig({
-        title: 'Código reenviado',
-        message: 'Enviamos un nuevo código a tu número celular.',
-        confirmText: t('auth.understood', 'Entendido'),
+        title: t('auth.codeResentTitle'),
+        message: t('auth.codeResentMessage'),
+        confirmText: t('auth.understood'),
       });
-    } catch (err) {
-      showError(err);
+    } catch (resendError) {
+      showError(resendError);
     } finally {
       setLoading(false);
     }
   };
 
-  const goToLogin = useCallback(() => {
-    setError('');
-    setRecoveryCode('');
-    setAuthIntent('signIn');
-    setView('login');
-  }, []);
+  const handleSendCode = async () => {
+    if (!email.trim()) return showError(t('auth.errors.emailRequired'));
 
-  const otpScreenMode: PhoneOtpScreenMode =
-    authIntent === 'signIn'
-      ? 'signIn'
-      : otpPurpose === 'signIn'
-        ? 'continueRegistration'
-        : 'createAccount';
+    setLoading(true);
+    setError('');
+    try {
+      await sendPasswordRecoveryCode(email);
+      setRecoveryCode('');
+      setView('forgot_confirm');
+    } catch (recoveryError) {
+      showError(recoveryError);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (recoveryCode.length !== EMAIL_CONFIRMATION_CODE_LENGTH) {
+      return showError(t('auth.errors.codeSixDigits'));
+    }
+    if (!isPasswordPolicyCompliant(newPassword)) {
+      return showError(t('auth.errors.passwordPolicy'));
+    }
+
+    setLoading(true);
+    setError('');
+    try {
+      await confirmPasswordRecovery(email, recoveryCode, newPassword);
+      setAlertConfig({
+        title: t('auth.doneTitle'),
+        message: t('auth.passwordUpdatedMessage'),
+        confirmText: t('auth.login'),
+        onConfirm: () => gotoView('login'),
+      });
+    } catch (resetError) {
+      showError(resetError);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompleteNewPassword = async () => {
+    if (!isPasswordPolicyCompliant(newPassword)) {
+      return showError(t('auth.errors.passwordPolicy'));
+    }
+
+    setLoading(true);
+    setError('');
+    try {
+      await finishSession(await completeNewPassword(email, newPassword, newPasswordMissingAttributes));
+    } catch (challengeError) {
+      showError(challengeError);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoBack = () => {
+    setError('');
+    if (view === 'register_password') setView('register_email');
+    else if (view === 'register_confirm') setView('login');
+    else if (view === 'forgot_confirm') setView('forgot');
+    else if (view === 'forgot') setView('login');
+    else if (view === 'new_password_required') {
+      closeSession().catch(() => undefined);
+      setNewPassword('');
+      setNewPasswordMissingAttributes([]);
+      setView('login');
+    }
+  };
 
   return {
     view,
-    phone,
+    email,
+    password,
     recoveryCode,
-    otpPurpose,
-    otpScreenMode,
-    authIntent,
+    newPassword,
+    showPass,
     loading,
     error,
     alertConfig,
+    shakeAnim,
     resendCooldownSeconds,
-    resendsRemaining: Math.max(
-      0,
-      MAX_RESENDS_PER_HOUR - resendTimestampsRef.current.filter((timestamp) => Date.now() - timestamp < RESEND_WINDOW_MS).length,
-    ),
-    setPhone,
+    canGoBack: view !== 'login' && view !== 'register_email',
+    showHeaderLogo: view === 'login' || view === 'forgot',
+    setEmail,
+    setPassword,
+    setNewPassword,
+    setShowPass,
     setAlertConfig,
+    gotoView,
+    beginRegister,
     handleCodeChange,
-    handleContinue,
-    handleCreateAccount,
-    handleConfirmOtp,
-    handleRequestSignInOtp,
+    handleLogin,
+    advanceToPassword,
+    handleRegister,
+    handleConfirmRegistration,
     handleResendCode,
-    handleGoBack: goToLogin,
+    handleSendCode,
+    handleConfirmReset,
+    handleCompleteNewPassword,
+    handleGoBack,
   };
 }

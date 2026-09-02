@@ -6,9 +6,10 @@ import { styles } from '../styles';
 type OtpCodeInputProps = {
   value: string;
   onChangeText: (value: string) => void;
+  length?: number;
 };
 
-export function OtpCodeInput({ value, onChangeText }: OtpCodeInputProps) {
+export function OtpCodeInput({ value, onChangeText, length = OTP_LENGTH }: OtpCodeInputProps) {
   const inputRef = useRef<TextInput>(null);
 
   return (
@@ -18,9 +19,9 @@ export function OtpCodeInput({ value, onChangeText }: OtpCodeInputProps) {
       onPress={() => inputRef.current?.focus()}
     >
       <View style={styles.otpSlots}>
-        {Array.from({ length: OTP_LENGTH }, (_, index) => {
+        {Array.from({ length }, (_, index) => {
           const digit = value[index];
-          const isActive = index === Math.min(value.length, OTP_LENGTH - 1);
+          const isActive = index === Math.min(value.length, length - 1);
 
           return (
             <View key={index} style={[styles.otpSlot, isActive && styles.otpSlotActive]}>
@@ -39,7 +40,7 @@ export function OtpCodeInput({ value, onChangeText }: OtpCodeInputProps) {
         keyboardType="number-pad"
         textContentType="oneTimeCode"
         autoComplete="sms-otp"
-        maxLength={OTP_LENGTH}
+        maxLength={length}
         autoFocus
         caretHidden
       />

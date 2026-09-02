@@ -48,7 +48,17 @@ type GeolocationSnapshot = {
         accuracy?: number | null;
     };
     timestamp?: number;
+    /** Android 4.3+ / iOS 15+: true cuando el sistema marca la lectura como simulada. */
+    mocked?: boolean;
 };
+
+/** No confiar en coordenadas que el sistema operativo identifica como simuladas. */
+export const isMockLocation = (position: unknown) =>
+    Boolean(
+        position
+        && typeof position === 'object'
+        && (position as { mocked?: unknown }).mocked === true,
+    );
 
 const isFiniteCoordinate = (value: unknown, min: number, max: number): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
@@ -215,6 +225,7 @@ export function useDriverLocation(
     const [liveLocation, setLiveLocation] = useState<LiveDriverLocation | null>(null);
     const [cachedLocation, setCachedLocation] = useState<CachedDriverLocation | null>(null);
     const [hasFreshLocation, setHasFreshLocation] = useState(false);
+    const [mockLocationDetected, setMockLocationDetected] = useState(false);
     const [hasLocationPermission, setHasLocationPermission] = useState(Platform.OS !== 'android');
     // True cuando el conductor denegó el permiso con "No preguntar más".
     const [locationPermissionDenied, setLocationPermissionDenied] = useState(false);
@@ -249,11 +260,22 @@ export function useDriverLocation(
     }, []);
 
     const applyLiveLocation = useCallback((loc: LiveDriverLocation) => {
+        setMockLocationDetected(false);
         setLiveLocation(loc);
         scheduleFreshnessExpiry(loc);
         saveLastLocation(loc);
         return loc;
     }, [scheduleFreshnessExpiry]);
+
+    const rejectMockLocation = useCallback(() => {
+        if (freshnessTimeoutRef.current) {
+            clearTimeout(freshnessTimeoutRef.current);
+            freshnessTimeoutRef.current = null;
+        }
+        setMockLocationDetected(true);
+        setLiveLocation(null);
+        setHasFreshLocation(false);
+    }, []);
 
     const refreshCurrentLocation = useCallback((): Promise<LiveDriverLocation | null> => {
         if (!hasLocationPermission) {
@@ -263,6 +285,11 @@ export function useDriverLocation(
         return new Promise((resolve) => {
             Geolocation.getCurrentPosition(
                 (position) => {
+                    if (isMockLocation(position)) {
+                        rejectMockLocation();
+                        resolve(null);
+                        return;
+                    }
                     const location = toLiveDriverLocation(position);
                     if (!location || !isGpsAccuracyAcceptable(location.accuracy)) {
                         resolve(null);
@@ -278,7 +305,7 @@ export function useDriverLocation(
                 },
             );
         });
-    }, [applyLiveLocation, hasLocationPermission]);
+    }, [applyLiveLocation, hasLocationPermission, rejectMockLocation]);
 
     // Al montar: cargar la caché sólo para que el mapa no parta de DEFAULT_REGION.
     // No se usa para rutas, matching ni decisiones relacionadas con un viaje.
@@ -361,6 +388,10 @@ export function useDriverLocation(
 
         const watchId = Geolocation.watchPosition(
             async (position) => {
+                if (isMockLocation(position)) {
+                    rejectMockLocation();
+                    return;
+                }
                 const nextLocation = toLiveDriverLocation(position);
                 if (!nextLocation || !isGpsAccuracyAcceptable(nextLocation.accuracy)) {
                     return;
@@ -421,7 +452,7 @@ export function useDriverLocation(
         return () => {
             Geolocation.clearWatch(watchId);
         };
-    }, [applyLiveLocation, hasLocationPermission, mapRef, setCar]);
+    }, [applyLiveLocation, hasLocationPermission, mapRef, rejectMockLocation, setCar]);
 
     return {
         // Alias compatible: desde ahora sólo contiene GPS vivo, nunca cacheado.
@@ -429,6 +460,7 @@ export function useDriverLocation(
         liveLocation,
         cachedLocation,
         hasFreshLocation,
+        mockLocationDetected,
         hasLocationPermission,
         locationPermissionDenied,
         showLocationDisclosure,

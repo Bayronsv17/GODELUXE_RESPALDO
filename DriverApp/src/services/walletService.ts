@@ -19,6 +19,8 @@ import { APP_CONFIG } from '../config/appConfig';
 import { client } from './amplifyConfig';
 import { onPayoutUpdated, onProviderStripeUpdated } from '../graphql/subscriptions';
 
+const walletApiBaseUrl = APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/+$/, '');
+
 // â”€â”€â”€ Tipos y Interfaces â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export type TransactionType = 'TRIP_EARNING' | 'PAYOUT' | 'BONUS' | 'ADJUSTMENT' | 'FEE';
@@ -216,7 +218,7 @@ export async function fetchStripeAccount(
     driverToken: string,
     options: { signal?: AbortSignal } = {},
 ): Promise<StripeConnectAccount> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/account`;
+    const endpoint = `${walletApiBaseUrl}/wallet/account`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
@@ -257,7 +259,7 @@ export async function generateOnboardingLink(
     returnUrl = 'godeluxe://stripe-onboarding/return',
     refreshUrl = 'godeluxe://stripe-onboarding/refresh'
 ): Promise<WalletOnboardingLink> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/onboard`;
+    const endpoint = `${walletApiBaseUrl}/wallet/onboard`;
     const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -296,7 +298,7 @@ export async function fetchWalletBalance(
     driverToken: string,
     options: { signal?: AbortSignal } = {},
 ): Promise<WalletBalance> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/balance`;
+    const endpoint = `${walletApiBaseUrl}/wallet/balance`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
@@ -328,7 +330,7 @@ export async function settleWalletTrip(
     driverToken: string,
     orderId: string
 ): Promise<WalletSettleResponse> {
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/trips/settle`;
+    const endpoint = `${walletApiBaseUrl}/wallet/trips/settle`;
     const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -359,7 +361,7 @@ export async function fetchWalletTripsPage(
     if (opts.nextToken) params.append('nextToken', opts.nextToken);
     if (opts.fromDate) params.append('fromDate', opts.fromDate);
 
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/trips${params.toString() ? `?${params.toString()}` : ''}`;
+    const endpoint = `${walletApiBaseUrl}/wallet/trips${params.toString() ? `?${params.toString()}` : ''}`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {
@@ -393,7 +395,7 @@ export async function fetchStripeTransactions(
     if (opts.startingAfter) params.push(`startingAfter=${encodeURIComponent(opts.startingAfter)}`);
     if (opts.fromDate) params.push(`fromDate=${encodeURIComponent(opts.fromDate)}`);
     const qs = params.join('&');
-    const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/transactions${qs ? `?${qs}` : ''}`;
+    const endpoint = `${walletApiBaseUrl}/wallet/transactions${qs ? `?${qs}` : ''}`;
     const response = await fetch(endpoint, {
         method: 'GET',
         headers: {

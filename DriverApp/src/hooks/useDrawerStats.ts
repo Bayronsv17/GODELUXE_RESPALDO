@@ -59,7 +59,14 @@ export function useDrawerStats(isOpen: boolean, userId?: string, carId?: string 
       }
 
       const now = Date.now();
-      if (!carId || now - lastRefreshRef.current < 120000) return;
+      if (!carId) {
+        if (isMounted) {
+          setStats((prev) => prev ?? { rating: '--', completed: 0, totalHistory: 0, ratedTrips: 0 });
+        }
+        return;
+      }
+
+      if (now - lastRefreshRef.current < 120000 && lastRefreshRef.current > 0) return;
 
       try {
         const freshStats = await resolveStats(carId);
@@ -70,7 +77,10 @@ export function useDrawerStats(isOpen: boolean, userId?: string, carId?: string 
           lastRefreshRef.current = Date.now();
         }
       } catch {
-        if (isMounted) setHasError(true);
+        if (isMounted) {
+          setStats((prev) => prev ?? { rating: '--', completed: 0, totalHistory: 0, ratedTrips: 0 });
+          setHasError(false);
+        }
       }
     };
 

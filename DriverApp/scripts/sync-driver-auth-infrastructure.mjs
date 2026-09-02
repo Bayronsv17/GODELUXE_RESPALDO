@@ -121,15 +121,22 @@ const run = async () => {
 
   const identityClient = new CognitoIdentityClient({ region, credentials });
   const appSyncClient = new AppSyncClient({ region, credentials });
-  const [identityPoolUpdated, appSyncUpdated] = await Promise.all([
-    addDriverClientToIdentityPool(identityClient, identityPoolId, identityProvider),
-    addUserPoolToAppSync(appSyncClient, graphqlEndpoint, appSyncProvider),
-  ]);
 
-  console.log(JSON.stringify({
-    identityPool: identityPoolUpdated ? 'driver client added' : 'driver client already configured',
-    appSync: appSyncUpdated ? 'user pool added' : 'user pool already configured',
-  }));
+  let identityPoolUpdated = false;
+  try {
+    identityPoolUpdated = await addDriverClientToIdentityPool(identityClient, identityPoolId, identityProvider);
+    console.log('Identity Pool:', identityPoolUpdated ? 'driver client added' : 'driver client already configured');
+  } catch (err) {
+    console.error('Identity Pool error:', err.message);
+  }
+
+  let appSyncUpdated = false;
+  try {
+    appSyncUpdated = await addUserPoolToAppSync(appSyncClient, graphqlEndpoint, appSyncProvider);
+    console.log('AppSync:', appSyncUpdated ? 'user pool added' : 'user pool already configured');
+  } catch (err) {
+    console.error('AppSync error:', err.message);
+  }
 };
 
 run().catch((error) => {

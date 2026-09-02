@@ -1,10 +1,11 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DriverRegistrationScreen from '../src/screens/DriverRegistrationScreen';
 
 let mockDriverAccount: any = null;
+let mockAuthUser: any = { userId: 'driver-1', email: 'driver@example.com' };
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -35,7 +36,7 @@ jest.mock('../src/store/useDriverStore', () => ({
 
 jest.mock('../src/store/useAuthStore', () => ({
   useAuthStore: () => ({
-    authUser: { userId: 'driver-1', email: 'driver@example.com' },
+    authUser: mockAuthUser,
     setAuthUser: jest.fn(),
   }),
 }));
@@ -60,7 +61,28 @@ describe('DriverRegistrationScreen responsive layout', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockDriverAccount = null;
+    mockAuthUser = { userId: 'driver-1', email: 'driver@example.com' };
     await AsyncStorage.clear();
+  });
+
+  it('does not derive a verified phone number from digits in an email or username', () => {
+    mockAuthUser = {
+      userId: 'driver-1',
+      email: 'driver1234567890@example.com',
+      username: 'driver1234567890@example.com',
+    };
+
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+    ReactTestRenderer.act(() => {
+      renderer = ReactTestRenderer.create(<DriverRegistrationScreen />);
+    });
+
+    const phoneInput = renderer!.root
+      .findAllByType(TextInput)
+      .find((input) => input.props.textContentType === 'telephoneNumber');
+
+    expect(phoneInput).toBeTruthy();
+    expect(phoneInput!.props.value).toBe('');
   });
 
   it('reserves scroll space for the measured footer height', () => {

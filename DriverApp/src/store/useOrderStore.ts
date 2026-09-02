@@ -84,8 +84,6 @@ interface OrderState {
   /** Mapa de ID de orden -> timestamp (ms) de cuando fue rechazada */
   declinedOrderTimestamps: Record<string, number>;
   declineOrder: (orderId: string, declinedAt?: number) => void;
-  /** Fuerza el regreso al estado ONLINE limpiando todo */
-  forceResetToOnline: () => void;
   /** SCRUM-140: Limpia todo el estado de órdenes al cerrar sesión */
   resetOrderState: () => void;
 }
@@ -108,13 +106,16 @@ export const useOrderStore = create<OrderState>((set) => ({
   setActiveOrder: (order) => set({ activeOrder: order }),
   setOrdersQueue: (orders) => set((state) => ({
     // Evaluate at commit time so stale polling/push responses cannot restore a
-    // trip that was declined while their network request was in flight.
-    ordersQueue: filterQueueAgainstCurrentCooldowns(
-      orders,
-      state.declinedOrderTimestamps,
-    ),
+    // request after it was declined or after another request became active.
+    ordersQueue: state.activeOrder
+      ? []
+      : filterQueueAgainstCurrentCooldowns(
+          orders,
+          state.declinedOrderTimestamps,
+        ),
   })),
   addOrderToQueue: (order) => set((state) => {
+    if (state.activeOrder) return state;
     const declinedAt = state.declinedOrderTimestamps[order.id];
     if (isOrderInDeclineCooldown(declinedAt)) {
       return state;
@@ -125,6 +126,7 @@ export const useOrderStore = create<OrderState>((set) => ({
     return { ordersQueue: [...state.ordersQueue, order] };
   }),
   upsertOrderInQueue: (order) => set((state) => {
+    if (state.activeOrder) return state;
     const declinedAt = state.declinedOrderTimestamps[order.id];
     if (isOrderInDeclineCooldown(declinedAt)) {
       return state;
@@ -149,11 +151,6 @@ export const useOrderStore = create<OrderState>((set) => ({
     },
     ordersQueue: state.ordersQueue.filter(o => o.id !== orderId),
   })),
-  forceResetToOnline: () => set({
-    ordersQueue: [],
-    activeOrder: null,
-    driverStatus: 'ONLINE'
-  }),
   setCompletedOrder: (order) => set((state) => ({
     completedOrder: typeof order === 'function' ? order(state.completedOrder) : order,
   })),

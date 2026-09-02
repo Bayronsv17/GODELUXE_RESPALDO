@@ -20,9 +20,9 @@ const graphQlAuthMode = (() => {
 /**
  * Runtime configuration for the Driver App only.
  *
- * This deliberately uses Amplify's current resource-config shape. The legacy
- * aws-exports shape cannot describe Cognito passwordless SMS OTP, causing the
- * client SDK to incorrectly require a password during sign-up.
+ * Runtime authentication uses the email/password driver pool. The phone-only
+ * pool remains available in AWS as a future SMS fallback, but it is not a
+ * prerequisite for registration or sign-in.
  */
 export const amplifyRuntimeConfig: ResourcesConfig = {
   API: {
@@ -38,15 +38,11 @@ export const amplifyRuntimeConfig: ResourcesConfig = {
       identityPoolId: config.AMPLIFY.COGNITO_IDENTITY_POOL_ID,
       userPoolId: config.AMPLIFY.USER_POOL_ID,
       userPoolClientId: config.AMPLIFY.USER_POOL_WEB_CLIENT_ID,
-      loginWith: { phone: true },
+      loginWith: { email: true },
       userAttributes: {
-        phone_number: { required: true },
+        email: { required: true },
       },
       mfa: { status: 'off' },
-      passwordless: {
-        smsOtpEnabled: true,
-        preferredChallenge: 'SMS_OTP',
-      },
     },
   },
   Storage: {

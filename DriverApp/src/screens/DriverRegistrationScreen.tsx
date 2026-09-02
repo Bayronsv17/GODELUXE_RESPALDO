@@ -162,7 +162,9 @@ export default function DriverRegistrationScreen() {
   
   const { driverAccount, setDriverAccount } = useDriverStore();
   const { authUser, setAuthUser } = useAuthStore();
-  const verifiedPhone = getVerifiedMexicanPhone(authUser?.phone, authUser?.username, authUser?.email);
+  // Email sign-in does not verify a phone number. Only prefill Cognito's
+  // explicit phone claim; never infer a phone from digits in a username/email.
+  const verifiedPhone = getVerifiedMexicanPhone(authUser?.phone);
   const verifiedCellphone = verifiedPhone.replace(/^\+52/, '');
 
   const [step, setStep] = useState(1);

@@ -32,6 +32,9 @@ export function RegisterEmailStep({
         onChangeText={onEmailChange}
         keyboardType="email-address"
         autoCapitalize="none"
+        autoCorrect={false}
+        textContentType="emailAddress"
+        autoComplete="email"
         autoFocus={Platform.OS === 'ios'}
       />
       <View style={styles.cleanDivider} />

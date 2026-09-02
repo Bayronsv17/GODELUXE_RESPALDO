@@ -66,10 +66,32 @@ const getGraphQLErrorMessage = (result: any, fallback: string) => {
   return describeAppSyncError(errors, fallback);
 };
 
+const isAppSyncAuthError = (value: unknown): boolean => {
+  const message = describeAppSyncError(value, '').toLowerCase();
+  return [
+    'unauthorized',
+    'not authorized',
+    'no current user',
+    'valid authorization header not provided',
+    'validation error',
+  ].some((marker) => message.includes(marker));
+};
+
 const authenticatedGraphQL = async ({ query, variables }: { query: string; variables?: Record<string, any> }) => {
   try {
-    return await authClient.graphql({ query, variables });
+    const res: any = await authClient.graphql({ query, variables });
+    if (Array.isArray(res?.errors) && res.errors.length > 0 && isAppSyncAuthError(res.errors)) {
+      return await client.graphql({ query, variables });
+    }
+    return res;
   } catch (error) {
+    if (isAppSyncAuthError(error)) {
+      try {
+        return await client.graphql({ query, variables });
+      } catch (clientErr) {
+        throw new Error(describeAppSyncError(clientErr, 'Error de AppSync'));
+      }
+    }
     throw new Error(describeAppSyncError(error, 'No autorizado. Inicia sesion de nuevo.'));
   }
 };
@@ -119,14 +141,7 @@ const GET_CAR = /* GraphQL */ `
   }
 `;
 
-const ORDER_FIELDS = `id type status
-      originLatitude originLongitude destLatitude destLongitude
-      userId carId createdAt fareTotal distance passengerUsername preferences
-      baseFare multiplierApplied quoteAdjustment pricingVersion currency lockedAt
-      providerRating providerComment providerReviewedAt originAddress destAddress
-      passengerRating passengerComment passengerReviewedAt
-      paymentIntentId paymentStatus`;
-
+const ORDER_FIELDS = `id type status fareTotal baseFare multiplierApplied distance originAddress destAddress originLatitude originLongitude destLatitude destLongitude passengerUsername preferences userId carId paymentIntentId paymentStatus currency providerEarningsAmountCents platformFeeAmountCents createdAt updatedAt`;
 
 const GET_ORDER = /* GraphQL */ `
   query GetOrder($id: ID!) {
@@ -296,7 +311,6 @@ export const createDriverCar = async (input: Partial<Car> & { userId: string; ty
     ...(typeof input.latitude === 'number' ? { latitude: input.latitude } : {}),
     ...(typeof input.longitude === 'number' ? { longitude: input.longitude } : {}),
     ...(typeof input.heading === 'number' ? { heading: input.heading } : {}),
-    ...(input.orderID ? { orderID: input.orderID } : {}),
   };
 
   const res: any = await authenticatedGraphQL({ query: CREATE_CAR, variables: { input: cleanInput } });
@@ -307,6 +321,13 @@ export const updateDriverCar = async (
   input: Partial<Car> & { id: string },
   options: MutationExecutionOptions = {},
 ): Promise<Car> => {
+  if (
+    Object.prototype.hasOwnProperty.call(input, 'userId') ||
+    Object.prototype.hasOwnProperty.call(input, 'orderID')
+  ) {
+    throw new Error('DIRECT_CAR_ASSIGNMENT_UPDATE_BLOCKED');
+  }
+
   const { isConnected, enqueue } = useOfflineQueueStore.getState();
   const allowOfflineQueue = options.allowOfflineQueue ?? true;
 
@@ -472,6 +493,14 @@ export const updateOrderData = async (
   condition?: any,
   options: MutationExecutionOptions = {},
 ): Promise<Order> => {
+  if (
+    Object.prototype.hasOwnProperty.call(input, 'status') ||
+    Object.prototype.hasOwnProperty.call(input, 'carId') ||
+    Object.prototype.hasOwnProperty.call(input, 'userId')
+  ) {
+    throw new Error('DIRECT_TRIP_LIFECYCLE_UPDATE_BLOCKED');
+  }
+
   const { isConnected, enqueue } = useOfflineQueueStore.getState();
   const allowOfflineQueue = options.allowOfflineQueue ?? true;
 
@@ -559,11 +588,7 @@ export const fetchNewOrders = async (driverServiceType?: string | null): Promise
 };
 
 export const fetchUnfulfilledOrders = async (carId: string): Promise<Order[]> => {
-  const res: any = await client.graphql({
-    query: LIST_ORDERS_BY_CAR,
-    variables: { carId, limit: 50 },
-  });
-  const items: Order[] = (res?.data?.ordersByCarId?.items ?? []).map(normalizeOrder);
+  const items = await fetchOrdersByCarPages(carId, LIST_ORDERS_BY_CAR, 200);
   return items.filter((o) => o.status !== 'COMPLETED' && o.status !== 'CANCELLED');
 };
 

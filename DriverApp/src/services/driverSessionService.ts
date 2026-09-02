@@ -38,7 +38,7 @@ const randomHex = (bytes = 32) => {
 };
 
 const buildEndpoint = (path: string) =>
-  `${APP_CONFIG.REST_API.MAIN_BASE_URL.replace(/\/$/, '')}${path}`;
+  `${APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/$/, '')}${path}`;
 
 const parseApiResponse = async (response: Response) => {
   const text = await response.text();

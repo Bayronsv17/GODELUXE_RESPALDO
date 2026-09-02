@@ -30,6 +30,11 @@ export function ForgotEmailStep({
         placeholderTextColor={C.textMuted}
         value={email}
         onChangeText={onEmailChange}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        textContentType="emailAddress"
+        autoComplete="email"
       />
       <View style={styles.cleanDivider} />
 

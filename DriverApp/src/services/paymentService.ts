@@ -59,7 +59,7 @@ export async function capturePaymentIntent(
         }
 
         // 2. Construir endpoint de pagos hacia el nuevo manejador integrado en stripe-wallet
-        const endpoint = `${APP_CONFIG.REST_API.MAIN_BASE_URL}/wallet/capture`;
+        const endpoint = `${APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/+$/, '')}/wallet/capture`;
 
         // 3. Realizar la peticiÃ³n POST
         const controller = new AbortController();

@@ -6,6 +6,7 @@ import {
     GPS_ACCURACY_THRESHOLD_M,
     isGpsAccuracyAcceptable,
     isLiveLocationFresh,
+    isMockLocation,
     shouldSyncDriverLocation,
     useDriverLocation,
 } from '../useDriverLocation';
@@ -43,6 +44,64 @@ describe('useDriverLocation', () => {
         expect(isLiveLocationFresh({ timestamp: now }, now)).toBe(true);
         expect(isLiveLocationFresh({ timestamp: now - 20_001 }, now)).toBe(false);
         expect(isLiveLocationFresh({ timestamp: undefined }, now)).toBe(false);
+        expect(isMockLocation({ mocked: true })).toBe(true);
+        expect(isMockLocation({ mocked: false })).toBe(false);
+        expect(isMockLocation({})).toBe(false);
+    });
+
+    it('rejects a location marked as mocked and recovers only with a genuine reading', async () => {
+        const mapRef = { current: { animateToRegion: jest.fn() } } as any;
+        let watchSuccess: ((position: any) => void) | undefined;
+        geolocationMock.watchPosition.mockImplementation((success: (position: any) => void) => {
+            watchSuccess = success;
+            return 8;
+        });
+
+        let hookResult: ReturnType<typeof useDriverLocation> | undefined;
+        const TestComponent = () => {
+            hookResult = useDriverLocation(null, jest.fn(), mapRef);
+            return null;
+        };
+
+        let tree: renderer.ReactTestRenderer;
+        await act(async () => {
+            tree = renderer.create(<TestComponent />);
+            await Promise.resolve();
+        });
+
+        await act(async () => {
+            watchSuccess?.({
+                coords: { latitude: 21.5, longitude: -104.9, heading: 0, accuracy: 5 },
+                timestamp: Date.now(),
+                mocked: true,
+            });
+            await Promise.resolve();
+        });
+
+        expect(hookResult?.mockLocationDetected).toBe(true);
+        expect(hookResult?.liveLocation).toBeNull();
+        expect(hookResult?.hasFreshLocation).toBe(false);
+        expect(storageMock.setItem).not.toHaveBeenCalled();
+
+        await act(async () => {
+            watchSuccess?.({
+                coords: { latitude: 21.501, longitude: -104.901, heading: 20, accuracy: 8 },
+                timestamp: Date.now(),
+                mocked: false,
+            });
+            await Promise.resolve();
+        });
+
+        expect(hookResult?.mockLocationDetected).toBe(false);
+        expect(hookResult?.liveLocation).toEqual(expect.objectContaining({
+            latitude: 21.501,
+            longitude: -104.901,
+        }));
+        expect(hookResult?.hasFreshLocation).toBe(true);
+
+        await act(async () => {
+            tree!.unmount();
+        });
     });
 
     it('compares the movement threshold in real meters, not kilometers', () => {

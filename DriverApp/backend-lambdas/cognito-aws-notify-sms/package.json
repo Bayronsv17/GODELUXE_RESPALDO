@@ -1,0 +1,20 @@
+{
+  "name": "cognito-aws-notify-sms",
+  "version": "1.0.0",
+  "description": "Cognito custom SMS sender using AWS End User Messaging Notify",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "test": "node --test index.test.mjs",
+    "check": "node --check index.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@aws-crypto/client-node": "^5.0.0",
+    "@aws-sdk/client-pinpoint-sms-voice-v2": "^3.1086.0"
+  }
+}

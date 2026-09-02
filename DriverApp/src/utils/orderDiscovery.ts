@@ -5,6 +5,7 @@ import {
 import { Order } from '../types';
 
 export const ORDER_DECLINE_COOLDOWN_MS = 120_000;
+export const MAX_PENDING_ORDER_AGE_MS = 10 * 60 * 1000; // 10 minutos máximo para órdenes pendientes
 
 export const getOrderDeclineCooldownRemaining = (
   declinedAt?: number,
@@ -23,7 +24,8 @@ export type OrderFilterReason =
   | 'has_carId'
   | 'unknown_service_type'
   | 'filtered_by_service'
-  | 'filtered_by_decline_cooldown';
+  | 'filtered_by_decline_cooldown'
+  | 'order_expired';
 
 export interface OrderEligibilityResult {
   eligible: boolean;
@@ -66,6 +68,18 @@ export const evaluateOrderEligibility = ({
       cooldownMsRemaining,
     };
   }
+  if (order.createdAt) {
+    const createdAtMs = Date.parse(order.createdAt);
+    if (!Number.isNaN(createdAtMs) && now - createdAtMs > MAX_PENDING_ORDER_AGE_MS) {
+      return {
+        eligible: false,
+        reason: 'order_expired',
+        orderService,
+        driverService,
+        cooldownMsRemaining,
+      };
+    }
+  }
   if (!orderService) {
     return {
       eligible: false,
@@ -99,7 +113,7 @@ export const evaluateOrderEligibility = ({
     reason: null,
     orderService,
     driverService,
-    cooldownMsRemaining: 0,
+    cooldownMsRemaining,
   };
 };
 

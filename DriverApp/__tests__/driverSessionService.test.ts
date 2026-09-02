@@ -16,6 +16,7 @@ describe('driverSessionService', () => {
       APP_CONFIG: {
         REST_API: {
           MAIN_BASE_URL: 'https://api.test',
+          PAYMENTS_API_URL: 'https://payments.test',
         },
       },
     }));
@@ -55,7 +56,7 @@ describe('driverSessionService', () => {
     await claimDriverSession();
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.test/wallet/driver/session/claim',
+      'https://payments.test/wallet/driver/session/claim',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ Authorization: 'Bearer jwt-token' }),
@@ -87,7 +88,7 @@ describe('driverSessionService', () => {
     await updateActiveSessionFcmToken('fcm-token');
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.test/wallet/driver/session/fcm-token',
+      'https://payments.test/wallet/driver/session/fcm-token',
       expect.objectContaining({
         body: JSON.stringify({
           sessionId: 'session-id',
@@ -106,7 +107,7 @@ describe('driverSessionService', () => {
     await releaseDriverSession();
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://api.test/wallet/driver/session/release',
+      'https://payments.test/wallet/driver/session/release',
       expect.objectContaining({ method: 'POST' }),
     );
     expect(memory).toEqual({});

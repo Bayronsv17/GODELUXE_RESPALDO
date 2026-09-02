@@ -5,7 +5,7 @@
   "private": true,
   "main": "index.js",
   "scripts": {
-    "test": "node --test performance-helpers.test.js"
+    "test": "node --test *.test.js"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1075.0",

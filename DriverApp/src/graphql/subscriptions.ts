@@ -2,27 +2,29 @@ export const onCreateOrder = /* GraphQL */ `
   subscription OnCreateOrder {
     onCreateOrder {
       id
-      status
       type
+      status
+      fareTotal
+      baseFare
+      multiplierApplied
+      distance
+      originAddress
+      destAddress
       originLatitude
       originLongitude
       destLatitude
       destLongitude
-      userId
-      carId
-      createdAt
-      fareTotal
-      baseFare
-      multiplierApplied
-      quoteAdjustment
-      pricingVersion
-      currency
-      distance
       passengerUsername
       preferences
-      providerRating
-      providerComment
-      providerReviewedAt
+      userId
+      carId
+      paymentIntentId
+      paymentStatus
+      currency
+      providerEarningsAmountCents
+      platformFeeAmountCents
+      createdAt
+      updatedAt
     }
   }
 `;
@@ -31,27 +33,29 @@ export const onUpdateOrderById = /* GraphQL */ `
   subscription OnUpdateOrder($filter: ModelSubscriptionOrderFilterInput) {
     onUpdateOrder(filter: $filter) {
       id
-      status
       type
+      status
+      fareTotal
+      baseFare
+      multiplierApplied
+      distance
+      originAddress
+      destAddress
       originLatitude
       originLongitude
       destLatitude
       destLongitude
-      userId
-      carId
-      createdAt
-      fareTotal
-      baseFare
-      multiplierApplied
-      quoteAdjustment
-      pricingVersion
-      currency
-      distance
       passengerUsername
       preferences
-      providerRating
-      providerComment
-      providerReviewedAt
+      userId
+      carId
+      paymentIntentId
+      paymentStatus
+      currency
+      providerEarningsAmountCents
+      platformFeeAmountCents
+      createdAt
+      updatedAt
     }
   }
 `;

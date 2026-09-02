@@ -1,5 +1,6 @@
 ﻿const crypto = require('crypto');
 const https = require('https');
+const { getDriverInfoFromAuthorizer, verifyStripeWebhookSignature } = require('./security');
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
 const { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
 const {
@@ -39,7 +40,9 @@ const DRIVER_DEBT_LIMIT_CENTS = Number.parseInt(process.env.DRIVER_DEBT_LIMIT_CE
 const internalAmplifyFunctionResolveSsmParams = async () => {
     try {
         const envPathObject = JSON.parse(process.env.AMPLIFY_SSM_ENV_CONFIG ?? '{}');
-        const paths = Object.values(envPathObject).map((paths) => paths.path);
+        const paths = Object.values(envPathObject)
+            .map((entry) => entry?.path)
+            .filter((path) => typeof path === 'string' && path);
         if (paths.length === 0) return;
 
         const { SSM } = require('@aws-sdk/client-ssm');
@@ -56,7 +59,8 @@ const internalAmplifyFunctionResolveSsmParams = async () => {
                     const envKey = Object.keys(envPathObject).find(
                         (key) => envPathObject[key].sharedPath === parameter.Name || envPathObject[key].path === parameter.Name
                     );
-                    if (envKey) {
+                    // A directly configured Lambda variable is intentional and has priority over SSM.
+                    if (envKey && !process.env[envKey]) {
                         process.env[envKey] = parameter.Value;
                     }
                 }
@@ -69,7 +73,22 @@ const internalAmplifyFunctionResolveSsmParams = async () => {
 
 // Variable para la llave de Stripe (inicializada vacÃ­a, se llena por SSM o variables de entorno)
 let stripeSecretKey = process.env.STRIPE_SECRET_KEY;
+let stripeSecretsSsmAttempted = false;
 const stripeApiVersion = "2024-06-20";
+
+const ensureStripeSecrets = async () => {
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    if ((!stripeSecretKey || !webhookSecret) && !stripeSecretsSsmAttempted) {
+        stripeSecretsSsmAttempted = true;
+        await internalAmplifyFunctionResolveSsmParams();
+    }
+
+    stripeSecretKey = process.env.STRIPE_SECRET_KEY?.trim();
+    return {
+        stripeSecretKey,
+        webhookSecret: process.env.STRIPE_WEBHOOK_SECRET?.trim(),
+    };
+};
 
 // Helper para hacer fetch HTTP directo a Stripe (evita la pesada librerÃ­a 'stripe')
 const Y = async (url, options) => {
@@ -111,27 +130,9 @@ const Y = async (url, options) => {
     });
 };
 
-// Decodifica y extrae claims de Cognito JWT en el Header
+// Las rutas privadas solo aceptan claims ya validados por el autorizador JWT de API Gateway.
 const getDriverInfoFromToken = (event) => {
-    try {
-        const authHeader = event.headers?.authorization || event.headers?.Authorization;
-        if (!authHeader) return null;
-
-        const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : authHeader.trim();
-        if (!token) return null;
-
-        // DecodificaciÃ³n rÃ¡pida sin verificaciÃ³n criptogrÃ¡fica (para desarrollo o si API Gateway ya lo validÃ³)
-        const payloadBuf = Buffer.from(token.split('.')[1], 'base64');
-        const payload = JSON.parse(payloadBuf.toString());
-        return {
-            sub: payload.sub,
-            email: payload.email,
-            name: payload.name || payload.preferred_username
-        };
-    } catch (e) {
-        void 0;
-        return null;
-    }
+    return getDriverInfoFromAuthorizer(event);
 };
 
 // â”€â”€â”€ CONEXIÃ“N REAL A DYNAMODB (AWS SDK v3) â”€â”€â”€
@@ -615,44 +616,13 @@ const getRawBody = (event) => {
     return event.body || '';
 };
 
-const verifyStripeWebhookSignature = (rawBody, signatureHeader, webhookSecret) => {
-    if (!webhookSecret) {
-        void 0;
-        return true;
-    }
-
-    if (!signatureHeader) return false;
-
-    const parts = signatureHeader.split(',').reduce((acc, part) => {
-        const [key, value] = part.split('=');
-        if (!acc[key]) acc[key] = [];
-        acc[key].push(value);
-        return acc;
-    }, {});
-
-    const timestamp = parts.t?.[0];
-    const signatures = parts.v1 || [];
-    if (!timestamp || signatures.length === 0) return false;
-
-    const signedPayload = `${timestamp}.${rawBody}`;
-    const expected = crypto
-        .createHmac('sha256', webhookSecret)
-        .update(signedPayload, 'utf8')
-        .digest('hex');
-
-    return signatures.some((sig) => {
-        try {
-            return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
-        } catch {
-            return false;
-        }
-    });
-};
-
-const handleStripeWebhook = async (event) => {
+const handleStripeWebhook = async (event, webhookSecret) => {
     const rawBody = getRawBody(event);
     const signature = event.headers?.['stripe-signature'] || event.headers?.['Stripe-Signature'];
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+    if (!webhookSecret) {
+        return c(503, { error: 'Falta configurar STRIPE_WEBHOOK_SECRET en el backend' });
+    }
 
     if (!verifyStripeWebhookSignature(rawBody, signature, webhookSecret)) {
         return c(400, { error: 'Firma de Stripe invalida' });
@@ -1510,13 +1480,10 @@ exports.handler = async (event) => {
         }
     }
 
-    // Resolver parÃ¡metros secretos en ejecuciÃ³n
-    if (!stripeSecretKey) {
-        await internalAmplifyFunctionResolveSsmParams();
-        stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    }
+    // Resolver ambos secretos antes de procesar rutas de pagos o el webhook.
+    const stripeSecrets = await ensureStripeSecrets();
 
-    if (!stripeSecretKey) {
+    if (!stripeSecrets.stripeSecretKey) {
         return c(500, { error: 'Falta configurar STRIPE_SECRET_KEY en el backend' });
     }
 
@@ -1534,7 +1501,7 @@ exports.handler = async (event) => {
 
     if (path.endsWith('/wallet/stripe-webhook') && method === 'POST') {
         try {
-            return await handleStripeWebhook(event);
+            return await handleStripeWebhook(event, stripeSecrets.webhookSecret);
         } catch (err) {
             void 0;
             return c(err.statusCode || 500, { error: err.message || 'Error procesando webhook Stripe' });

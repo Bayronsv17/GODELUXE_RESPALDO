@@ -44,8 +44,11 @@ export function ForgotConfirmStep({
         value={newPassword}
         onChangeText={onNewPasswordChange}
         secureTextEntry
+        textContentType="newPassword"
+        autoComplete="new-password"
       />
       <View style={styles.cleanDivider} />
+      <Text style={styles.helperText}>{t('auth.passwordHelper')}</Text>
 
       <View style={styles.spacer} />
       {errorNode}

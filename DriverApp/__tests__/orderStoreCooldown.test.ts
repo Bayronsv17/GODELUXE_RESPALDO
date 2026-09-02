@@ -18,6 +18,7 @@ describe('order queue decline cooldown invariant', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     useOrderStore.setState({
+      activeOrder: null,
       ordersQueue: [],
       declinedOrderTimestamps: {},
     });
@@ -54,5 +55,37 @@ describe('order queue decline cooldown invariant', () => {
 
     expect(useOrderStore.getState().ordersQueue).toHaveLength(1);
     expect(useOrderStore.getState().ordersQueue[0].id).toBe(order.id);
+  });
+
+  it('discards stale polling and subscription queue writes during an active trip', () => {
+    const activeOrder: Order = {
+      ...order,
+      id: 'active-order',
+      status: 'ACCEPTED',
+      carId: 'car-1',
+    };
+    useOrderStore.setState({ activeOrder, ordersQueue: [] });
+
+    useOrderStore.getState().setOrdersQueue([order]);
+    useOrderStore.getState().addOrderToQueue(order);
+    useOrderStore.getState().upsertOrderInQueue(order);
+
+    expect(useOrderStore.getState().activeOrder).toEqual(activeOrder);
+    expect(useOrderStore.getState().ordersQueue).toEqual([]);
+  });
+
+  it('removes one queue item without resetting the active trip', () => {
+    const activeOrder: Order = {
+      ...order,
+      id: 'active-order',
+      status: 'ACCEPTED',
+      carId: 'car-1',
+    };
+    useOrderStore.setState({ activeOrder, ordersQueue: [order] });
+
+    useOrderStore.getState().removeOrderFromQueue(order.id);
+
+    expect(useOrderStore.getState().activeOrder).toEqual(activeOrder);
+    expect(useOrderStore.getState().ordersQueue).toEqual([]);
   });
 });

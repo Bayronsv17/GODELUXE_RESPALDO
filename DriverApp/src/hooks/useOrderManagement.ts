@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useState, useRef } from 'react';
-import { Alert, Platform, ToastAndroid } from 'react-native';
+import { Alert, AppState, Platform, ToastAndroid } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useOfflineQueueStore } from '../store/useOfflineQueueStore';
 import {
@@ -7,6 +7,7 @@ import {
     updateOrderData,
     fetchNewOrders as apiFetchNewOrders,
     fetchUnfulfilledOrders as apiFetchUnfulfilledOrders,
+    getCarById,
     getOrder,
     recordDriverOrderDecline,
     updateDriverLocation,
@@ -17,6 +18,15 @@ import {
     fetchCompletedOrdersPage,
     describeAppSyncError,
 } from '../services/amplifyDataService';
+import {
+    claimTrip,
+    describeTripLifecycleError,
+    isTripClaimConflictError,
+    subscribeToTripClaim,
+    subscribeToTripTransitions,
+    transitionTrip,
+    type TripMutationResult,
+} from '../services/tripLifecycleService';
 import { settleWalletTrip } from '../services/walletService';
 import { calculateFare } from '../utils/fareUtils';
 import { haversineDistanceKm } from '../utils/locationUtils';
@@ -51,6 +61,11 @@ import {
     startOrderDiscoveryPolling,
 } from '../utils/orderDiscovery';
 import { logOrderDiagnostic as orderDiagnostics, sanitizeDiagnostics } from '../utils/secureDiagnostics';
+import {
+    assessActiveTripSnapshot,
+    getOrphanedActiveTripOrders,
+    shouldCommitOrderDiscoveryResult,
+} from '../utils/tripSync';
 
 
 /** Radio máximo en km — el conductor solo ve órdenes dentro de este radio. */
@@ -58,6 +73,8 @@ const GEOFENCE_RADIUS_KM = 20;
 const PAYMENT_INTENT_LOOKUP_ATTEMPTS = 3;
 const PAYMENT_INTENT_LOOKUP_DELAY_MS = 700;
 const ORDER_DISCOVERY_POLL_MS = 5000;
+const ACTIVE_TRIP_REVALIDATION_POLL_MS = 5000;
+const ACTIVE_TRIP_MISMATCH_CONFIRMATIONS = 2;
 const TODAY_METRICS_PAGE_SIZE = 50;
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -217,9 +234,16 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const gpsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const declineTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
     const isFetchingOrdersRef = useRef(false);
+    const orderDiscoveryGenerationRef = useRef(0);
+    const isAcceptingRef = useRef(false);
+    const activeTripRevalidationInFlightRef = useRef(false);
+    const activeTripMismatchCountRef = useRef(0);
+    const canonicalTripConflictRef = useRef(false);
     const processingPushOrderIdsRef = useRef(new Set<string>());
     const driverLocationRef = useRef(driverLocation);
     driverLocationRef.current = driverLocation;
+    const carRef = useRef(car);
+    carRef.current = car;
 
     const startGpsTimer = useCallback(() => {
         if (gpsIntervalRef.current) return;
@@ -239,6 +263,86 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             gpsIntervalRef.current = null;
         }
     }, []);
+
+    const applyRemoteTripTransition = useCallback((updated: Order, authoritative = false) => {
+        const currentActive = useOrderStore.getState().activeOrder;
+        if (!currentActive || currentActive.id !== updated.id) return;
+        const currentCar = carRef.current;
+
+        if (updated.status === 'CANCELLED') {
+            if (!authoritative && currentCar?.orderID && currentCar.orderID !== updated.id) {
+                orderDiagnostics('active_trip_terminal_update_ignored', {
+                    orderId: updated.id,
+                    status: updated.status,
+                    carOrderId: currentCar.orderID,
+                    reason: 'generated_subscription_pointer_mismatch',
+                });
+                return;
+            }
+            setActiveOrder(null);
+            setOrdersQueue([]);
+            setDriverStatus(currentCar?.isActive === false ? 'OFFLINE' : 'ONLINE');
+            if (currentCar?.orderID === updated.id) {
+                setCar({ ...currentCar, orderID: null });
+            }
+            clearTravelInfo();
+            void exitDrivingMode();
+            orderDiagnostics('active_trip_terminal_update_applied', {
+                orderId: updated.id,
+                status: updated.status,
+            });
+            return;
+        }
+
+        if (updated.status === 'COMPLETED') {
+            if (!authoritative && currentCar?.orderID && currentCar.orderID !== updated.id) {
+                orderDiagnostics('active_trip_terminal_update_ignored', {
+                    orderId: updated.id,
+                    status: updated.status,
+                    carOrderId: currentCar.orderID,
+                    reason: 'generated_subscription_pointer_mismatch',
+                });
+                return;
+            }
+            setActiveOrder(null);
+            setOrdersQueue([]);
+            setDriverStatus('OFFLINE');
+            if (currentCar?.orderID === updated.id) {
+                setCar({ ...currentCar, orderID: null });
+            }
+            clearTravelInfo();
+            void exitDrivingMode();
+            orderDiagnostics('active_trip_terminal_update_applied', {
+                orderId: updated.id,
+                status: updated.status,
+            });
+            return;
+        }
+
+        if (isRegressiveOrderStatus(currentActive.status, updated.status)) {
+            logIgnoredRegressiveOrderUpdate(updated.id, currentActive.status, updated.status, 'remote_trip_update');
+            return;
+        }
+
+        const currentDriverStatus = useOrderStore.getState().driverStatus;
+        if (updated.status === 'IN_PROGRESS' && currentDriverStatus !== 'STARTED') {
+            setDriverStatus('STARTED');
+        } else if (updated.status === 'ARRIVED' && currentDriverStatus !== 'ARRIVED') {
+            setDriverStatus('ARRIVED');
+        } else if (
+            updated.status === 'ACCEPTED' &&
+            currentDriverStatus !== 'ACCEPTED' &&
+            currentDriverStatus !== 'PICKING_UP_CLIENT'
+        ) {
+            setDriverStatus('ACCEPTED');
+        }
+
+        if (currentActive.status === updated.status && currentActive.carId === updated.carId) {
+            return;
+        }
+
+        setActiveOrder({ ...currentActive, ...updated });
+    }, [clearTravelInfo, setActiveOrder, setCar, setDriverStatus, setOrdersQueue]);
 
     useEffect(() => {
         return () => stopGpsTimer();
@@ -398,10 +502,20 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     }, []);
 
     const fetchNewOrders = useCallback(async () => {
+        const currentOrderState = useOrderStore.getState();
+        if (isAcceptingRef.current || currentOrderState.activeOrder || canonicalTripConflictRef.current) {
+            orderDiagnostics('fetch_orders_skipped_active_trip', {
+                acceptanceInProgress: isAcceptingRef.current,
+                activeOrderId: currentOrderState.activeOrder?.id ?? null,
+                canonicalConflict: canonicalTripConflictRef.current,
+            });
+            return;
+        }
         if (isFetchingOrdersRef.current) {
             orderDiagnostics('fetch_orders_skipped_overlap');
             return;
         }
+        const requestGeneration = orderDiscoveryGenerationRef.current;
         isFetchingOrdersRef.current = true;
 
         try {
@@ -496,7 +610,26 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             const availableOrders = revalidatedOrders.filter((order): order is Order => Boolean(order));
             const enriched = await enrichOrders(availableOrders);
 
-            const currentIds = useOrderStore.getState().ordersQueue.map(o => o.id).join(',');
+            const latestOrderState = useOrderStore.getState();
+            if (!shouldCommitOrderDiscoveryResult({
+                requestGeneration,
+                currentGeneration: orderDiscoveryGenerationRef.current,
+                acceptanceInProgress: isAcceptingRef.current,
+                activeOrder: latestOrderState.activeOrder,
+            })) {
+                orderDiagnostics('fetch_orders_result_discarded', {
+                    reason: requestGeneration !== orderDiscoveryGenerationRef.current
+                        ? 'discovery_generation_changed'
+                        : (isAcceptingRef.current ? 'acceptance_in_progress' : 'active_trip_exists'),
+                    requestGeneration,
+                    currentGeneration: orderDiscoveryGenerationRef.current,
+                    activeOrderId: latestOrderState.activeOrder?.id ?? null,
+                    queue_total: enriched.length,
+                });
+                return;
+            }
+
+            const currentIds = latestOrderState.ordersQueue.map(o => o.id).join(',');
             const nextIds = enriched.map(o => o.id).join(',');
 
             orderDiagnostics('fetch_orders_cycle', {
@@ -568,6 +701,14 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 orderDiagnostics('order_push_ignored_active_trip', {
                     orderId: event.orderId,
                     activeOrderId: activeOrder.id,
+                    source: event.source,
+                });
+                return;
+            }
+
+            if (canonicalTripConflictRef.current) {
+                orderDiagnostics('order_push_ignored_canonical_conflict', {
+                    orderId: event.orderId,
                     source: event.source,
                 });
                 return;
@@ -667,41 +808,124 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     }, [isNetworkConnected, isOnline, fetchNewOrders]);
 
     const bootstrapOpenOrders = useCallback(async (resolvedCar: Car) => {
-
         try {
-            const openOrders = await apiFetchUnfulfilledOrders(resolvedCar.id);
-
-            // Buscar si hay algún viaje que no esté completado ni cancelado
-            const active = openOrders.find((order) =>
-                order.status === 'ACCEPTED' ||
-                order.status === 'ARRIVED' ||
-                order.status === 'IN_PROGRESS'
-            );
-
-            if (active) {
-                const [enriched] = await enrichOrders([active]);
-                setActiveOrder(enriched);
-                // Mapear el status del backend al status local del DriverApp
-                if (active.status === 'IN_PROGRESS') {
-                    setDriverStatus('STARTED');
-                } else if (active.status === 'ARRIVED') {
-                    setDriverStatus('ARRIVED');
-                } else {
-                    setDriverStatus('ACCEPTED');
-                }
+            const latestCar = await getCarById(resolvedCar.id);
+            if (!latestCar) {
+                throw new Error('CANONICAL_CAR_NOT_FOUND');
             }
 
-            const pendingQueue = openOrders.filter((o) => {
-                const declinedAt = declinedOrderTimestamps[o.id];
-                const isRecentlyDeclined = declinedAt && (Date.now() - declinedAt < ORDER_DECLINE_COOLDOWN_MS);
-                return o.status === 'PENDING' && !o.carId && isCompatibleTier(o) && !isRecentlyDeclined;
+            setCar(latestCar);
+            setOrdersQueue([]);
+            activeTripMismatchCountRef.current = 0;
+            canonicalTripConflictRef.current = false;
+
+            if (!latestCar.orderID) {
+                const orphanedOpenOrders = await apiFetchUnfulfilledOrders(latestCar.id);
+                if (orphanedOpenOrders.length > 0) {
+                    canonicalTripConflictRef.current = true;
+                    orderDiagnostics('bootstrap_orphaned_open_orders_detected', {
+                        carId: latestCar.id,
+                        orderIds: orphanedOpenOrders.map(order => order.id),
+                        statuses: orphanedOpenOrders.map(order => order.status ?? null),
+                        reason: 'car_has_no_canonical_order_pointer',
+                    });
+                    setActiveOrder(null);
+                    setDriverStatus('OFFLINE');
+                    Alert.alert(
+                        t('orderAlerts.tripSyncTitle', 'Asignacion de viaje inconsistente'),
+                        t('orderAlerts.orphanedTripMessage', 'Hay viajes abiertos sin una asignacion canonica al vehiculo. El conductor permanecera desconectado hasta que se reconcilien.'),
+                    );
+                    return;
+                }
+                setActiveOrder(null);
+                setDriverStatus(latestCar.isActive ? 'ONLINE' : 'OFFLINE');
+                return;
+            }
+
+            // Reconciliar duplicados históricos: Car.orderID decide cuál es el
+            // viaje canónico. Los demás Order activos del mismo Car se cancelan
+            // mediante la mutación condicionada, sin tocar el puntero canónico.
+            const openOrders = await apiFetchUnfulfilledOrders(latestCar.id);
+            const orphanedOrders = getOrphanedActiveTripOrders(openOrders, latestCar.orderID);
+            for (const orphanedOrder of orphanedOrders) {
+                const cancellation = await transitionTrip(
+                    orphanedOrder.id,
+                    latestCar.id,
+                    'CANCELLED',
+                );
+                if (
+                    cancellation.orderId !== orphanedOrder.id ||
+                    cancellation.carId !== latestCar.id ||
+                    cancellation.status !== 'CANCELLED'
+                ) {
+                    throw new Error('INVALID_ORPHAN_RECONCILIATION_RESPONSE');
+                }
+                orderDiagnostics('orphaned_trip_reconciled', {
+                    orderId: orphanedOrder.id,
+                    canonicalOrderId: latestCar.orderID,
+                    carId: latestCar.id,
+                });
+            }
+
+            const canonicalOrder = await getOrder(latestCar.orderID);
+            const assessment = assessActiveTripSnapshot({
+                activeOrderId: latestCar.orderID,
+                expectedCarId: latestCar.id,
+                order: canonicalOrder,
+                car: latestCar,
             });
-            const enrichedQueue = await enrichOrders(pendingQueue);
-            setOrdersQueue(enrichedQueue);
+
+            if (assessment.kind !== 'valid') {
+                canonicalTripConflictRef.current = true;
+                orderDiagnostics('bootstrap_canonical_trip_rejected', {
+                    carId: latestCar.id,
+                    orderId: latestCar.orderID,
+                    reason: assessment.reason,
+                    orderStatus: assessment.order?.status ?? null,
+                    orderCarId: assessment.order?.carId ?? null,
+                    carOrderId: latestCar.orderID,
+                });
+                setActiveOrder(null);
+                setDriverStatus('OFFLINE');
+                Alert.alert(
+                    t('orderAlerts.tripSyncTitle', 'No se pudo recuperar el viaje'),
+                    t('orderAlerts.tripSyncMismatchMessage', 'El servidor detecto una asignacion de viaje inconsistente. No se mostrara como activa hasta que se reconcilie.'),
+                );
+                return;
+            }
+
+            const [enriched] = await enrichOrders([assessment.order]);
+            setActiveOrder(enriched);
+            void enterDrivingMode();
+            if (assessment.order.status === 'IN_PROGRESS') {
+                setDriverStatus('STARTED');
+            } else if (assessment.order.status === 'ARRIVED') {
+                setDriverStatus('ARRIVED');
+            } else {
+                setDriverStatus('ACCEPTED');
+            }
+            orderDiagnostics('bootstrap_canonical_trip_restored', {
+                carId: latestCar.id,
+                orderId: assessment.order.id,
+                status: assessment.order.status,
+            });
         } catch (error) {
-            void 0;
+            canonicalTripConflictRef.current = true;
+            setActiveOrder(null);
+            setOrdersQueue([]);
+            setDriverStatus('OFFLINE');
+            clearTravelInfo();
+            void exitDrivingMode();
+            orderDiagnostics('bootstrap_canonical_trip_error', {
+                carId: resolvedCar.id,
+                message: describeAppSyncError(error, 'No se pudo recuperar el viaje canonico'),
+            });
+            Alert.alert(
+                t('orderAlerts.tripSyncTitle', 'No se pudo verificar el viaje'),
+                t('orderAlerts.tripSyncErrorMessage', 'No pudimos verificar el estado actual del viaje. Revisa tu conexion e intenta de nuevo.'),
+            );
         }
-    }, [setActiveOrder, setDriverStatus, setOrdersQueue, enrichOrders, isCompatibleTier, driverLocation, declinedOrderTimestamps]);
+    }, [clearTravelInfo, enrichOrders, setActiveOrder, setCar, setDriverStatus, setOrdersQueue, t]);
 
     const toggleAvailability = async () => {
         if (isTogglingAvailability) return;
@@ -753,21 +977,20 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
             return;
         }
 
+        if (!(await ensureActiveDriverSession())) return;
+
         const previousCar = currentCar;
         const previousStatus = driverStatus;
-
-        if (!(await ensureActiveDriverSession())) return;
 
         setIsTogglingAvailability(true);
         if (!nextActive) setOrdersQueue([]);
 
         try {
-            // Actualizar disponibilidad en AppSync (isActive) y asegurar vinculación de usuario
+            // userId is immutable after provisioning; availability updates only isActive.
             // Usamos currentCar.id para evitar error si car era null inicialmente
             const updatedCar = await updateDriverCar({
                 id: currentCar.id,
                 isActive: nextActive,
-                userId: resolvedDriverId // Asegura que el cliente pueda encontrar nuestro nombre
             }, { allowOfflineQueue: false });
 
             if (updatedCar) {
@@ -814,26 +1037,31 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         }
     };
 
-    const isAcceptingRef = useRef(false);
     const handleAccept = useCallback(async () => {
         if (isAcceptingRef.current || activeOrder) {
             return;
         }
         if (!car || ordersQueue.length === 0) return;
         const selectedOrder = ordersQueue[0];
-        if (!(await ensureActiveDriverSession())) return;
-
-        const isConditionalCheckFailed = (err: any) => {
-            if (!err) return false;
-            const errStr = String(err.message || err);
-            return errStr.includes('ConditionalCheckFailedException') ||
-                   (err.errorType && String(err.errorType).includes('ConditionalCheckFailedException'));
-        };
+        if (car.orderID || canonicalTripConflictRef.current) {
+            orderDiagnostics('claim_trip_blocked_local_car_pointer', {
+                orderId: selectedOrder.id,
+                carId: car.id,
+                carOrderId: car.orderID,
+                canonicalConflict: canonicalTripConflictRef.current,
+            });
+            Alert.alert(
+                t('orderAlerts.activeTripTitle', 'Viaje activo'),
+                t('orderAlerts.activeTripRecoveryMessage', 'Tu vehiculo ya tiene un viaje asignado en el servidor. Sincroniza ese viaje antes de aceptar otro.'),
+            );
+            return;
+        }
 
         try {
             isAcceptingRef.current = true;
+            orderDiscoveryGenerationRef.current += 1;
+            if (!(await ensureActiveDriverSession())) return;
 
-            // Actualizar orden y vehículo en AppSync de manera atómica y paralela (reducción del 66% en viajes de red secuenciales)
             orderDiagnostics('order_status_transition', {
                 orderId: selectedOrder.id,
                 fromStatus: selectedOrder.status ?? 'PENDING',
@@ -841,45 +1069,78 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 source: 'handleAccept',
             });
 
-            const [acceptedRemoteOrder] = await Promise.all([
-                updateOrderData(
-                    { id: selectedOrder.id, status: 'ACCEPTED', carId: car.id },
-                    { and: [{ status: { eq: 'PENDING' } }, { carId: { attributeExists: false } }] },
-                    { allowOfflineQueue: false }
-                ),
-                updateDriverCar(
-                    { id: car.id, orderID: selectedOrder.id },
-                    { allowOfflineQueue: false }
-                )
-            ]);
+            const claim = await claimTrip(selectedOrder.id, car.id);
+            if (
+                claim.orderId !== selectedOrder.id ||
+                claim.carId !== car.id ||
+                claim.status !== 'ACCEPTED'
+            ) {
+                throw new Error('INVALID_CLAIM_TRIP_RESPONSE');
+            }
 
             const acceptedOrder = {
                 ...selectedOrder,
-                ...acceptedRemoteOrder,
                 status: 'ACCEPTED' as const,
                 carId: car.id,
-                fareTotal: acceptedRemoteOrder?.fareTotal ?? selectedOrder.fareTotal,
             };
 
+            setCar({ ...car, orderID: selectedOrder.id });
+            canonicalTripConflictRef.current = false;
             setActiveOrder(acceptedOrder);
             clearTravelInfo();
             setOrdersQueue([]);
             void enterDrivingMode();
             setDriverStatus('PICKING_UP_CLIENT');
         } catch (error: any) {
-            void 0;
+            orderDiagnostics('claim_trip_error', {
+                orderId: selectedOrder.id,
+                carId: car.id,
+                message: describeTripLifecycleError(error, 'No se pudo aceptar el viaje'),
+            });
 
-            // Revertir coche en segundo plano si la transacción falló
+            // A timeout can hide a transaction that the server did commit. Read
+            // both records before declaring failure so that accepted trips never
+            // become invisible locally while the passenger sees them as active.
             try {
-                await updateDriverCar(
-                    { id: car.id, orderID: null },
-                    { allowOfflineQueue: false }
-                );
-            } catch (revertErr) {
-                void 0;
+                const [freshOrder, freshCar] = await Promise.all([
+                    getOrder(selectedOrder.id),
+                    getCarById(car.id),
+                ]);
+                const assessment = assessActiveTripSnapshot({
+                    activeOrderId: selectedOrder.id,
+                    expectedCarId: car.id,
+                    order: freshOrder,
+                    car: freshCar,
+                });
+                if (assessment.kind === 'valid') {
+                    canonicalTripConflictRef.current = false;
+                    const [enriched] = await enrichOrders([{ ...selectedOrder, ...assessment.order }]);
+                    setCar(assessment.car);
+                    setActiveOrder(enriched);
+                    setOrdersQueue([]);
+                    clearTravelInfo();
+                    void enterDrivingMode();
+                    setDriverStatus(
+                        assessment.order.status === 'IN_PROGRESS'
+                            ? 'STARTED'
+                            : (assessment.order.status === 'ARRIVED' ? 'ARRIVED' : 'PICKING_UP_CLIENT'),
+                    );
+                    orderDiagnostics('claim_trip_recovered_after_ambiguous_response', {
+                        orderId: assessment.order.id,
+                        carId: assessment.car.id,
+                        status: assessment.order.status,
+                    });
+                    return;
+                }
+            } catch (revalidationError) {
+                orderDiagnostics('claim_trip_revalidation_error', {
+                    orderId: selectedOrder.id,
+                    carId: car.id,
+                    message: describeAppSyncError(revalidationError, 'No se pudo comprobar el resultado de la aceptacion'),
+                });
             }
 
-            const isTaken = isConditionalCheckFailed(error);
+            const isTaken = isTripClaimConflictError(error);
             if (isTaken) {
                 setOrdersQueue(ordersQueue.filter((o) => o.id !== selectedOrder.id));
                 Alert.alert(
@@ -887,8 +1148,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                     t('orderAlerts.unavailableMessage', 'Sorry, this trip was already accepted by another driver or was canceled.')
                 );
             } else {
-                const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_ORDER') ||
-                    isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_UPDATE_CAR')
+                const message = isCriticalTripSyncError(error, 'OFFLINE_QUEUE_BLOCKED_CLAIM_TRIP')
                     ? t('orderAlerts.acceptSyncError', 'We could not confirm trip acceptance with the server. The client does not see this change yet. Check your connection and try again.')
                     : t('orderAlerts.acceptErrorFallback', 'An error occurred while accepting the trip. Try again.');
                 Alert.alert(t('orderAlerts.acceptErrorTitle', 'Could not accept trip'), message);
@@ -896,7 +1156,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
         } finally {
             isAcceptingRef.current = false;
         }
-    }, [activeOrder, car, ordersQueue, setOrdersQueue, setActiveOrder, clearTravelInfo, setDriverStatus, ensureActiveDriverSession]);
+    }, [activeOrder, car, ordersQueue, setOrdersQueue, setActiveOrder, setCar, clearTravelInfo, setDriverStatus, ensureActiveDriverSession, enrichOrders, t]);
 
     const handleDecline = useCallback(() => {
         if (ordersQueue.length > 0) {
@@ -982,7 +1242,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     }, [ordersQueue, declineOrder, driverId, isWithinRadius, isCompatibleTier, enrichOrders, addOrderToQueue]);
 
     const markOrderArrived = async () => {
-        if (!activeOrder) return;
+        if (!activeOrder || !car) return;
         if (!(await ensureActiveDriverSession())) return;
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
@@ -1010,21 +1270,29 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 toStatus: 'ARRIVED',
                 source: 'markOrderArrived',
             });
-            const updated = await updateOrderData(
-                { id: activeOrder.id, status: 'ARRIVED' },
-                { status: { eq: 'ACCEPTED' } },
-                { allowOfflineQueue: false }
-            );
+            const updated = await transitionTrip(activeOrder.id, car.id, 'ARRIVED');
+            if (
+                updated.orderId !== activeOrder.id ||
+                updated.carId !== car.id ||
+                updated.status !== 'ARRIVED'
+            ) {
+                throw new Error('INVALID_ARRIVED_TRIP_RESPONSE');
+            }
             if (updated) {
                 const currentActive = useOrderStore.getState().activeOrder;
                 if (isRegressiveOrderStatus(currentActive?.status, updated.status)) {
-                    logIgnoredRegressiveOrderUpdate(updated.id, currentActive?.status, updated.status, 'server_mutation_response');
+                    logIgnoredRegressiveOrderUpdate(updated.orderId, currentActive?.status, updated.status, 'server_mutation_response');
                 } else {
-                    setActiveOrder({ ...currentActive, ...updated });
+                    setActiveOrder(currentActive ? { ...currentActive, status: updated.status } : currentActive);
                 }
             }
         } catch (error) {
-            void 0;
+            orderDiagnostics('transition_trip_error', {
+                orderId: activeOrder.id,
+                carId: car.id,
+                toStatus: 'ARRIVED',
+                message: describeTripLifecycleError(error),
+            });
             // Revertir estado local en caso de fallo
             setActiveOrder(previousOrder);
             setDriverStatus(previousStatus);
@@ -1036,7 +1304,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     };
 
     const markOrderStarted = async () => {
-        if (!activeOrder) return;
+        if (!activeOrder || !car) return;
         if (!(await ensureActiveDriverSession())) return;
         const previousStatus = driverStatus;
         const previousOrder = activeOrder;
@@ -1064,21 +1332,29 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
                 toStatus: 'IN_PROGRESS',
                 source: 'markOrderStarted',
             });
-            const updated = await updateOrderData(
-                { id: activeOrder.id, status: 'IN_PROGRESS' },
-                { status: { eq: 'ARRIVED' } },
-                { allowOfflineQueue: false }
-            );
+            const updated = await transitionTrip(activeOrder.id, car.id, 'IN_PROGRESS');
+            if (
+                updated.orderId !== activeOrder.id ||
+                updated.carId !== car.id ||
+                updated.status !== 'IN_PROGRESS'
+            ) {
+                throw new Error('INVALID_STARTED_TRIP_RESPONSE');
+            }
             if (updated) {
                 const currentActive = useOrderStore.getState().activeOrder;
                 if (isRegressiveOrderStatus(currentActive?.status, updated.status)) {
-                    logIgnoredRegressiveOrderUpdate(updated.id, currentActive?.status, updated.status, 'server_mutation_response');
+                    logIgnoredRegressiveOrderUpdate(updated.orderId, currentActive?.status, updated.status, 'server_mutation_response');
                 } else {
-                    setActiveOrder({ ...currentActive, ...updated });
+                    setActiveOrder(currentActive ? { ...currentActive, status: updated.status } : currentActive);
                 }
             }
         } catch (error) {
-            void 0;
+            orderDiagnostics('transition_trip_error', {
+                orderId: activeOrder.id,
+                carId: car.id,
+                toStatus: 'IN_PROGRESS',
+                message: describeTripLifecycleError(error),
+            });
             // Revertir estado local en caso de fallo
             setActiveOrder(previousOrder);
             setDriverStatus(previousStatus);
@@ -1125,7 +1401,7 @@ export function useOrderManagement({ car, setCar, earningsMultiplier, vehicleTie
     const markOrderCompleted = async () => {
         if (!activeOrder || !car) return;
         if (!(await ensureActiveDriverSession())) return;
-                if (!canSendOrderStatusTransition(activeOrder.status, 'COMPLETED')) {
+        if (!canSendOrderStatusTransition(activeOrder.status, 'COMPLETED')) {
             orderDiagnostics('order_status_transition_ignored', {
                 orderId: activeOrder.id,
                 fromStatus: activeOrder.status ?? null,
@@ -1155,7 +1431,6 @@ try {
             const orderForCompletion = resolvedPayment.latestOrder
                 ? { ...activeOrder, ...resolvedPayment.latestOrder, status: activeOrder.status, fareTotal: completedFare }
                 : activeOrder;
-
             // 1. Transición e interfaz optimista instantánea (<16ms)
             const optimisticFinishedOrder = {
                 ...orderForCompletion,
@@ -1178,15 +1453,35 @@ try {
                 source: 'markOrderCompleted',
             });
 
-            const completePromise = Promise.all([
-                updateOrderData({
-                    id: completedId,
+            const completePromise = transitionTrip(completedId, car.id, 'COMPLETED').then(async (transition) => {
+                if (
+                    transition.orderId !== completedId ||
+                    transition.carId !== car.id ||
+                    transition.status !== 'COMPLETED'
+                ) {
+                    throw new Error('INVALID_COMPLETE_TRIP_RESPONSE');
+                }
+
+                setCar({ ...car, orderID: null });
+                let finishedOrder: Order = {
+                    ...optimisticFinishedOrder,
                     status: 'COMPLETED',
-                    paymentIntentId: paymentIntentId || undefined,
-                    paymentStatus: initialPaymentStatus
-                }, { status: { eq: 'IN_PROGRESS' } }, { allowOfflineQueue: false }),
-                updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false })
-            ]).then(([finishedOrder]) => {
+                };
+
+                try {
+                    const paymentOrder = await updateOrderData({
+                        id: completedId,
+                        paymentIntentId: paymentIntentId || undefined,
+                        paymentStatus: initialPaymentStatus,
+                    }, { status: { eq: 'COMPLETED' } }, { allowOfflineQueue: false });
+                    finishedOrder = { ...finishedOrder, ...paymentOrder, status: 'COMPLETED' };
+                } catch (paymentSyncError) {
+                    orderDiagnostics('completion_payment_metadata_sync_error', {
+                        orderId: completedId,
+                        message: describeAppSyncError(paymentSyncError, 'No se pudieron sincronizar los metadatos de pago'),
+                    });
+                }
+
                 setTotalEarnings((prev) => prev + completedFare, driverId);
                 setCompletedOrder({ ...finishedOrder, fareTotal: completedFare });
 
@@ -1200,6 +1495,8 @@ try {
 
                 // Guardar el ID para suscribirse a actualizaciones post-completado (providerRating)
                 setCompletedOrderId(completedId);
+
+                return finishedOrder;
             });
 
             // 3. Captura del pago con Stripe en segundo plano de forma no-bloqueante
@@ -1279,7 +1576,45 @@ try {
             await completePromise;
 
         } catch (error) {
-            void 0;
+            orderDiagnostics('transition_trip_error', {
+                orderId: activeOrder.id,
+                carId: car.id,
+                toStatus: 'COMPLETED',
+                message: describeTripLifecycleError(error),
+            });
+            const remoteOrder = await getOrder(activeOrder.id).catch(revalidationError => {
+                orderDiagnostics('complete_trip_revalidation_error', {
+                    orderId: activeOrder.id,
+                    message: describeAppSyncError(revalidationError),
+                });
+                return null;
+            });
+            if (remoteOrder?.status === 'COMPLETED') {
+                const recoveredCompletedOrder = {
+                    ...activeOrder,
+                    ...remoteOrder,
+                    status: 'COMPLETED' as const,
+                    fareTotal: activeOrder.fareTotal ?? remoteOrder.fareTotal,
+                };
+                setCar({ ...car, orderID: null });
+                setCompletedOrder(recoveredCompletedOrder);
+                setCompletedOrderId(activeOrder.id);
+                setTotalEarnings((prev) => prev + (activeOrder.fareTotal ?? 0), driverId);
+                const currentCache = useOrderStore.getState().allOrdersCache;
+                useOrderStore.getState().setAllOrdersCache([
+                    ...currentCache.filter(order => order.id !== activeOrder.id),
+                    recoveredCompletedOrder,
+                ]);
+                orderDiagnostics('complete_trip_recovered_after_ambiguous_response', {
+                    orderId: activeOrder.id,
+                });
+                return;
+            }
+
+            setCompletedOrder(null);
+            setActiveOrder(activeOrder);
+            setDriverStatus(driverStatus);
+            void enterDrivingMode();
             Alert.alert(
                 t('orderAlerts.completeErrorTitle', 'Could not complete trip'),
                 t('orderAlerts.completeErrorMessage', 'We could not close the trip on the server. No visible client changes will apply until the operation is confirmed.')
@@ -1307,15 +1642,16 @@ try {
                 source: 'handleCancelTrip',
             });
 
-            await Promise.all([
-                updateOrderData(
-                    { id: cancelledId, status: 'CANCELLED' },
-                    undefined,
-                    { allowOfflineQueue: false }
-                ),
-                updateDriverCar({ id: car.id, orderID: null }, { allowOfflineQueue: false })
-            ]);
+            const transition = await transitionTrip(cancelledId, car.id, 'CANCELLED');
+            if (
+                transition.orderId !== cancelledId ||
+                transition.carId !== car.id ||
+                transition.status !== 'CANCELLED'
+            ) {
+                throw new Error('INVALID_CANCEL_TRIP_RESPONSE');
+            }
 
+            setCar({ ...car, orderID: null });
             setActiveOrder(null);
             void exitDrivingMode();
             setDriverStatus('ONLINE');
@@ -1326,7 +1662,13 @@ try {
 
             void fetchNewOrders();
         } catch (error) {
-            void 0;
+            orderDiagnostics('transition_trip_error', {
+                orderId: cancelledId,
+                carId: car.id,
+                toStatus: 'CANCELLED',
+                reason,
+                message: describeTripLifecycleError(error),
+            });
             Alert.alert(
                 t('orderAlerts.cancelErrorTitle', 'Could not cancel trip'),
                 t('orderAlerts.cancelErrorMessage', 'We could not update the cancellation on the server. The client will not see this change yet.')
@@ -1336,11 +1678,18 @@ try {
 
     // -- Suscripci�n: nuevas �rdenes --------------------------------------------
     useEffect(() => {
-        if (!isOnline || !car || !!activeOrder || !isNetworkConnected) {
+        if (
+            !isOnline ||
+            !car ||
+            !!activeOrder ||
+            canonicalTripConflictRef.current ||
+            !isNetworkConnected
+        ) {
             orderDiagnostics('subscription_new_orders_not_started', {
                 isOnline,
                 hasCar: Boolean(car),
                 activeOrderId: activeOrder?.id ?? null,
+                canonicalConflict: canonicalTripConflictRef.current,
                 isNetworkConnected,
             });
             return;
@@ -1438,7 +1787,7 @@ try {
             }),
         );
         return unsub;
-    }, [isOnline, car?.id, activeOrder?.id, addOrderToQueue, isWithinRadius, isCompatibleTier, isNetworkConnected, enrichOrders, vehicleTier, declinedOrderTimestamps]);
+    }, [isOnline, car, activeOrder, addOrderToQueue, isWithinRadius, isCompatibleTier, isNetworkConnected, enrichOrders, vehicleTier, declinedOrderTimestamps]);
 
     // ── Suscripción: Limpieza de cola (órdenes canceladas o tomadas por otros) ──
     useEffect(() => {
@@ -1452,13 +1801,13 @@ try {
                 if (!isInQueue) return;
 
                 if (updated.status !== 'PENDING') {
-                    // La orden fue tomada por otro conductor o cancelada → limpiar cola
-                    if (currentQueue.length <= 1) {
-                        useOrderStore.getState().forceResetToOnline();
-                    } else {
-                        const current = useOrderStore.getState().ordersQueue;
-                        setOrdersQueue(current.filter(o => o.id !== updated.id));
-                    }
+                    // Una actualización de la cola nunca puede borrar el viaje activo.
+                    useOrderStore.getState().removeOrderFromQueue(updated.id);
+                    orderDiagnostics('queue_order_removed_after_transition', {
+                        orderId: updated.id,
+                        status: updated.status,
+                        activeOrderId: useOrderStore.getState().activeOrder?.id ?? null,
+                    });
                 } else {
                     // Sigue en PENDING pero sus datos cambiaron (ej. Lambda actualizó fareTotal).
                     // Actualizar el item en la cola para mostrar el precio correcto al conductor.
@@ -1468,10 +1817,84 @@ try {
                     );
                 }
             },
-            (err) => void 0,
+            (err) => orderDiagnostics('subscription_all_order_updates_error', {
+                message: describeAppSyncError(err, 'No se pudieron escuchar cambios de la cola'),
+            }),
         );
         return unsub;
     }, [isOnline, isNetworkConnected, setOrdersQueue]);
+
+    // A transactional write does not fire generated onUpdateOrder. The UI exposes
+    // only the first request, so keep one pair of authoritative subscriptions and
+    // let the five-second discovery poll reconcile the rest of the queue.
+    useEffect(() => {
+        if (!isOnline || !isNetworkConnected || activeOrder || ordersQueue.length === 0) return;
+
+        const queuedOrder = ordersQueue[0];
+        const stopClaim = subscribeToTripClaim(queuedOrder.id, async result => {
+            useOrderStore.getState().removeOrderFromQueue(result.orderId);
+            orderDiagnostics('queue_order_removed_after_claim', {
+                orderId: result.orderId,
+                claimedCarId: result.carId,
+            });
+
+            if (result.carId !== car?.id || useOrderStore.getState().activeOrder) return;
+            try {
+                const [freshOrder, freshCar] = await Promise.all([
+                    getOrder(result.orderId),
+                    getCarById(car.id),
+                ]);
+                const assessment = assessActiveTripSnapshot({
+                    activeOrderId: result.orderId,
+                    expectedCarId: car.id,
+                    order: freshOrder,
+                    car: freshCar,
+                });
+                if (assessment.kind !== 'valid' || useOrderStore.getState().activeOrder) return;
+
+                const [enriched] = await enrichOrders([assessment.order]);
+                canonicalTripConflictRef.current = false;
+                setCar(assessment.car);
+                setActiveOrder(enriched);
+                setOrdersQueue([]);
+                clearTravelInfo();
+                void enterDrivingMode();
+                setDriverStatus(
+                    assessment.order.status === 'IN_PROGRESS'
+                        ? 'STARTED'
+                        : (assessment.order.status === 'ARRIVED' ? 'ARRIVED' : 'PICKING_UP_CLIENT'),
+                );
+                orderDiagnostics('claim_trip_recovered_from_event', {
+                    orderId: assessment.order.id,
+                    carId: assessment.car.id,
+                });
+            } catch (error) {
+                orderDiagnostics('claim_trip_event_revalidation_error', {
+                    orderId: result.orderId,
+                    carId: car.id,
+                    message: describeAppSyncError(error),
+                });
+            }
+        }, error => orderDiagnostics('trip_claim_subscription_error', {
+            orderId: queuedOrder.id,
+            message: describeTripLifecycleError(error),
+        }));
+        const stopTransition = subscribeToTripTransitions(queuedOrder.id, result => {
+            useOrderStore.getState().removeOrderFromQueue(result.orderId);
+            orderDiagnostics('queue_order_removed_after_guarded_transition', {
+                orderId: result.orderId,
+                status: result.status,
+            });
+        }, error => orderDiagnostics('queued_trip_transition_subscription_error', {
+            orderId: queuedOrder.id,
+            message: describeTripLifecycleError(error),
+        }));
+
+        return () => {
+            stopClaim();
+            stopTransition();
+        };
+    }, [activeOrder, car?.id, clearTravelInfo, enrichOrders, isNetworkConnected, isOnline, ordersQueue, setActiveOrder, setCar, setDriverStatus, setOrdersQueue]);
 
     // ── Suscripción: actualizaciones del viaje activo ─────────────────────────
     useEffect(() => {
@@ -1479,30 +1902,38 @@ try {
 
         const unsub = subscribeToOrderUpdates(
             activeOrder.id,
-            (updated) => {
-                const currentActive = useOrderStore.getState().activeOrder;
-                if (updated.status === 'CANCELLED') {
-                    useOrderStore.getState().forceResetToOnline();
-                    return;
-                }
-
-                if (isRegressiveOrderStatus(currentActive?.status, updated.status)) {
-                    orderDiagnostics('order_status_transition_ignored', {
-                        orderId: updated.id,
-                        fromStatus: currentActive?.status ?? null,
-                        toStatus: updated.status ?? null,
-                        source: 'activeOrderSubscription',
-                        reason: 'active_order_regressive_update_ignored',
-                    });
-                    return;
-                }
-
-                setActiveOrder(updated);
-            },
-            (err) => void 0,
+            applyRemoteTripTransition,
+            (err) => orderDiagnostics('active_trip_subscription_error', {
+                orderId: activeOrder.id,
+                message: describeAppSyncError(err, 'No se pudieron escuchar cambios del viaje activo'),
+            }),
         );
         return unsub;
-    }, [activeOrder?.id, setActiveOrder, isNetworkConnected]);
+    }, [activeOrder?.id, applyRemoteTripTransition, isNetworkConnected]);
+
+    // Las transacciones directas de DynamoDB no disparan onUpdateOrder.
+    useEffect(() => {
+        if (!activeOrder?.id || !isNetworkConnected) return;
+
+        const unsub = subscribeToTripTransitions(
+            activeOrder.id,
+            (transitionResult: TripMutationResult) => {
+                const currentActive = useOrderStore.getState().activeOrder;
+                if (!currentActive || transitionResult.orderId !== currentActive.id) return;
+                applyRemoteTripTransition({
+                    ...currentActive,
+                    carId: transitionResult.carId,
+                    status: transitionResult.status,
+                }, true);
+            },
+            (error) => orderDiagnostics('active_trip_guard_subscription_error', {
+                orderId: activeOrder.id,
+                message: describeTripLifecycleError(error),
+            }),
+        );
+
+        return unsub;
+    }, [activeOrder?.id, applyRemoteTripTransition, isNetworkConnected]);
 
     // ── Suscripción: calificación post-completado (providerRating) ────────────
     useEffect(() => {
@@ -1547,6 +1978,122 @@ try {
         );
         return unsub;
     }, [car?.id, activeOrder, setCar, setDriverStatus, isNetworkConnected]);
+
+    const revalidateActiveTrip = useCallback(async (source: 'poll' | 'foreground' | 'network') => {
+        const currentActive = useOrderStore.getState().activeOrder;
+        if (!currentActive || !car?.id || activeTripRevalidationInFlightRef.current) return;
+
+        activeTripRevalidationInFlightRef.current = true;
+        try {
+            const [freshOrder, freshCar] = await Promise.all([
+                getOrder(currentActive.id),
+                getCarById(car.id),
+            ]);
+            const latestActive = useOrderStore.getState().activeOrder;
+            if (!latestActive || latestActive.id !== currentActive.id) return;
+
+            const assessment = assessActiveTripSnapshot({
+                activeOrderId: currentActive.id,
+                expectedCarId: car.id,
+                order: freshOrder,
+                car: freshCar,
+            });
+
+            if (assessment.kind === 'valid') {
+                activeTripMismatchCountRef.current = 0;
+                canonicalTripConflictRef.current = false;
+                carRef.current = assessment.car;
+                setCar(assessment.car);
+                applyRemoteTripTransition(assessment.order, true);
+                orderDiagnostics('active_trip_revalidated', {
+                    source,
+                    orderId: assessment.order.id,
+                    status: assessment.order.status,
+                });
+                return;
+            }
+
+            if (assessment.kind === 'terminal') {
+                activeTripMismatchCountRef.current = 0;
+                canonicalTripConflictRef.current = false;
+                if (freshCar) {
+                    carRef.current = freshCar;
+                    setCar(freshCar);
+                }
+                applyRemoteTripTransition(assessment.order, true);
+                return;
+            }
+
+            activeTripMismatchCountRef.current += 1;
+            orderDiagnostics('active_trip_assignment_mismatch', {
+                source,
+                orderId: currentActive.id,
+                carId: car.id,
+                reason: assessment.reason,
+                confirmation: activeTripMismatchCountRef.current,
+                orderStatus: assessment.order?.status ?? null,
+                orderCarId: assessment.order?.carId ?? null,
+                carOrderId: assessment.car?.orderID ?? null,
+            });
+
+            if (activeTripMismatchCountRef.current >= ACTIVE_TRIP_MISMATCH_CONFIRMATIONS) {
+                canonicalTripConflictRef.current = true;
+                setActiveOrder(null);
+                setOrdersQueue([]);
+                clearTravelInfo();
+                void exitDrivingMode();
+
+                if (freshCar?.orderID && freshCar.orderID !== currentActive.id) {
+                    carRef.current = freshCar;
+                    setCar(freshCar);
+                    orderDiagnostics('active_trip_canonical_recovery_started', {
+                        previousOrderId: currentActive.id,
+                        canonicalOrderId: freshCar.orderID,
+                        carId: freshCar.id,
+                    });
+                    await bootstrapOpenOrders(freshCar);
+                    return;
+                }
+
+                setDriverStatus('OFFLINE');
+                if (freshCar) {
+                    carRef.current = freshCar;
+                    setCar(freshCar);
+                }
+                Alert.alert(
+                    t('orderAlerts.tripSyncTitle', 'Viaje desincronizado'),
+                    t('orderAlerts.tripSyncMismatchMessage', 'El servidor ya no confirma que este viaje pertenezca a tu vehiculo. Se retiro de la pantalla para evitar operar un viaje fantasma.'),
+                );
+            }
+        } catch (error) {
+            // A network failure is observable, but it is not proof that a trip ended.
+            orderDiagnostics('active_trip_revalidation_error', {
+                source,
+                orderId: currentActive.id,
+                carId: car.id,
+                message: describeAppSyncError(error, 'No se pudo revalidar el viaje activo'),
+            });
+        } finally {
+            activeTripRevalidationInFlightRef.current = false;
+        }
+    }, [applyRemoteTripTransition, bootstrapOpenOrders, car?.id, clearTravelInfo, setActiveOrder, setCar, setDriverStatus, setOrdersQueue, t]);
+
+    useEffect(() => {
+        if (!activeOrder?.id || !car?.id || !isNetworkConnected) return;
+
+        void revalidateActiveTrip('network');
+        const interval = setInterval(() => {
+            void revalidateActiveTrip('poll');
+        }, ACTIVE_TRIP_REVALIDATION_POLL_MS);
+        const appStateSubscription = AppState.addEventListener('change', nextState => {
+            if (nextState === 'active') void revalidateActiveTrip('foreground');
+        });
+
+        return () => {
+            clearInterval(interval);
+            appStateSubscription.remove();
+        };
+    }, [activeOrder?.id, car?.id, isNetworkConnected, revalidateActiveTrip]);
 
     // ── Limpieza de temporizadores de cooldown al desmontar el hook ───────────
     useEffect(() => {

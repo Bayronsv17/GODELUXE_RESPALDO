@@ -188,6 +188,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     liveLocation,
     cachedLocation,
     hasFreshLocation,
+    mockLocationDetected = false,
     hasLocationPermission,
     locationPermissionDenied,
     showLocationDisclosure,
@@ -620,7 +621,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     ? formatDistanceMeters(activeRouteMetrics.nextManeuverMeters)
     : null;
   const instructionIcon = getInstructionIconName(activeRouteMetrics?.maneuver ?? undefined);
-  const isGoDisabled = isTogglingAvailability || loadingCar;
+  const isGoDisabled = isTogglingAvailability || loadingCar || mockLocationDetected;
+
+  const showMockLocationWarning = useCallback(() => {
+    Alert.alert(
+      t('home.fakeLocationTitle', 'Ubicación simulada detectada'),
+      t('home.fakeLocationMessage', 'Desactiva la aplicación de ubicación falsa y vuelve a activar el GPS para continuar.'),
+    );
+  }, [t]);
 
   const openMainMenu = useCallback(() => {
     if (onOpenDrawer) {
@@ -926,6 +934,21 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
           </TouchableOpacity>
         )}
 
+        {mockLocationDetected && (
+          <TouchableOpacity
+            style={[styles.gpsBlockedPill, { top: insets.top + 8 + (!isConnected && uiState !== 'OFFLINE' ? 44 : 0) }]}
+            onPress={showMockLocationWarning}
+            activeOpacity={0.8}
+            accessibilityRole="alert"
+            accessibilityLabel={t('home.fakeLocationTitle', 'Ubicación simulada detectada')}
+          >
+            <Icon name="warning-outline" size={16} color="#fbbf24" />
+            <Text style={styles.gpsBlockedPillText}>
+              {t('home.fakeLocationBanner', 'Ubicación falsa bloqueada')}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {/* Header persistente (Botón Menú) - Solo en ONLINE, en TRIP está integrado en el banner */}
         {uiState === 'ONLINE' && visibleLocation && (
           <TouchableOpacity
@@ -959,7 +982,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         {/* Renderizado condicional basado en el estado (UI State Machine) */}
         {uiState === 'OFFLINE' && (
           <HomeStateOffline
-            onConnect={toggleAvailability}
+            onConnect={mockLocationDetected ? showMockLocationWarning : toggleAvailability}
             onOpenMenu={onOpenDrawer}
             loading={isGoDisabled}
           />
@@ -985,7 +1008,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             tripEtaMinutes={popupMetrics.tripEtaMinutes}
             totalDistanceMeters={popupMetrics.totalDistanceMeters}
             totalEtaMinutes={popupMetrics.totalEtaMinutes}
-            onAccept={handleAccept}
+            onAccept={mockLocationDetected ? showMockLocationWarning : handleAccept}
             onDecline={handleDecline}
           />
         )}
@@ -999,9 +1022,9 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
             nextManeuverDistance={nextManeuverDistance}
             isRouteUpdating={driverStatus !== 'ARRIVED' && activeRouteMetrics?.remainingMeters == null}
             instructionIcon={instructionIcon}
-            onArrived={markOrderArrived}
-            onStart={markOrderStarted}
-            onComplete={markOrderCompleted}
+            onArrived={mockLocationDetected ? showMockLocationWarning : markOrderArrived}
+            onStart={mockLocationDetected ? showMockLocationWarning : markOrderStarted}
+            onComplete={mockLocationDetected ? showMockLocationWarning : markOrderCompleted}
             onContact={() => setChatOrderId(activeOrder.id)}
             onCancel={handleOpenCancelModal}
             onOpenMenu={openMainMenu}

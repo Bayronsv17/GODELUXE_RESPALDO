@@ -1,5 +1,6 @@
 jest.mock('@env', () => ({
   REST_MAIN_BASE_URL: 'https://api.example.test/',
+  STRIPE_PAYMENTS_API_URL: 'https://payments.example.test/',
   STRIPE_PUBLISHABLE_KEY: 'pk_test_placeholder',
 }), { virtual: true });
 

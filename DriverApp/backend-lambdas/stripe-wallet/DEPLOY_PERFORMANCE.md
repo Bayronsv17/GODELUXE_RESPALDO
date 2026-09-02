@@ -39,6 +39,7 @@ El ZIP debe tener estos archivos directamente en su raíz:
 ```text
 index.js
 performance-helpers.js
+security.js
 ```
 
 ## 3. Verificar
