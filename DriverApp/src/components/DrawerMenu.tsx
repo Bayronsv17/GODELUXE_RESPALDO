@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  Platform,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -98,19 +99,21 @@ function DrawerMenuComponent({
   const tierConfig = getTierBadgeConfig(driverAccount.vehicleTier);
 
   useEffect(() => {
-    Animated.parallel([
+    const animation = Animated.parallel([
       Animated.spring(translateX, {
         toValue: isOpen ? 0 : -DRAWER_WIDTH,
         damping: 22,
         stiffness: 180,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'android',
       }),
       Animated.timing(overlayOpacity, {
         toValue: isOpen ? 1 : 0,
         duration: 220,
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'android',
       }),
-    ]).start();
+    ]);
+    animation.start();
+    return () => animation.stop();
   }, [isOpen, overlayOpacity, translateX]);
 
   const menuItems: MenuItem[] = [
@@ -199,7 +202,7 @@ function DrawerMenuComponent({
               </Text>
               <View style={styles.experienceStatsRow}>
                 <View style={styles.experienceStatChip}>
-                  <Text style={styles.experienceStatValue}>{stats?.completed ?? '--'}</Text>
+                  <Text style={styles.experienceStatValue}>{hasError ? '--' : stats?.completed ?? '--'}</Text>
                   <Text style={styles.experienceStatLabel}>{t('drawer.completed', 'completed')}</Text>
                 </View>
               </View>

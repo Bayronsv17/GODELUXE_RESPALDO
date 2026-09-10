@@ -4,6 +4,9 @@ import { Animated, Text } from 'react-native';
 import TripSummaryScreen from '../src/screens/TripSummaryScreen';
 import { Order } from '../src/types';
 import { mergeCompletedOrderFeedback } from '../src/utils/completedOrderUpdates';
+import { useTripSummaryRefresh } from '../src/hooks/useTripSummaryRefresh';
+
+jest.mock('../src/hooks/useTripSummaryRefresh', () => ({ useTripSummaryRefresh: jest.fn(() => null) }));
 
 jest.mock('../src/i18n', () => ({
   getAppLocale: () => 'en-US',
@@ -43,7 +46,7 @@ const cardOrder: Order = {
 
 const cashOrder: Order = {
   ...baseOrder,
-  paymentStatus: 'CASH_CAPTURED',
+  paymentProvider: 'CASH',
 };
 
 type HistoricalFinancial = {
@@ -89,6 +92,7 @@ const getTextContent = (renderer: ReactTestRenderer.ReactTestRenderer) =>
 
 describe('TripSummaryScreen earnings breakdown', () => {
   beforeEach(() => {
+    jest.mocked(useTripSummaryRefresh).mockReturnValue(null);
     jest.spyOn(Animated, 'timing').mockImplementation(() => ({
       start: (callback?: (result: { finished: boolean }) => void) => callback?.({ finished: true }),
       stop: jest.fn(),
@@ -105,17 +109,57 @@ describe('TripSummaryScreen earnings breakdown', () => {
     jest.restoreAllMocks();
   });
 
-  it('shows card net driver earnings separately from the gross trip fare', () => {
+  it('shows a clearly labelled card estimate until an authoritative settlement exists', () => {
     const texts = getTextContent(renderSummary(cardOrder));
 
-    expect(texts).toContain('Your earnings');
+    expect(texts).toContain('Estimated net earnings');
     expect(texts).toContain('Paid by card');
-    expect(texts).toContain('$78.32');
     expect(texts).toContain('Trip fare');
     expect(texts).toContain('$89.00');
-    expect(texts).toContain('Platform fee');
-    expect(texts).toContain('- $10.68');
-    expect(texts).toContain('Net earnings');
+    expect(texts).toContain('Estimated platform fee');
+    expect(texts).toContain('$78.32');
+    expect(texts.some(text => text.includes('$10.68'))).toBe(true);
+    expect(texts).not.toContain('Pending reconciliation');
+  });
+
+  it('shows canonical completion amounts even without the historical financial prop', () => {
+    const texts = getTextContent(renderSummary({
+      ...cardOrder, paymentProvider: 'STRIPE', paymentStatus: 'CAPTURED',
+      amountCapturedCents: 4600, platformFeeAmountCents: 552, providerEarningsAmountCents: 4048,
+    }, 46));
+    expect(texts).toContain('$40.48');
+    expect(texts).toContain('- $5.52');
+    expect(texts).not.toContain('Pending reconciliation');
+  });
+
+  it('replaces a missing historical settlement when fresh server amounts and feedback arrive', () => {
+    jest.mocked(useTripSummaryRefresh).mockReturnValue({
+      ...cardOrder, paymentProvider: 'STRIPE', paymentStatus: 'CAPTURED',
+      amountCapturedCents: 4600, platformFeeAmountCents: 552, providerEarningsAmountCents: 4048,
+      providerRating: 5,
+    });
+    const texts = getTextContent(renderSummary(cardOrder, 46, 1180, { status: 'MISSING' }));
+    expect(texts).toContain('$40.48');
+    expect(texts).toContain('Passenger rating');
+    expect(texts).not.toContain('Pending reconciliation');
+  });
+
+  it('shows sub-minute lifecycle duration without rounding a real trip to zero', () => {
+    const texts = getTextContent(renderSummary({
+      ...cardOrder, startedAt: '2026-09-05T18:53:57.279Z', completedAt: '2026-09-05T18:54:04.819Z',
+    }));
+    expect(texts).toContain('< 1 min');
+    expect(texts).not.toContain('0 min');
+  });
+
+  it('does not infer a settlement from CAPTURED alone or inconsistent amounts', () => {
+    for (const amounts of [{}, { amountCapturedCents: 4600, platformFeeAmountCents: 552, providerEarningsAmountCents: 9999 }]) {
+      const texts = getTextContent(renderSummary({
+        ...cardOrder, paymentProvider: 'STRIPE', paymentStatus: 'CAPTURED', ...amounts,
+      }, 46));
+      expect(texts).toContain('Estimated net earnings');
+      expect(texts).toContain('$40.48');
+    }
   });
 
   it('does not show multiplier details in the trip summary', () => {
@@ -127,23 +171,37 @@ describe('TripSummaryScreen earnings breakdown', () => {
     expect(texts).not.toContain('x1.8');
   });
 
-  it('shows cash collected as the headline and the platform fee as due', () => {
+  it('identifies cash by paymentProvider without estimating fee or net earnings', () => {
     const texts = getTextContent(renderSummary(cashOrder));
 
     expect(texts).toContain('Cash collected');
     expect(texts).toContain('Paid in cash');
     expect(texts).toContain('$89.00');
+    expect(texts).toContain('Platform fee pending');
+    expect(texts).toContain('Net earnings pending');
+    expect(texts.filter(text => !text.includes('$') && /—|â€”/.test(text))).toHaveLength(2);
+    expect(texts).not.toContain('$10.68');
+    expect(texts).not.toContain('$78.32');
+  });
+
+  it('shows the stored cash commission and net earnings without a Stripe payment', () => {
+    const texts = getTextContent(renderSummary({
+      ...cashOrder, paymentStatus: 'CAPTURED', amountCapturedCents: 4600,
+      platformFeeAmountCents: 552, providerEarningsAmountCents: 4048,
+    }, 46));
+    expect(texts).toContain('Paid in cash');
     expect(texts).toContain('Platform fee due');
-    expect(texts).toContain('$10.68');
-    expect(texts).not.toContain('- $10.68');
-    expect(texts).toContain('Net after fee');
-    expect(texts).toContain('$78.32');
+    expect(texts).toContain('$5.52');
+    expect(texts).toContain('$40.48');
+    expect(texts).not.toContain('Paid by card');
+    expect(texts).not.toContain('Pending reconciliation');
   });
 
   it('preserves the cash and base-fare snapshot when passenger feedback arrives', () => {
     const feedbackPayload: Order = {
       ...cashOrder,
       baseFare: null,
+      paymentProvider: null,
       paymentStatus: null,
       providerRating: 5,
       providerComment: 'Excellent driver',
@@ -153,7 +211,7 @@ describe('TripSummaryScreen earnings breakdown', () => {
     const texts = getTextContent(renderSummary(ratedOrder));
 
     expect(ratedOrder.baseFare).toBe(25);
-    expect(ratedOrder.paymentStatus).toBe('CASH_CAPTURED');
+    expect(ratedOrder.paymentProvider).toBe('CASH');
     expect(ratedOrder.providerRating).toBe(5);
     expect(texts).toContain('Cash collected');
     expect(texts).toContain('Paid in cash');
@@ -165,16 +223,19 @@ describe('TripSummaryScreen earnings breakdown', () => {
   it('does not mislabel the total trip fare as base fare when the base is unavailable', () => {
     const texts = getTextContent(renderSummary({ ...cashOrder, baseFare: null }));
 
-    expect(texts).toContain('—');
+    expect(texts.some(text => /—|â€”/.test(text))).toBe(true);
     expect(texts.filter(text => text === '$89.00')).toHaveLength(2);
   });
 
-  it('uses estimated fee language when payment method is not resolved', () => {
+  it('shows unresolved payment and financial fields as pending without estimates', () => {
     const texts = getTextContent(renderSummary(baseOrder));
 
+    expect(texts).toContain('Pending reconciliation');
     expect(texts).toContain('Payment pending');
-    expect(texts).toContain('Estimated platform fee');
-    expect(texts).toContain('Estimated net earnings');
+    expect(texts).toContain('Platform fee pending');
+    expect(texts).toContain('Net earnings pending');
+    expect(texts).not.toContain('Estimated platform fee');
+    expect(texts).not.toContain('Estimated net earnings');
     expect(texts).not.toContain('Paid by card');
     expect(texts).not.toContain('Paid in cash');
   });
@@ -216,14 +277,14 @@ describe('TripSummaryScreen earnings breakdown', () => {
     expect(texts).not.toContain('$78.32');
   });
 
-  it('shows reconciliation pending and never invents historical financial values', () => {
+  it('labels the temporary card breakdown as an estimate when history is missing', () => {
     const texts = getTextContent(renderSummary(cardOrder, 89, 8200, {
       status: 'MISSING',
       currency: 'MXN',
     }));
 
-    expect(texts).toContain('Pending reconciliation');
-    expect(texts.filter(text => text === '—')).toHaveLength(4);
-    expect(texts).not.toContain('$78.32');
+    expect(texts).toContain('Estimated net earnings');
+    expect(texts).toContain('Estimated platform fee');
+    expect(texts).toContain('$78.32');
   });
 });

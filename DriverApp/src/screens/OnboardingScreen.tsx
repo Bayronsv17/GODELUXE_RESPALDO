@@ -20,9 +20,10 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import MaterialIcon from 'react-native-vector-icons/MaterialIcons';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
+import type { OnboardingExitReason } from '../types';
 
 export type OnboardingMode = 'approval' | 'replay';
-export type OnboardingExitReason = 'completed' | 'skipped' | 'closed';
+export type { OnboardingExitReason } from '../types';
 
 interface Props {
   mode: OnboardingMode;

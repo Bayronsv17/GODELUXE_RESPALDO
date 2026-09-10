@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, ImageProps, StyleSheet, Text, View } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getUrl } from 'aws-amplify/storage';
 
 interface S3ImageProps extends Omit<ImageProps, 'source'> {
@@ -11,9 +10,7 @@ interface S3ImageProps extends Omit<ImageProps, 'source'> {
 type CachedUrl = { url: string; expiresAt: number };
 
 const urlCache = new Map<string, CachedUrl>();
-const CACHE_KEY_S3 = 's3_image_urls_cache';
 const URL_EXPIRY_SAFETY_MS = 60 * 1000;
-let diskCacheLoaded = false;
 
 const isDirectUri = (path: string) =>
   path.startsWith('http://') || path.startsWith('https://') || path.startsWith('file://') || path.startsWith('content://');
@@ -21,40 +18,6 @@ const isDirectUri = (path: string) =>
 const getValidCachedUrl = (path: string): string | null => {
   const cached = urlCache.get(path);
   return cached && cached.expiresAt > Date.now() ? cached.url : null;
-};
-
-const loadDiskCache = async () => {
-  if (diskCacheLoaded) return;
-
-  try {
-    const data = await AsyncStorage.getItem(CACHE_KEY_S3);
-    if (!data) return;
-
-    const parsed = JSON.parse(data) as Record<string, CachedUrl>;
-    const now = Date.now();
-    for (const [key, value] of Object.entries(parsed)) {
-      if (value.url && value.url !== 'FAILED' && value.expiresAt > now) {
-        urlCache.set(key, value);
-      }
-    }
-  } catch {
-    // Persisted cache is optional and must never block image rendering.
-  } finally {
-    diskCacheLoaded = true;
-  }
-};
-
-const saveDiskCache = async () => {
-  try {
-    const now = Date.now();
-    const cacheToPersist: Record<string, CachedUrl> = {};
-    for (const [key, value] of urlCache.entries()) {
-      if (value.expiresAt > now) cacheToPersist[key] = value;
-    }
-    await AsyncStorage.setItem(CACHE_KEY_S3, JSON.stringify(cacheToPersist));
-  } catch {
-    // Persisted cache is best effort only.
-  }
 };
 
 /** Renders an S3 object through a fresh, short-lived URL signed by Cognito. */
@@ -85,8 +48,6 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         return;
       }
 
-      if (!diskCacheLoaded) await loadDiskCache();
-
       const cachedUrl = getValidCachedUrl(path);
       if (cachedUrl) {
         if (isMounted) {
@@ -110,7 +71,6 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
         const newUrl = result.url.toString();
 
         urlCache.set(path, { url: newUrl, expiresAt });
-        void saveDiskCache();
 
         if (isMounted) setUri(newUrl);
       } catch {
@@ -153,7 +113,6 @@ export const S3Image: React.FC<S3ImageProps> = ({ path, style, fallbackInitials,
 
         if (!isDirectUri(path) && retriedPath !== path) {
           urlCache.delete(path);
-          void saveDiskCache();
           setRetriedPath(path);
           setUri(null);
           setLoading(true);

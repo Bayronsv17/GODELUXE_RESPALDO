@@ -6,7 +6,7 @@ import {
 } from '../src/services/authService';
 import { claimDriverSession } from '../src/services/driverSessionService';
 import { useAuthStore } from '../src/store/useAuthStore';
-import { useAuthSessionFlow } from '../src/screens/AuthSession/hooks/useAuthSessionFlow';
+import { useAuthSessionFlow } from '../src/hooks/useAuthSessionFlow';
 
 jest.mock('../src/services/authService', () => ({
   closeSession: jest.fn(async () => undefined),

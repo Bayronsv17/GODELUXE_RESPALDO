@@ -38,7 +38,7 @@ const randomHex = (bytes = 32) => {
 };
 
 const buildEndpoint = (path: string) =>
-  `${APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/$/, '')}${path}`;
+  `${APP_CONFIG.REST_API.DRIVER_BASE_URL.replace(/\/$/, '')}${path}`;
 
 const parseApiResponse = async (response: Response) => {
   const text = await response.text();
@@ -52,7 +52,7 @@ const parseApiResponse = async (response: Response) => {
 
 const requestDriverSession = async (
   path: string,
-  payload: Record<string, string | undefined>,
+  payload: Record<string, string | null | undefined>,
 ): Promise<any> => {
   const authToken = await getAuthBearerToken();
   if (!authToken) {
@@ -70,14 +70,23 @@ const requestDriverSession = async (
 
   const data = await parseApiResponse(response);
   if (!response.ok || data?.ok === false) {
+    const nested = data?.error && typeof data.error === 'object' ? data.error : null;
     throw new DriverSessionError(
-      data?.error || data?.message || 'No se pudo validar la sesion.',
-      data?.code || 'DRIVER_SESSION_ERROR',
+      nested?.message || data?.message || (typeof data?.error === 'string' ? data.error : 'No se pudo validar la sesion.'),
+      nested?.code || data?.code || 'DRIVER_SESSION_ERROR',
       response.status,
     );
   }
 
   return data;
+};
+
+export const getDriverCommandSession = async () => {
+  const local = await getLocalDriverSession();
+  if (!local) {
+    throw new DriverSessionError('No hay una sesion activa del conductor.', 'DRIVER_SESSION_REQUIRED');
+  }
+  return local;
 };
 
 const saveLocalDriverSession = async (sessionId: string, sessionToken: string) => {
@@ -109,7 +118,7 @@ export const claimDriverSession = async (opts: { fcmToken?: string | null; reuse
   const sessionId = existing?.sessionId ?? randomHex(16);
   const sessionToken = existing?.sessionToken ?? randomHex(32);
 
-  const result = await requestDriverSession('/wallet/driver/session/claim', {
+  const result = await requestDriverSession('/driver/session/claim', {
     sessionId,
     sessionToken,
     fcmToken: opts.fcmToken || undefined,
@@ -126,7 +135,7 @@ export const validateDriverSession = async () => {
   }
 
   try {
-    return await requestDriverSession('/wallet/driver/session/validate', local);
+    return await requestDriverSession('/driver/session/validate', local);
   } catch (error) {
     if (isDriverProviderMissing(error)) {
       return { ok: true, skipped: true, code: 'PROVIDER_NOT_FOUND' };
@@ -143,7 +152,7 @@ export const heartbeatDriverSession = async () => {
   const local = await getLocalDriverSession();
   if (!local) return null;
   try {
-    return await requestDriverSession('/wallet/driver/session/heartbeat', local);
+    return await requestDriverSession('/driver/session/heartbeat', local);
   } catch (error) {
     if (isDriverProviderMissing(error)) {
       return { ok: true, skipped: true, code: 'PROVIDER_NOT_FOUND' };
@@ -159,19 +168,28 @@ export const updateActiveSessionFcmToken = async (fcmToken: string) => {
     return;
   }
 
-  await requestDriverSession('/wallet/driver/session/fcm-token', {
+  await requestDriverSession('/driver/session/fcm-token', {
     ...local,
     fcmToken,
   });
 };
 
-export const releaseDriverSession = async () => {
+export const clearDriverSessionFcmToken = async () => {
+  const local = await getLocalDriverSession();
+  if (!local) return;
+  await requestDriverSession('/driver/session/fcm-token', {
+    ...local,
+    fcmToken: null,
+  });
+};
+
+export const releaseDriverSession = async (carId?: string | null) => {
   const local = await getLocalDriverSession();
   if (!local) return;
 
-  try {
-    await requestDriverSession('/wallet/driver/session/release', local);
-  } finally {
-    await clearLocalDriverSession();
-  }
+  await requestDriverSession('/driver/session/release', {
+    ...local,
+    carId: carId || undefined,
+  });
+  await clearLocalDriverSession();
 };

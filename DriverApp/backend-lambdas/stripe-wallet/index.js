@@ -616,97 +616,18 @@ const getRawBody = (event) => {
     return event.body || '';
 };
 
+// Keep the public URL; canonical Order streams own all wallet credits.
 const handleStripeWebhook = async (event, webhookSecret) => {
-    const rawBody = getRawBody(event);
-    const signature = event.headers?.['stripe-signature'] || event.headers?.['Stripe-Signature'];
-
-    if (!webhookSecret) {
-        return c(503, { error: 'Falta configurar STRIPE_WEBHOOK_SECRET en el backend' });
-    }
-
-    if (!verifyStripeWebhookSignature(rawBody, signature, webhookSecret)) {
-        return c(400, { error: 'Firma de Stripe invalida' });
-    }
-
-    let stripeEvent;
-    try {
-        stripeEvent = JSON.parse(rawBody || '{}');
-    } catch (err) {
-        return c(400, { error: 'Evento Stripe invalido' });
-    }
-
-    void 0;
-
-    const supportedEvents = new Set([
-        'payment_intent.amount_capturable_updated',
-        'payment_intent.canceled',
-        'payment_intent.payment_failed',
-        'payment_intent.succeeded',
-        'charge.succeeded'
-    ]);
-
-    if (!supportedEvents.has(stripeEvent.type)) {
-        return c(200, { received: true, ignored: stripeEvent.type });
-    }
-
-    let paymentIntentId = null;
-    let orderId = null;
-
-    const object = stripeEvent.data?.object || {};
-    if (stripeEvent.type === 'payment_intent.succeeded') {
-        paymentIntentId = object.id;
-        orderId = object.metadata?.orderId;
-    } else if (stripeEvent.type === 'payment_intent.amount_capturable_updated' || stripeEvent.type === 'payment_intent.payment_failed' || stripeEvent.type === 'payment_intent.canceled') {
-        paymentIntentId = object.id;
-        orderId = object.metadata?.orderId;
-    } else if (stripeEvent.type === 'charge.succeeded') {
-        paymentIntentId = typeof object.payment_intent === 'string'
-            ? object.payment_intent
-            : object.payment_intent?.id;
-        orderId = object.metadata?.orderId;
-    }
-
-    if (!paymentIntentId) {
-        void 0;
-        return c(200, { received: true, skipped: 'NO_PAYMENT_INTENT' });
-    }
-
-    if (!orderId) {
-        const pi = await getStripePaymentIntent(paymentIntentId);
-        orderId = pi.metadata?.orderId;
-    }
-
-    if (!orderId) {
-        void 0;
-        return c(200, { received: true, skipped: 'NO_ORDER_ID', paymentIntentId });
-    }
-
-    const paymentStatus = stripeEvent.type === 'charge.succeeded'
-        ? 'SUCCEEDED'
-        : toOrderPaymentStatus(object.status);
-
-    await updateOrderPaymentState({ orderId, paymentIntentId, paymentStatus });
-
-    if (stripeEvent.type !== 'payment_intent.succeeded' && stripeEvent.type !== 'charge.succeeded') {
-        return c(200, {
-            received: true,
-            paymentIntentId,
-            orderId,
-            paymentStatus
-        });
-    }
-
-    const driverSub = await getDriverSubFromOrder(orderId);
-    const order = await getOrderById(orderId);
-    const settlement = order ? await settleTripFinancials({ providerUserId: driverSub, order }) : null;
-    void settlement;
-
-    return c(200, {
-        received: true,
-        paymentIntentId,
-        orderId,
-        settlement
-    });
+    const { createCanonicalWebhook, createCanonicalOrderRepository } = require('./canonical-webhook');
+    const tableName = process.env.CANONICAL_ORDER_TABLE_NAME;
+    const repository = createCanonicalOrderRepository({ client: docClient, GetCommand, UpdateCommand, tableName });
+    return createCanonicalWebhook({
+        repository, getPaymentIntent: getStripePaymentIntent,
+        config: {
+            tableName, legacyTableName: ORDER_TABLE_NAME,
+            expectedLivemode: process.env.STRIPE_EXPECTED_LIVEMODE,
+        },
+    })(event, webhookSecret);
 };
 
 // 2. Guardar la cuenta de Stripe creada en el perfil del conductor

@@ -1,28 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { fetchCompletedOrdersPage } from '../services/amplifyDataService';
-import { getAuthBearerToken } from '../services/authService';
+import { walletTotalCents } from '../utils/walletBalance';
 import {
-  StripeConnectAccount,
-  WalletBalance,
-  WalletTransaction,
-  canLoadPayoutHistory,
-  fetchStripeAccount,
-  fetchStripeTransactions,
-  fetchWalletBalance,
-  fetchWalletTripsPage,
-  getUserIdFromToken,
-  orderToWalletTransaction,
-  subscribeToPayoutUpdates,
-  subscribeToProviderStripeUpdates,
-} from '../services/walletService';
+  createDriverConnectSession,
+  createDriverBackupSetupIntent,
+  confirmDriverBackupSetupIntent,
+  createDriverBackupMethodLink,
+  confirmDriverBackupMethod,
+  getDriverWallet,
+  listDriverPayouts,
+  listDriverTripHistory,
+} from '../services/driverApiService';
+import type { DriverWalletSummary, Order, StripeConnectAccount, WalletBalance, WalletTransaction } from '../types';
 import {
   WALLET_CACHE_TTL_MS,
-  WalletCacheSnapshot,
-  WalletDateFilter,
-  WalletHistoryCacheEntry,
-  WalletTabType,
+  type WalletCacheSnapshot,
+  type WalletDateFilter,
+  type WalletHistoryCacheEntry,
+  type WalletTabType,
   getWalletHistoryQueryKey,
   readWalletCacheSnapshot,
   writeWalletCacheSnapshot,
@@ -31,19 +27,17 @@ import {
 export type WalletLoadStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error';
 
 const PAGE_SIZE = 10;
-const QUERY_LIMIT = PAGE_SIZE + 1;
-const REQUEST_TIMEOUT_MS = 7000;
-const STRIPE_TTL_MS = 5 * 60 * 1000;
-
-const isAbortError = (error: unknown) =>
-  error instanceof Error && (error.name === 'AbortError' || error.message.toLowerCase().includes('abort'));
-
-const isFresh = (timestamp: number | null | undefined, ttl = WALLET_CACHE_TTL_MS) =>
-  Boolean(timestamp && Date.now() - timestamp < ttl);
+const STRIPE_PLATFORM_SETUP_CODES = new Set([
+  'account_create_activation_required',
+  'cannot_create_connected_account',
+  'cannot_create_new_account_rejected',
+  'connect_identity_not_verified',
+  'connect_profile_not_submitted',
+  'platform_registration_required',
+]);
 
 export const getWalletFilterFromDate = (filter: WalletDateFilter): string | undefined => {
   if (filter === 'ALL') return undefined;
-
   const date = new Date();
   if (filter === 'WEEK') date.setDate(date.getDate() - 6);
   if (filter === 'MONTH') date.setDate(date.getDate() - 29);
@@ -51,38 +45,86 @@ export const getWalletFilterFromDate = (filter: WalletDateFilter): string | unde
   return date.toISOString();
 };
 
-const mergeTransactions = (items: WalletTransaction[]) => {
-  const unique = new Map<string, WalletTransaction>();
-  items.forEach(item => unique.set(`${item.type}:${item.id}`, item));
-  return Array.from(unique.values()).sort((a, b) =>
-    new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime(),
-  );
-};
+const isFresh = (timestamp: number | null | undefined) =>
+  Boolean(timestamp && Date.now() - timestamp < WALLET_CACHE_TTL_MS);
 
-const tripToTransaction = (order: any) => orderToWalletTransaction({
-  id: order.id,
-  fareTotal: order.fareTotal,
-  createdAt: order.createdAt ?? null,
-  originAddress: order.originAddress ?? null,
-  destAddress: order.destAddress ?? null,
-  status: order.status ?? 'COMPLETED',
-  paymentIntentId: order.paymentIntentId,
-  paymentStatus: order.paymentStatus,
-  paymentProvider: order.paymentProvider,
+const toWalletBalance = (summary: DriverWalletSummary): WalletBalance => ({
+  available: summary.availableCents,
+  pending: summary.pendingCents,
+  currency: summary.currency,
+  lastUpdated: new Date().toISOString(),
+  saldoTarjetaCents: summary.availableCents + summary.pendingCents,
+  comisionEfectivoPendienteCents: summary.cashCommissionDueCents,
+  balanceGeneralCents: walletTotalCents(summary),
+  isBlocked: summary.isBlocked,
+  cashPolicy: summary.cashPolicy,
 });
 
-const splitTransactions = (items: WalletTransaction[], existingIds = new Set<string>()) => {
-  const unique = items.filter(item => item?.id && !existingIds.has(item.id));
+const CARD_PAYMENT_STATUSES = new Set(['AUTHORIZED', 'PENDING_CAPTURE', 'CAPTURED', 'SUCCEEDED']);
+
+export const resolveWalletPaymentMethod = (order: Pick<Order, 'paymentProvider' | 'paymentStatus' | 'paymentIntentId'>) => {
+  const provider = String(order.paymentProvider ?? '').trim().toUpperCase();
+  const status = String(order.paymentStatus ?? '').trim().toUpperCase();
+  if (provider === 'CASH') return 'CASH' as const;
+  if (provider === 'STRIPE' || provider === 'CARD' || Boolean(order.paymentIntentId) || CARD_PAYMENT_STATUSES.has(status)) return 'CARD' as const;
+  return 'PENDING' as const;
+};
+
+export const toTripTransaction = (order: Order): WalletTransaction => {
+  const canonicalCents = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const captured = canonicalCents(order.amountCapturedCents);
+  const canonicalFee = canonicalCents(order.platformFeeAmountCents);
+  const canonicalNet = canonicalCents(order.providerEarningsAmountCents);
+  const paymentStatus = String(order.paymentStatus ?? '').toUpperCase();
+  const paymentProvider = String(order.paymentProvider ?? '').toUpperCase();
+  const paymentMethod = resolveWalletPaymentMethod(order);
+  const coherentAmounts = captured !== null
+    && captured > 0
+    && canonicalFee !== null
+    && canonicalNet !== null
+    && canonicalFee + canonicalNet === captured;
+  const capturedCard = ['STRIPE', 'CARD'].includes(paymentProvider)
+    && paymentStatus === 'CAPTURED'
+    && Boolean(order.paymentIntentId?.trim());
+  const canonicalCash = paymentProvider === 'CASH' && !order.paymentIntentId;
+  const isFinanciallySettled = order.status === 'COMPLETED'
+    && coherentAmounts
+    && (capturedCard || canonicalCash);
+  const gross = isFinanciallySettled ? captured! : 0;
+  const fee = isFinanciallySettled ? canonicalFee! : 0;
+  const net = isFinanciallySettled ? canonicalNet! : 0;
   return {
-    visible: unique.slice(0, PAGE_SIZE),
-    buffer: unique.slice(PAGE_SIZE),
+    id: order.id,
+    orderId: order.id,
+    type: 'TRIP_EARNING',
+    status: isFinanciallySettled ? 'COMPLETED' : 'PENDING',
+    amount: gross,
+    net,
+    fee,
+    description: [order.originAddress, order.destAddress].filter(Boolean).join(' - ') || 'Viaje completado',
+    createdAt: order.createdAt ?? new Date(0).toISOString(),
+    paymentMethod,
   };
 };
+
+const toPayoutTransaction = (payout: Awaited<ReturnType<typeof listDriverPayouts>>['items'][number]): WalletTransaction => ({
+  id: payout.id,
+  type: 'PAYOUT',
+  status: payout.status === 'PAID' ? 'COMPLETED' : ['FAILED', 'CANCELED'].includes(payout.status) ? 'FAILED' : 'PENDING',
+  amount: -payout.amountCents,
+  net: -payout.amountCents,
+  fee: 0,
+  description: payout.failureReason || 'Deposito semanal',
+  createdAt: payout.paidAt ?? payout.scheduledAt ?? new Date(0).toISOString(),
+  availableAt: payout.estimatedArrivalAt ?? undefined,
+});
 
 const initialCache = (): Omit<WalletCacheSnapshot, 'version' | 'ownerId'> => ({
   walletBalance: null,
   balanceFetchedAt: null,
   stripeAccount: null,
+  backupMethod: null,
   historyByQuery: {},
   activeTab: 'TRIPS',
   dateFilter: 'ALL',
@@ -93,21 +135,21 @@ const initialCache = (): Omit<WalletCacheSnapshot, 'version' | 'ownerId'> => ({
 interface UseWalletDataOptions {
   driverToken?: string;
   resolvedCarId: string | null;
-  setAllOrdersCache: (orders: any[]) => void;
-  onPayoutEvent?: (payout: any) => void;
+  onPayoutEvent?: (payout: unknown) => void;
 }
 
 export function useWalletData({
   driverToken,
   resolvedCarId,
-  setAllOrdersCache,
-  onPayoutEvent,
+  onPayoutEvent: _onPayoutEvent,
 }: UseWalletDataOptions) {
   const { t } = useTranslation();
   const [activeTab, setActiveTabState] = useState<WalletTabType>('TRIPS');
   const [dateFilter, setDateFilterState] = useState<WalletDateFilter>('ALL');
   const [walletBalance, setWalletBalance] = useState<WalletBalance | null>(null);
   const [stripeAccount, setStripeAccount] = useState<StripeConnectAccount | null>(null);
+  const [backupMethod, setBackupMethod] = useState<DriverWalletSummary['backupMethod'] | null>(null);
+  const [cashPolicy, setCashPolicy] = useState<DriverWalletSummary['cashPolicy'] | null>(null);
   const [histories, setHistories] = useState<Record<string, WalletHistoryCacheEntry>>({});
   const [balanceStatus, setBalanceStatus] = useState<WalletLoadStatus>('idle');
   const [stripeStatus, setStripeStatus] = useState<WalletLoadStatus>('idle');
@@ -118,485 +160,324 @@ export function useWalletData({
   const [hydrated, setHydrated] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-
   const mountedRef = useRef(true);
-  const ownerIdRef = useRef<string | null>(null);
+  const payoutEventRef = useRef(_onPayoutEvent);
   const cacheRef = useRef(initialCache());
   const activeTabRef = useRef(activeTab);
   const dateFilterRef = useRef(dateFilter);
-  const balanceAbortRef = useRef<AbortController | null>(null);
-  const stripeAbortRef = useRef<AbortController | null>(null);
-  const historyAbortRef = useRef<AbortController | null>(null);
-  const balanceRequestRef = useRef(0);
-  const stripeRequestRef = useRef(0);
+  const summaryRequestRef = useRef(0);
   const historyRequestRef = useRef(0);
+  const ownerId = driverToken || resolvedCarId || 'driver-session';
 
-  const currentQueryKey = getWalletHistoryQueryKey(activeTab, dateFilter);
-  const currentHistory = histories[currentQueryKey];
+  const currentKey = getWalletHistoryQueryKey(activeTab, dateFilter);
+  const currentHistory = histories[currentKey];
   const transactions = currentHistory?.items ?? [];
-  const historyStatus = historyStatuses[currentQueryKey] ?? 'idle';
-  const historyError = historyErrors[currentQueryKey] ?? null;
+  const historyStatus = historyStatuses[currentKey] ?? 'idle';
+  const historyError = historyErrors[currentKey] ?? null;
 
-  const persistCache = useCallback(() => {
-    const ownerId = ownerIdRef.current;
-    if (!ownerId) return Promise.resolve();
-    return writeWalletCacheSnapshot(ownerId, cacheRef.current);
-  }, []);
+  const persistCache = useCallback(async () => {
+    await writeWalletCacheSnapshot(ownerId, cacheRef.current);
+  }, [ownerId]);
 
-  const patchCache = useCallback((patch: Partial<Omit<WalletCacheSnapshot, 'version' | 'ownerId'>>) => {
+  const patchCache = useCallback(async (patch: Partial<Omit<WalletCacheSnapshot, 'version' | 'ownerId'>>) => {
     cacheRef.current = { ...cacheRef.current, ...patch };
-    return persistCache();
-  }, [persistCache]);
-
-  const resolveOwnerId = useCallback(async (token?: string | null) => {
-    if (driverToken) return driverToken;
-    if (token) {
-      const userId = getUserIdFromToken(token);
-      if (userId) return userId;
-    }
-    const sessionToken = await getAuthBearerToken();
-    return (sessionToken && getUserIdFromToken(sessionToken)) || resolvedCarId;
-  }, [driverToken, resolvedCarId]);
-
-  const getToken = useCallback(async () => (await getAuthBearerToken()) || driverToken, [driverToken]);
-
-  const runTimed = useCallback(async <T,>(
-    request: Promise<T>,
-    controller: AbortController,
-    label: string,
-  ): Promise<T> => {
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, REQUEST_TIMEOUT_MS);
-
-    try {
-      return await request;
-    } catch (error) {
-      if (timedOut) throw new Error(t('wallet.requestTimedOut', '{{label}} took too long.', { label }));
-      throw error;
-    } finally {
-      clearTimeout(timer);
-    }
-  }, [t]);
-
-  const refreshBalance = useCallback(async (force = false) => {
-    const cachedAt = cacheRef.current.balanceFetchedAt;
-    if (!force && isFresh(cachedAt)) return cacheRef.current.walletBalance;
-
-    balanceAbortRef.current?.abort();
-    const controller = new AbortController();
-    balanceAbortRef.current = controller;
-    const requestId = ++balanceRequestRef.current;
-    const hasData = Boolean(cacheRef.current.walletBalance);
-    setBalanceStatus(hasData ? 'refreshing' : 'loading');
-    setBalanceError(null);
-
-    try {
-      const token = await getToken();
-      if (!token) throw new Error(t('wallet.sessionMissing', 'No active session was found to check the balance.'));
-      const balance = await runTimed(
-        fetchWalletBalance(token, { signal: controller.signal }),
-        controller,
-        t('wallet.balanceLoadLabel', 'Wallet balance'),
-      );
-      if (!mountedRef.current || requestId !== balanceRequestRef.current) return balance;
-
-      const fetchedAt = Date.now();
-      setWalletBalance(balance);
-      setBalanceStatus('success');
-      await patchCache({ walletBalance: balance, balanceFetchedAt: fetchedAt, fetchedAt });
-      return balance;
-    } catch (error) {
-      if (!mountedRef.current || requestId !== balanceRequestRef.current || isAbortError(error)) return null;
-      setBalanceStatus('error');
-      setBalanceError(error instanceof Error ? error.message : t('wallet.balanceUpdateError', 'Could not update balance.'));
-      return null;
-    }
-  }, [getToken, patchCache, runTimed, t]);
-
-  const refreshStripe = useCallback(async (force = false) => {
-    const cachedAt = cacheRef.current.stripeFetchedAt;
-    if (!force && isFresh(cachedAt, STRIPE_TTL_MS)) return cacheRef.current.stripeAccount;
-
-    stripeAbortRef.current?.abort();
-    const controller = new AbortController();
-    stripeAbortRef.current = controller;
-    const requestId = ++stripeRequestRef.current;
-    const hasResolvedData = Boolean(cachedAt);
-    setStripeStatus(hasResolvedData ? 'refreshing' : 'loading');
-    setStripeError(null);
-
-    try {
-      const token = await getToken();
-      if (!token) throw new Error(t('wallet.sessionMissing', 'No active session was found.'));
-      const account = await runTimed(
-        fetchStripeAccount(token, { signal: controller.signal }),
-        controller,
-        t('wallet.stripeAccountLabel', 'Stripe account'),
-      );
-      if (!mountedRef.current || requestId !== stripeRequestRef.current) return account;
-
-      const fetchedAt = Date.now();
-      setStripeAccount(account);
-      setStripeStatus('success');
-      await patchCache({ stripeAccount: account, stripeFetchedAt: fetchedAt, fetchedAt });
-      return account;
-    } catch (error) {
-      if (!mountedRef.current || requestId !== stripeRequestRef.current || isAbortError(error)) return null;
-      setStripeStatus('error');
-      setStripeError(error instanceof Error ? error.message : t('wallet.stripeUpdateError', 'Could not update Stripe Connect.'));
-      return null;
-    }
-  }, [getToken, patchCache, runTimed, t]);
-
-  const commitHistory = useCallback(async (key: string, entry: WalletHistoryCacheEntry) => {
-    const nextHistories = { ...cacheRef.current.historyByQuery, [key]: entry };
-    cacheRef.current = {
-      ...cacheRef.current,
-      historyByQuery: nextHistories,
-      fetchedAt: entry.fetchedAt,
-    };
-    if (mountedRef.current) setHistories(nextHistories);
     await persistCache();
   }, [persistCache]);
 
-  const loadHistory = useCallback(async (
-    tab: WalletTabType,
-    filter: WalletDateFilter,
-    force = false,
-  ) => {
+  const refreshSummary = useCallback(async (force = false) => {
+    if (!force && isFresh(cacheRef.current.balanceFetchedAt)) return cacheRef.current.walletBalance;
+    const requestId = ++summaryRequestRef.current;
+    setBalanceStatus(cacheRef.current.walletBalance ? 'refreshing' : 'loading');
+    setStripeStatus(cacheRef.current.stripeFetchedAt ? 'refreshing' : 'loading');
+    setBalanceError(null);
+    setStripeError(null);
+    try {
+      const summary = await getDriverWallet({ refreshStripe: true });
+      if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
+      const balance = toWalletBalance(summary);
+      const account = summary.account as StripeConnectAccount | null;
+      const fetchedAt = Date.now();
+      setWalletBalance(balance);
+      setStripeAccount(account);
+      setBackupMethod(summary.backupMethod ?? null);
+      setCashPolicy(summary.cashPolicy ?? null);
+      setBalanceStatus('success');
+      setStripeStatus('success');
+      await patchCache({
+        walletBalance: balance,
+        balanceFetchedAt: fetchedAt,
+        stripeAccount: account,
+        backupMethod: summary.backupMethod ?? null,
+        stripeFetchedAt: fetchedAt,
+        fetchedAt,
+      });
+      return balance;
+    } catch (error) {
+      if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
+      const message = error instanceof Error ? error.message : t('wallet.balanceUpdateError', 'No se pudo actualizar el saldo.');
+      setBalanceStatus('error');
+      setStripeStatus('error');
+      setBalanceError(message);
+      setStripeError(message);
+      return null;
+    }
+  }, [patchCache, t]);
+
+  const commitHistory = useCallback(async (key: string, entry: WalletHistoryCacheEntry) => {
+    const historyByQuery = { ...cacheRef.current.historyByQuery, [key]: entry };
+    cacheRef.current = { ...cacheRef.current, historyByQuery, fetchedAt: entry.fetchedAt };
+    if (mountedRef.current) setHistories(historyByQuery);
+    await persistCache();
+  }, [persistCache]);
+
+  const loadHistory = useCallback(async (tab: WalletTabType, filter: WalletDateFilter, force = false) => {
     const key = getWalletHistoryQueryKey(tab, filter);
     const cached = cacheRef.current.historyByQuery[key];
     if (!force && cached && isFresh(cached.fetchedAt)) return cached;
-
-    if (tab === 'PAYOUTS') {
-      const stripeKnown = Boolean(cacheRef.current.stripeFetchedAt);
-      if (!stripeKnown) return null;
-      if (!canLoadPayoutHistory(cacheRef.current.stripeAccount)) {
-        const entry: WalletHistoryCacheEntry = {
-          items: [], nextToken: null, bufferedItems: [], hasMore: false, fetchedAt: Date.now(),
-        };
-        setHistoryStatuses(previous => ({ ...previous, [key]: 'success' }));
-        setHistoryErrors(previous => ({ ...previous, [key]: null }));
-        await commitHistory(key, entry);
-        return entry;
-      }
-    }
-
-    historyAbortRef.current?.abort();
-    const controller = new AbortController();
-    historyAbortRef.current = controller;
     const requestId = ++historyRequestRef.current;
     setHistoryStatuses(previous => ({ ...previous, [key]: cached?.items.length ? 'refreshing' : 'loading' }));
     setHistoryErrors(previous => ({ ...previous, [key]: null }));
-
     try {
-      const token = await getToken();
-      const fromDate = getWalletFilterFromDate(filter);
-      let pageItems: WalletTransaction[] = [];
-      let nextToken: string | null = null;
-      let hasMore = false;
-
+      let items: WalletTransaction[];
+      let nextToken: string | null;
       if (tab === 'TRIPS') {
-        let loaded = false;
-        let restError: unknown;
-
-        if (token) {
-          try {
-            const page = await runTimed(
-              fetchWalletTripsPage(token, { limit: QUERY_LIMIT, fromDate, signal: controller.signal }),
-              controller,
-              t('wallet.tripHistoryLoadLabel', 'Trip history'),
-            );
-            pageItems = page.items.map(tripToTransaction);
-            nextToken = page.nextToken;
-            hasMore = page.hasMore;
-            loaded = true;
-          } catch (error) {
-            if (isAbortError(error)) throw error;
-            restError = error;
-          }
-        }
-
-        if (!loaded && resolvedCarId) {
-          const page = await fetchCompletedOrdersPage({
-            carId: resolvedCarId,
-            limit: QUERY_LIMIT,
-            fromDate: fromDate ?? '1970-01-01T00:00:00.000Z',
-            nextToken: null,
-          });
-          pageItems = page.items.map(tripToTransaction);
-          nextToken = page.nextToken;
-          hasMore = Boolean(page.nextToken);
-          setAllOrdersCache(page.items);
-          loaded = true;
-        }
-
-        if (!loaded) {
-          throw restError || new Error(t('wallet.historyUnavailable', 'Could not load your movements.'));
-        }
-      } else {
-        if (!token) throw new Error(t('wallet.sessionMissing', 'No active session was found.'));
-        const page = await runTimed(
-          fetchStripeTransactions(token, { limit: QUERY_LIMIT, fromDate, signal: controller.signal }),
-          controller,
-          t('wallet.payoutLoadLabel', 'Payouts'),
-        );
-        pageItems = page.items;
+        const page = await listDriverTripHistory({ limit: PAGE_SIZE, fromDate: getWalletFilterFromDate(filter) });
+        items = page.items.map(toTripTransaction);
         nextToken = page.nextToken;
-        hasMore = page.hasMore;
+      } else {
+        const page = await listDriverPayouts();
+        items = page.items.map(toPayoutTransaction);
+        nextToken = page.nextToken;
+        if (cached) {
+          const previousStatuses = new Map(cached.items.map(item => [item.id, item.status]));
+          page.items.forEach(payout => {
+            const current = toPayoutTransaction(payout);
+            const previous = previousStatuses.get(current.id);
+            if (previous && previous !== current.status && ['PAID', 'FAILED', 'CANCELED'].includes(payout.status)) {
+              payoutEventRef.current?.(payout);
+            }
+          });
+        }
       }
-
       if (!mountedRef.current || requestId !== historyRequestRef.current) return null;
-      const split = splitTransactions(pageItems);
       const entry: WalletHistoryCacheEntry = {
-        items: split.visible,
-        bufferedItems: split.buffer,
+        items,
+        bufferedItems: [],
         nextToken,
-        hasMore: split.buffer.length > 0 || hasMore,
+        hasMore: Boolean(nextToken),
         fetchedAt: Date.now(),
       };
       setHistoryStatuses(previous => ({ ...previous, [key]: 'success' }));
       await commitHistory(key, entry);
       return entry;
     } catch (error) {
-      if (!mountedRef.current || requestId !== historyRequestRef.current || isAbortError(error)) return null;
+      if (!mountedRef.current || requestId !== historyRequestRef.current) return null;
+      const message = error instanceof Error
+        ? error.message
+        : t('wallet.historyUnavailable', 'No se pudo cargar el historial.');
       setHistoryStatuses(previous => ({ ...previous, [key]: 'error' }));
       setHistoryErrors(previous => ({
         ...previous,
-        [key]: error instanceof Error ? error.message : t('wallet.historyUnavailable', 'Could not load your movements.'),
+        [key]: message,
       }));
       return null;
     }
-  }, [commitHistory, getToken, resolvedCarId, runTimed, setAllOrdersCache, t]);
+  }, [commitHistory, t]);
 
   const loadMoreHistory = useCallback(async () => {
-    const key = getWalletHistoryQueryKey(activeTabRef.current, dateFilterRef.current);
-    const entry = cacheRef.current.historyByQuery[key];
-    if (!entry || loadingMore || !entry.hasMore) return;
-
+    const tab = activeTabRef.current;
+    const filter = dateFilterRef.current;
+    const key = getWalletHistoryQueryKey(tab, filter);
+    const current = cacheRef.current.historyByQuery[key];
+    if (!current?.nextToken || loadingMore) return;
     setLoadingMore(true);
     try {
-      const loadedIds = new Set(entry.items.map(item => item.id));
-      let additions = entry.bufferedItems.filter(item => !loadedIds.has(item.id));
-      let nextBuffer: WalletTransaction[] = [];
-      let nextToken = entry.nextToken;
-      let hasMore = Boolean(nextToken);
-      const tab = activeTabRef.current;
-      const filter = dateFilterRef.current;
-      const token = await getToken();
-
-      if (additions.length < PAGE_SIZE && nextToken) {
-        const controller = new AbortController();
-        const fromDate = getWalletFilterFromDate(filter);
-        if (tab === 'TRIPS') {
-          if (token) {
-            const page = await runTimed(
-              fetchWalletTripsPage(token, { limit: QUERY_LIMIT, fromDate, nextToken, signal: controller.signal }),
-              controller,
-              t('wallet.loadingMoreTrips', 'Loading more trips...'),
-            );
-            const split = splitTransactions(page.items.map(tripToTransaction), loadedIds);
-            const slots = PAGE_SIZE - additions.length;
-            additions = [...additions, ...split.visible.slice(0, slots)];
-            nextBuffer = [...split.visible.slice(slots), ...split.buffer];
-            nextToken = page.nextToken;
-            hasMore = nextBuffer.length > 0 || page.hasMore;
-          } else if (resolvedCarId) {
-            const page = await fetchCompletedOrdersPage({
-              carId: resolvedCarId,
-              limit: QUERY_LIMIT,
-              fromDate: fromDate ?? '1970-01-01T00:00:00.000Z',
-              nextToken,
-            });
-            const split = splitTransactions(page.items.map(tripToTransaction), loadedIds);
-            const slots = PAGE_SIZE - additions.length;
-            additions = [...additions, ...split.visible.slice(0, slots)];
-            nextBuffer = [...split.visible.slice(slots), ...split.buffer];
-            nextToken = page.nextToken;
-            hasMore = nextBuffer.length > 0 || Boolean(page.nextToken);
-          }
-        } else if (token) {
-          const page = await runTimed(
-            fetchStripeTransactions(token, { limit: QUERY_LIMIT, fromDate, startingAfter: nextToken, signal: controller.signal }),
-            controller,
-            t('wallet.loadingMorePayouts', 'Loading more deposits...'),
-          );
-          const split = splitTransactions(page.items, loadedIds);
-          const slots = PAGE_SIZE - additions.length;
-          additions = [...additions, ...split.visible.slice(0, slots)];
-          nextBuffer = [...split.visible.slice(slots), ...split.buffer];
-          nextToken = page.nextToken;
-          hasMore = nextBuffer.length > 0 || page.hasMore;
-        }
+      let additions: WalletTransaction[];
+      let nextToken: string | null;
+      if (tab === 'TRIPS') {
+        const page = await listDriverTripHistory({
+          limit: PAGE_SIZE,
+          nextToken: current.nextToken,
+          fromDate: getWalletFilterFromDate(filter),
+        });
+        additions = page.items.map(toTripTransaction);
+        nextToken = page.nextToken;
       } else {
-        hasMore = Boolean(nextBuffer.length || nextToken);
+        const page = await listDriverPayouts(current.nextToken);
+        additions = page.items.map(toPayoutTransaction);
+        nextToken = page.nextToken;
       }
-
+      const seen = new Set(current.items.map(item => item.id));
       await commitHistory(key, {
-        items: mergeTransactions([...entry.items, ...additions]),
-        bufferedItems: nextBuffer,
+        ...current,
+        items: [...current.items, ...additions.filter(item => !seen.has(item.id))],
         nextToken,
-        hasMore,
+        hasMore: Boolean(nextToken),
         fetchedAt: Date.now(),
       });
-    } catch (error) {
-      if (!isAbortError(error)) {
-        setHistoryErrors(previous => ({
-          ...previous,
-          [key]: t('wallet.loadMoreError', 'Could not load more movements.'),
-        }));
-      }
     } finally {
       if (mountedRef.current) setLoadingMore(false);
     }
-  }, [commitHistory, getToken, loadingMore, resolvedCarId, runTimed, t]);
+  }, [commitHistory, loadingMore]);
 
   const setActiveTab = useCallback((tab: WalletTabType) => {
     activeTabRef.current = tab;
     setActiveTabState(tab);
-    patchCache({ activeTab: tab }).catch(() => undefined);
+    void patchCache({ activeTab: tab });
   }, [patchCache]);
 
   const setDateFilter = useCallback((filter: WalletDateFilter) => {
     dateFilterRef.current = filter;
     setDateFilterState(filter);
-    patchCache({ dateFilter: filter }).catch(() => undefined);
+    void patchCache({ dateFilter: filter });
   }, [patchCache]);
 
   const refreshCurrent = useCallback(async () => {
     if (refreshing) return;
     setRefreshing(true);
-    const tab = activeTabRef.current;
-    const filter = dateFilterRef.current;
     try {
       await Promise.all([
-        refreshBalance(true),
-        refreshStripe(true),
-        loadHistory(tab, filter, true),
+        refreshSummary(true),
+        loadHistory(activeTabRef.current, dateFilterRef.current, true),
       ]);
     } finally {
       if (mountedRef.current) setRefreshing(false);
     }
-  }, [loadHistory, refreshBalance, refreshStripe, refreshing]);
+  }, [loadHistory, refreshSummary, refreshing]);
+
+  const startStripeOnboarding = useCallback(async () => {
+    try {
+      return await createDriverConnectSession({
+        idempotencyKey: `connect-session:${ownerId}:${Date.now()}`,
+      });
+    } catch (error) {
+      const apiError = error && typeof error === 'object'
+        ? error as { code?: string; details?: { stripeCode?: unknown } | null }
+        : null;
+      if (apiError?.code === 'STRIPE_NOT_CONFIGURED') {
+        throw new Error(t(
+          'wallet.paymentSetupUnavailable',
+          'Bank deposits are temporarily unavailable. Please try again later.',
+        ));
+      }
+      const stripeCode = typeof apiError?.details?.stripeCode === 'string'
+        ? apiError.details.stripeCode
+        : null;
+      if (apiError?.code === 'STRIPE_ACCOUNT_CREATION_FAILED' && stripeCode) {
+        if (STRIPE_PLATFORM_SETUP_CODES.has(stripeCode)) {
+          throw new Error(t(
+            'wallet.stripePlatformSetupRequired',
+            'Stripe has not enabled this GO DELUXE platform to create driver accounts yet. Complete the Connect platform setup and try again. Reference: {{code}}.',
+            { code: stripeCode },
+          ));
+        }
+        throw new Error(t(
+          'wallet.stripeAccountCreationRejected',
+          'Stripe rejected the driver account setup. Try again or contact support. Reference: {{code}}.',
+          { code: stripeCode },
+        ));
+      }
+      throw error;
+    }
+  }, [ownerId, t]);
+
+  const startBackupMethodSetup = useCallback(async () => createDriverBackupMethodLink({
+    consentAccepted: true,
+    idempotencyKey: `backup-method:${ownerId}:${Date.now()}`,
+  }), [ownerId]);
+
+  const startBackupMethodSetupIntent = useCallback(async () => createDriverBackupSetupIntent({
+    consentAccepted: true,
+    idempotencyKey: `backup-setup-intent:${ownerId}:${Date.now()}`,
+  }), [ownerId]);
+
+  const confirmBackupMethodSetupIntent = useCallback(async (setupIntentId: string) => {
+    const result = await confirmDriverBackupSetupIntent({
+      setupIntentId,
+      idempotencyKey: `backup-setup-confirm:${ownerId}:${setupIntentId}`,
+    });
+    if (mountedRef.current) setBackupMethod(result.backupMethod);
+    await refreshSummary(true);
+    return result;
+  }, [ownerId, refreshSummary]);
+
+  const confirmBackupMethodSetup = useCallback(async (sessionId: string) => {
+    const result = await confirmDriverBackupMethod({
+      sessionId,
+      idempotencyKey: `backup-confirm:${ownerId}:${sessionId}`,
+    });
+    await refreshSummary(true);
+    return result;
+  }, [ownerId, refreshSummary]);
+
+  const refreshBalance = useCallback(async (force = false) => {
+    await refreshSummary(force);
+    return cacheRef.current.walletBalance;
+  }, [refreshSummary]);
+
+  const refreshStripe = useCallback(async (force = false) => {
+    const refreshed = await refreshSummary(force);
+    if (force && !refreshed) {
+      throw new Error(t(
+        'wallet.statusRefreshErrorMessage',
+        'Your information was sent, but the latest Stripe status could not be loaded.',
+      ));
+    }
+    return cacheRef.current.stripeAccount;
+  }, [refreshSummary, t]);
+
+  useEffect(() => {
+    payoutEventRef.current = _onPayoutEvent;
+  }, [_onPayoutEvent]);
 
   useEffect(() => {
     mountedRef.current = true;
     let cancelled = false;
-
-    const hydrate = async () => {
-      const ownerId = await resolveOwnerId();
-      if (cancelled) return;
-      ownerIdRef.current = ownerId;
-      const snapshot = ownerId ? await readWalletCacheSnapshot(ownerId) : null;
-      if (cancelled) return;
-
-      if (snapshot) {
-        cacheRef.current = {
-          walletBalance: snapshot.walletBalance,
-          balanceFetchedAt: snapshot.balanceFetchedAt,
-          stripeAccount: snapshot.stripeAccount,
-          historyByQuery: snapshot.historyByQuery,
-          activeTab: snapshot.activeTab,
-          dateFilter: snapshot.dateFilter,
-          fetchedAt: snapshot.fetchedAt,
-          stripeFetchedAt: snapshot.stripeFetchedAt,
-        };
-        activeTabRef.current = snapshot.activeTab;
-        dateFilterRef.current = snapshot.dateFilter;
-        setWalletBalance(snapshot.walletBalance);
-        setStripeAccount(snapshot.stripeAccount);
-        setHistories(snapshot.historyByQuery);
-        setActiveTabState(snapshot.activeTab);
-        setDateFilterState(snapshot.dateFilter);
-        if (snapshot.walletBalance) setBalanceStatus('success');
-        if (snapshot.stripeFetchedAt) setStripeStatus('success');
-        const statuses: Record<string, WalletLoadStatus> = {};
-        Object.keys(snapshot.historyByQuery).forEach(key => { statuses[key] = 'success'; });
-        setHistoryStatuses(statuses);
-      }
-      setHydrated(true);
-    };
-
-    hydrate().catch(() => setHydrated(true));
+    void readWalletCacheSnapshot(ownerId).then(snapshot => {
+      if (cancelled || !snapshot) return;
+      cacheRef.current = {
+        walletBalance: snapshot.walletBalance,
+        balanceFetchedAt: snapshot.balanceFetchedAt,
+        stripeAccount: snapshot.stripeAccount,
+        backupMethod: snapshot.backupMethod ?? null,
+        historyByQuery: snapshot.historyByQuery,
+        activeTab: snapshot.activeTab,
+        dateFilter: snapshot.dateFilter,
+        fetchedAt: snapshot.fetchedAt,
+        stripeFetchedAt: snapshot.stripeFetchedAt,
+      };
+      activeTabRef.current = snapshot.activeTab;
+      dateFilterRef.current = snapshot.dateFilter;
+      setWalletBalance(snapshot.walletBalance);
+      setStripeAccount(snapshot.stripeAccount);
+      setBackupMethod(snapshot.backupMethod ?? null);
+      setHistories(snapshot.historyByQuery);
+      setActiveTabState(snapshot.activeTab);
+      setDateFilterState(snapshot.dateFilter);
+    }).finally(() => !cancelled && setHydrated(true));
     return () => {
       cancelled = true;
       mountedRef.current = false;
-      balanceAbortRef.current?.abort();
-      stripeAbortRef.current?.abort();
-      historyAbortRef.current?.abort();
     };
-  }, [resolveOwnerId]);
+  }, [ownerId]);
 
   useEffect(() => {
     if (!hydrated) return;
-    refreshBalance(false);
-    refreshStripe(false).then(() => {
-      if (activeTabRef.current === 'PAYOUTS') {
-        loadHistory('PAYOUTS', dateFilterRef.current, false);
-      }
-    });
-  }, [hydrated, loadHistory, refreshBalance, refreshStripe]);
+    void refreshSummary(false);
+    void loadHistory(activeTab, dateFilter, false);
+  }, [activeTab, dateFilter, hydrated, loadHistory, refreshSummary]);
 
   useEffect(() => {
-    if (!hydrated) return;
-    if (activeTab === 'PAYOUTS' && !cacheRef.current.stripeFetchedAt) return;
-    loadHistory(activeTab, dateFilter, false);
-  }, [activeTab, dateFilter, hydrated, loadHistory]);
-
-  useEffect(() => {
-    if (!hydrated) return;
     const subscription = AppState.addEventListener('change', state => {
-      if (state !== 'active') return;
-      refreshBalance(false);
-      refreshStripe(false);
-      loadHistory(activeTabRef.current, dateFilterRef.current, false);
+      if (state === 'active') void refreshCurrent();
     });
     return () => subscription.remove();
-  }, [hydrated, loadHistory, refreshBalance, refreshStripe]);
-
-  useEffect(() => {
-    let unsubscribePayout: (() => void) | undefined;
-    let unsubscribeProvider: (() => void) | undefined;
-
-    const subscribe = async () => {
-      const token = await getToken();
-      if (!token || !mountedRef.current) return;
-      const userId = getUserIdFromToken(token);
-      if (!userId) return;
-
-      unsubscribePayout = subscribeToPayoutUpdates(userId, payout => {
-        onPayoutEvent?.(payout);
-        refreshBalance(true);
-        const key = getWalletHistoryQueryKey('PAYOUTS', dateFilterRef.current);
-        const cached = cacheRef.current.historyByQuery[key];
-        if (cached) {
-          cacheRef.current = {
-            ...cacheRef.current,
-            historyByQuery: {
-              ...cacheRef.current.historyByQuery,
-              [key]: { ...cached, fetchedAt: 0 },
-            },
-          };
-        }
-        if (activeTabRef.current === 'PAYOUTS') loadHistory('PAYOUTS', dateFilterRef.current, true);
-      });
-      unsubscribeProvider = subscribeToProviderStripeUpdates(userId, () => refreshStripe(true));
-    };
-
-    subscribe();
-    return () => {
-      unsubscribePayout?.();
-      unsubscribeProvider?.();
-    };
-  }, [getToken, loadHistory, onPayoutEvent, refreshBalance, refreshStripe]);
+  }, [refreshCurrent]);
 
   const lastUpdatedAt = Math.max(
-    cacheRef.current.balanceFetchedAt || 0,
-    cacheRef.current.stripeFetchedAt || 0,
-    currentHistory?.fetchedAt || 0,
+    cacheRef.current.balanceFetchedAt ?? 0,
+    cacheRef.current.stripeFetchedAt ?? 0,
+    currentHistory?.fetchedAt ?? 0,
   ) || null;
 
   return {
@@ -606,6 +487,8 @@ export function useWalletData({
     setDateFilter,
     walletBalance,
     stripeAccount,
+    backupMethod,
+    cashPolicy,
     transactions,
     balanceStatus,
     stripeStatus,
@@ -623,5 +506,10 @@ export function useWalletData({
     refreshStripe,
     loadHistory,
     loadMoreHistory,
+    startStripeOnboarding,
+    startBackupMethodSetup,
+    confirmBackupMethodSetup,
+    startBackupMethodSetupIntent,
+    confirmBackupMethodSetupIntent,
   };
 }

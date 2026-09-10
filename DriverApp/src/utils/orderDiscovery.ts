@@ -5,6 +5,25 @@ import {
 import { Order } from '../types';
 
 export const ORDER_DECLINE_COOLDOWN_MS = 120_000;
+export const PENDING_OFFER_TTL_MS = 60_000;
+
+// Ordinary updates must never renew an offer. Scheduled requests use their
+// scheduled departure; a newer backend may supply its configured deadline.
+export const pendingOfferExpiresAt = (order: Pick<Order, 'createdAt' | 'scheduledFor' | 'offerExpiresAt'>): number => {
+  if (order.offerExpiresAt != null) return Date.parse(order.offerExpiresAt);
+  const created = Date.parse(order.createdAt ?? '');
+  const scheduled = order.scheduledFor == null ? created : Date.parse(order.scheduledFor);
+  return Math.max(created, scheduled) + PENDING_OFFER_TTL_MS;
+};
+
+export const isPendingOfferFresh = (order: Order, now = Date.now()): boolean => {
+  const expires = pendingOfferExpiresAt(order);
+  const created = Date.parse(order.createdAt ?? '');
+  const scheduled = order.scheduledFor == null ? created : Date.parse(order.scheduledFor);
+  return order.status === 'PENDING' && !order.carId
+    && Number.isFinite(created) && Number.isFinite(expires)
+    && Math.max(created, scheduled) <= now + PENDING_OFFER_TTL_MS && now < expires;
+};
 export const MAX_PENDING_ORDER_AGE_MS = 10 * 60 * 1000; // 10 minutos máximo para órdenes pendientes
 
 export const getOrderDeclineCooldownRemaining = (

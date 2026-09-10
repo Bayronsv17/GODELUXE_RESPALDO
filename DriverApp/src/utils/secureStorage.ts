@@ -5,8 +5,7 @@ export const saveSecureData = async (key: string, value: string): Promise<void> 
   try {
     await Keychain.setGenericPassword(key, value, { service: key });
   } catch (error) {
-    void 0;
-    await AsyncStorage.setItem(key, value);
+    throw new Error(`SECURE_STORAGE_WRITE_FAILED:${error instanceof Error ? error.name : 'unknown'}`);
   }
 };
 
@@ -16,26 +15,34 @@ export const getSecureData = async (key: string): Promise<string | null> => {
     if (credentials && credentials.password) {
       return credentials.password;
     }
-    // Fallback: check if it was in AsyncStorage before the migration
+    // One-time migration from versions that used plaintext AsyncStorage.
     const oldData = await AsyncStorage.getItem(key);
     if (oldData) {
-      // Migrate to Keychain automatically
-      await saveSecureData(key, oldData);
-      await AsyncStorage.removeItem(key);
-      return oldData;
+      try {
+        await saveSecureData(key, oldData);
+        await AsyncStorage.removeItem(key);
+        return oldData;
+      } catch {
+        // Never retain or return sensitive plaintext when encryption is not
+        // available. The user can safely sign in or fill the draft again.
+        await AsyncStorage.removeItem(key);
+        return null;
+      }
     }
     return null;
-  } catch (error) {
-    void 0;
-    return await AsyncStorage.getItem(key);
+  } catch {
+    return null;
   }
 };
+
+export const purgeLegacyInsecureData = (key: string): Promise<void> =>
+  AsyncStorage.removeItem(key);
 
 export const removeSecureData = async (key: string): Promise<void> => {
   try {
     await Keychain.resetGenericPassword({ service: key });
     await AsyncStorage.removeItem(key);
-  } catch (error) {
+  } catch {
     await AsyncStorage.removeItem(key);
   }
 };

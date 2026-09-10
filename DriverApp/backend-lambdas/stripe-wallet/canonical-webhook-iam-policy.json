@@ -1,0 +1,9 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "ReconcileCanonicalOrderCapture",
+    "Effect": "Allow",
+    "Action": ["dynamodb:GetItem", "dynamodb:UpdateItem"],
+    "Resource": "arn:aws:dynamodb:us-east-1:699167785952:table/Order-bwznmbq45bblhaljf6leiginbi-NONE"
+  }]
+}

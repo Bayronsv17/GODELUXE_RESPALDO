@@ -47,7 +47,7 @@ export async function reverseGeocode(lat: number, lng: number): Promise<string> 
     const fallback = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
     geocodeCache[key] = fallback;
     return fallback;
-  } catch (error) {
+  } catch {
     void 0;
     return 'Error al obtener dirección';
   }

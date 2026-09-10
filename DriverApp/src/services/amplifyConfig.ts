@@ -6,15 +6,10 @@ let isConfigured = false;
 
 export const configureAmplify = () => {
   if (isConfigured) return;
-  try {
-    Amplify.configure(amplifyRuntimeConfig as any);
-    isConfigured = true;
-  } catch (e) {
-    void e;
-  }
+  Amplify.configure(amplifyRuntimeConfig as any);
+  isConfigured = true;
 };
 
 configureAmplify();
 
-export const client = generateClient({ authMode: 'apiKey' }) as any;
 export const authClient = generateClient({ authMode: 'userPool' }) as any;

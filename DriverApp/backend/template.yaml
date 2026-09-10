@@ -1,0 +1,922 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: GO DELUXE authoritative driver API scaffold
+
+Parameters:
+  CognitoIssuer:
+    Type: String
+  DriverAppClientId:
+    Type: String
+  AdminCognitoIssuer:
+    Type: String
+    Default: ''
+    Description: Admin panel Cognito issuer; empty uses CognitoIssuer
+  AdminAppClientId:
+    Type: String
+    Default: ''
+    Description: Admin panel Cognito app client ID; empty uses DriverAppClientId
+  AdminGroupName:
+    Type: String
+    Default: DRIVER_REVIEWERS
+    AllowedPattern: '^[A-Za-z0-9_-]{1,128}$'
+    Description: Cognito group required by every administrative route
+  DriverDocumentsBucketName:
+    Type: String
+    Description: Existing S3 bucket used for driver profile and regulatory documents
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    ConstraintDescription: Enter a valid existing S3 bucket name.
+  OrderTableName:
+    Type: String
+  OrderTableStreamArn:
+    Type: String
+    Description: Canonical Order stream ARN configured with NEW_AND_OLD_IMAGES
+  OrderStatusIndexName:
+    Type: String
+    Default: ''
+  CarTableName:
+    Type: String
+  CarUserIndexName:
+    Type: String
+    Default: ''
+  UserTableName:
+    Type: String
+  ProviderTableName:
+    Type: String
+  ProviderUserIndexName:
+    Type: String
+    Default: ''
+  PayoutTableName:
+    Type: String
+  PayoutProviderIndexName:
+    Type: String
+    Default: ''
+  MessageTableName:
+    Type: String
+  AdminNotificationTableName:
+    Type: String
+  AppSyncGraphqlUrl:
+    Type: String
+  AppSyncApiArn:
+    Type: String
+  AppSyncApiKey:
+    Type: String
+    NoEcho: true
+    Default: ''
+  OfferDeclineTtlSeconds:
+    Type: Number
+    Default: 300
+    MinValue: 30
+    MaxValue: 86400
+  EnableStripeConnect:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+  LegacyWalletCutoverConfirmed:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Explicit confirmation that the legacy wallet writer is disabled and historical balances were reconciled
+  StripeSecretArn:
+    Type: String
+    Default: ''
+    NoEcho: true
+  StripeConnectWebhookSecretArn:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Secrets Manager ARN containing the signing secret for this Connect event destination
+  StripeExpectedLivemode:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  StripeOnboardingReturnOrigins:
+    Type: String
+    Default: ''
+    Description: Comma-separated HTTPS origins allowed for Stripe onboarding callbacks
+  WeeklyPayoutSchedule:
+    Type: String
+    Default: cron(0 9 ? * MON *)
+    Description: Weekly Monday 09:00 UTC run, equivalent to 02:00 America/Chihuahua
+  FinancialReconciliationSchedule:
+    Type: String
+    Default: rate(1 hour)
+    Description: Bounded backfill for captured Orders missed before or during stream processing
+  FinancialLedgerCutoverAt:
+    Type: String
+    AllowedPattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$'
+    ConstraintDescription: Use a canonical UTC timestamp such as 2026-09-04T18:00:00.000Z.
+    Description: Orders created before this UTC timestamp remain archived and never enter the canonical wallet
+  CashDebtLimitCents:
+    Type: Number
+    Default: 50000
+    MinValue: 10000
+    MaxValue: 1000000
+    Description: Absolute MXN-cent debt threshold that blocks cash trip offers and claims
+  EnableFcmPush:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  FcmServiceAccountSecretArn:
+    Type: String
+    Default: ''
+    NoEcho: true
+  OrderOfferTtlSeconds:
+    Type: Number
+    Default: 60
+    MinValue: 15
+    MaxValue: 300
+  CancellationSweepLimit:
+    Type: Number
+    Default: 25
+    MinValue: 1
+    MaxValue: 100
+  PassengerCancellationSweepSchedule:
+    Type: String
+    Default: rate(5 minutes)
+
+Rules:
+  StripeConfigurationRequiredWhenEnabled:
+    RuleCondition: !Equals [!Ref EnableStripeConnect, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref StripeSecretArn, '']]
+        AssertDescription: StripeSecretArn is required when Stripe Connect is enabled.
+      - Assert: !Not [!Equals [!Ref StripeOnboardingReturnOrigins, '']]
+        AssertDescription: StripeOnboardingReturnOrigins is required when Stripe Connect is enabled.
+      - Assert: !Not [!Equals [!Ref StripeConnectWebhookSecretArn, '']]
+        AssertDescription: StripeConnectWebhookSecretArn is required when Stripe Connect is enabled.
+  LegacyWalletCutoverRequired:
+    Assertions:
+      - Assert: !Equals [!Ref LegacyWalletCutoverConfirmed, 'true']
+        AssertDescription: Disable the legacy wallet worker and reconcile historical balances before deploying canonical wallet writers.
+  FcmConfigurationRequiredWhenEnabled:
+    RuleCondition: !Equals [!Ref EnableFcmPush, 'true']
+    Assertions:
+      - Assert: !Not [!Equals [!Ref FcmServiceAccountSecretArn, '']]
+        AssertDescription: FcmServiceAccountSecretArn is required when FCM push is enabled.
+
+Conditions:
+  HasAdminIssuer: !Not [!Equals [!Ref AdminCognitoIssuer, '']]
+  HasAdminClient: !Not [!Equals [!Ref AdminAppClientId, '']]
+  StripeConnectEnabled: !Equals [!Ref EnableStripeConnect, 'true']
+  FcmPushEnabled: !Equals [!Ref EnableFcmPush, 'true']
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    CodeUri: .
+    MemorySize: 256
+    Timeout: 15
+    Tracing: Active
+    Environment:
+      Variables:
+        COGNITO_ISSUER: !Ref CognitoIssuer
+        COGNITO_DRIVER_APP_CLIENT_IDS: !Ref DriverAppClientId
+        ORDER_TABLE_NAME: !Ref OrderTableName
+        ORDER_STATUS_INDEX_NAME: !Ref OrderStatusIndexName
+        CAR_TABLE_NAME: !Ref CarTableName
+        CAR_USER_INDEX_NAME: !Ref CarUserIndexName
+        USER_TABLE_NAME: !Ref UserTableName
+        PROVIDER_TABLE_NAME: !Ref ProviderTableName
+        PROVIDER_USER_INDEX_NAME: !Ref ProviderUserIndexName
+        PAYOUT_TABLE_NAME: !Ref PayoutTableName
+        PAYOUT_PROVIDER_INDEX_NAME: !Ref PayoutProviderIndexName
+        DRIVER_BALANCE_TABLE_NAME: !Ref DriverBalanceTable
+        DRIVER_BALANCE_MOVEMENT_TABLE_NAME: !Ref DriverBalanceMovementTable
+        MESSAGE_TABLE_NAME: !Ref MessageTableName
+        ADMIN_NOTIFICATION_TABLE_NAME: !Ref AdminNotificationTableName
+        DRIVER_LOCK_TABLE_NAME: !Ref DriverLockTable
+        DRIVER_RUNTIME_TABLE_NAME: !Ref DriverRuntimeTable
+        DRIVER_AUDIT_TABLE_NAME: !Ref DriverAuditTable
+        DRIVER_IDEMPOTENCY_TABLE_NAME: !Ref DriverIdempotencyTable
+        DRIVER_TRIP_HISTORY_TABLE_NAME: !Ref DriverTripHistoryTable
+        DRIVER_EVENT_OUTBOX_TABLE_NAME: !Ref DriverEventOutboxTable
+        DRIVER_LOCATION_OUTBOX_TABLE_NAME: !Ref DriverLocationOutboxTable
+        DRIVER_OFFER_DECLINE_TABLE_NAME: !Ref DriverOfferDeclineTable
+        DRIVER_SESSION_TABLE_NAME: !Ref DriverSessionTable
+        DRIVER_PROFILE_TABLE_NAME: !Ref DriverProfileTable
+        DRIVER_SOS_ALERT_TABLE_NAME: !Ref DriverSOSAlertTable
+        APPSYNC_GRAPHQL_URL: !Ref AppSyncGraphqlUrl
+        APPSYNC_API_KEY: !Ref AppSyncApiKey
+        OFFER_DECLINE_TTL_SECONDS: !Ref OfferDeclineTtlSeconds
+        STRIPE_SECRET_ARN: !Ref StripeSecretArn
+        STRIPE_CONNECT_WEBHOOK_SECRET_ARN: !Ref StripeConnectWebhookSecretArn
+        STRIPE_EXPECTED_LIVEMODE: !Ref StripeExpectedLivemode
+        STRIPE_ONBOARDING_RETURN_ORIGINS: !Ref StripeOnboardingReturnOrigins
+        FCM_SERVICE_ACCOUNT_SECRET_ARN: !Ref FcmServiceAccountSecretArn
+        ORDER_OFFER_TTL_SECONDS: !Ref OrderOfferTtlSeconds
+        CANCELLATION_SWEEP_LIMIT: !Ref CancellationSweepLimit
+        CASH_DEBT_LIMIT_CENTS: !Ref CashDebtLimitCents
+        FINANCIAL_LEDGER_CUTOVER_AT: !Ref FinancialLedgerCutoverAt
+
+Resources:
+  DriverIdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: !Sub '${AWS::StackName}-identity'
+      AllowClassicFlow: false
+      AllowUnauthenticatedIdentities: false
+      CognitoIdentityProviders:
+        - ClientId: !Ref DriverAppClientId
+          ProviderName: !Select [1, !Split ['https://', !Ref CognitoIssuer]]
+          ServerSideTokenCheck: true
+
+  DriverAuthenticatedRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'cognito-identity.amazonaws.com:aud': !Ref DriverIdentityPool
+              'ForAnyValue:StringLike':
+                'cognito-identity.amazonaws.com:amr': authenticated
+      Policies:
+        - PolicyName: DriverDocumentsS3Access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadSharedImages
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/public/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/protected/*'
+              - Sid: WriteOwnProtectedDocuments
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Join
+                  - ''
+                  - - !Sub 'arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/protected/'
+                    - '${cognito-identity.amazonaws.com:sub}'
+                    - '/*'
+              - Sid: ManageOwnPrivateDocuments
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:AbortMultipartUpload
+                  - s3:ListMultipartUploadParts
+                Resource: !Join
+                  - ''
+                  - - !Sub 'arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/private/'
+                    - '${cognito-identity.amazonaws.com:sub}'
+                    - '/*'
+
+  DriverIdentityPoolRoleAttachment:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref DriverIdentityPool
+      Roles:
+        authenticated: !GetAtt DriverAuthenticatedRole.Arn
+
+  DriverApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Auth:
+        DefaultAuthorizer: DriverJwtAuthorizer
+        Authorizers:
+          DriverJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Ref CognitoIssuer
+              audience:
+                - !Ref DriverAppClientId
+          AdminJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !If [HasAdminIssuer, !Ref AdminCognitoIssuer, !Ref CognitoIssuer]
+              audience:
+                - !If [HasAdminClient, !Ref AdminAppClientId, !Ref DriverAppClientId]
+
+  DriverApiCoreDataPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: 'Scoped permissions for DriverApiFunction: DriverApiCoreDataPolicy'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:DeleteItem
+              - dynamodb:PutItem
+              - dynamodb:Scan
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:BatchGetItem
+              - dynamodb:DescribeTable
+              - dynamodb:ConditionCheckItem
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CarTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CarTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UserTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${UserTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProviderTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProviderTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverBalanceTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverBalanceTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverBalanceMovementTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverBalanceMovementTable}/index/*
+  DriverApiOperationalDataPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: 'Scoped permissions for DriverApiFunction: DriverApiOperationalDataPolicy'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:DeleteItem
+              - dynamodb:PutItem
+              - dynamodb:Scan
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+              - dynamodb:BatchWriteItem
+              - dynamodb:BatchGetItem
+              - dynamodb:DescribeTable
+              - dynamodb:ConditionCheckItem
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverLockTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverLockTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverRuntimeTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverRuntimeTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverAuditTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverAuditTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverIdempotencyTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverIdempotencyTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverTripHistoryTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverTripHistoryTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverEventOutboxTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverEventOutboxTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverLocationOutboxTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverLocationOutboxTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverOfferDeclineTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverOfferDeclineTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverSessionTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverSessionTable}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverProfileTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverProfileTable}/index/*
+  DriverApiSupportPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: 'Scoped permissions for DriverApiFunction: DriverApiSupportPolicy'
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:GetObjectVersion
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/private/*/providers/*/*
+              - Fn::Sub: arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/protected/*/providers/*/*
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:Scan
+              - dynamodb:Query
+              - dynamodb:BatchGetItem
+              - dynamodb:DescribeTable
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PayoutTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PayoutTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MessageTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${MessageTableName}/index/*
+          - Effect: Allow
+            Action:
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:BatchWriteItem
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AdminNotificationTableName}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AdminNotificationTableName}/index/*
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverSOSAlertTable}
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${DriverSOSAlertTable}/index/*
+          - Effect: Allow
+            Action: dynamodb:ConditionCheckItem
+            Resource:
+              - Fn::Sub: arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProviderTableName}
+              - Fn::GetAtt: DriverBalanceTable.Arn
+              - Fn::GetAtt: DriverProfileTable.Arn
+          - Effect: Allow
+            Action: appsync:GraphQL
+            Resource:
+              - Fn::Sub: ${AppSyncApiArn}/types/Mutation/fields/createMessage
+              - Fn::Sub: ${AppSyncApiArn}/types/Query/fields/getMessage
+          - Fn::If:
+              - StripeConnectEnabled
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  Ref: StripeSecretArn
+              - Ref: AWS::NoValue
+
+  DriverApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/handler.handler
+      Environment:
+        Variables:
+          COGNITO_ADMIN_ISSUER: !If [HasAdminIssuer, !Ref AdminCognitoIssuer, !Ref CognitoIssuer]
+          COGNITO_ADMIN_APP_CLIENT_ID: !If [HasAdminClient, !Ref AdminAppClientId, !Ref DriverAppClientId]
+          COGNITO_ADMIN_GROUP: !Ref AdminGroupName
+          DRIVER_DOCUMENTS_BUCKET_NAME: !Ref DriverDocumentsBucketName
+      Policies:
+        - !Ref DriverApiCoreDataPolicy
+        - !Ref DriverApiOperationalDataPolicy
+        - !Ref DriverApiSupportPolicy
+      Events:
+        AdminDrivers: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /admin/drivers, Method: GET, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverDetail: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}', Method: GET, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverDocuments: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/documents', Method: GET, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverDocumentUrl: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/documents/{documentType}/url', Method: GET, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverApprove: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/approve', Method: POST, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverReject: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/reject', Method: POST, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverCorrection: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/request-correction', Method: POST, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        AdminDriverAudit: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/admin/drivers/{driverId}/audit', Method: GET, Auth: { Authorizer: AdminJwtAuthorizer } } }
+        NearbyDrivers:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DriverApi
+            Path: /drivers/nearby
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        WalletRedirect:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DriverApi
+            Path: /driver/wallet/redirect
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        WalletBackupRedirect:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DriverApi
+            Path: /driver/wallet/backup-redirect
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Offers: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/offers, Method: GET } }
+        DeclineOffer: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/offers/{id}/decline', Method: POST } }
+        ActiveTrip: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/trips/active, Method: GET } }
+        TripHistory: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/trips/history, Method: GET } }
+        ClaimTrip: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/trips/{id}/claim', Method: POST } }
+        TransitionTrip: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/trips/{id}/transition', Method: POST } }
+        Message: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/trips/{id}/messages', Method: POST } }
+        ListMessages: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/trips/{id}/messages', Method: GET } }
+        SupportMessage: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/support/messages, Method: POST } }
+        ListSupportMessages: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/support/messages, Method: GET } }
+        SOSAlert: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/emergency/sos, Method: POST } }
+        PassengerFeedback: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: '/driver/trips/{id}/passenger-feedback', Method: POST } }
+        Availability: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/availability, Method: PUT } }
+        Location: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/location, Method: PUT } }
+        Wallet: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet, Method: GET } }
+        WalletConnectSession: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/connect-session, Method: POST } }
+        WalletOnboarding: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/onboarding-link, Method: POST } }
+        WalletBackupSetupIntent: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-intent, Method: POST } }
+        WalletBackupSetupConfirm: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-confirm, Method: POST } }
+        WalletBackupLink: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method-link, Method: POST } }
+        WalletBackupConfirm: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/confirm, Method: POST } }
+        Payouts: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/payouts, Method: GET } }
+        SessionClaim: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/session/claim, Method: POST } }
+        SessionValidate: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/session/validate, Method: POST } }
+        SessionHeartbeat: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/session/heartbeat, Method: POST } }
+        SessionFcmToken: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/session/fcm-token, Method: POST } }
+        SessionRelease: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/session/release, Method: POST } }
+        DriverProfileRead: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/profile, Method: GET } }
+        DriverProfileWrite: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/profile, Method: PUT } }
+        DriverCarProvision: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/car, Method: PUT } }
+        DriverOnboarding: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/onboarding, Method: POST } }
+
+  DriverStripeConnectWebhookFunction:
+    Type: AWS::Serverless::Function
+    Condition: StripeConnectEnabled
+    Properties:
+      Handler: src/projectors/stripe-connect-webhook.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ProviderTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverIdempotencyTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource:
+                - !Ref StripeSecretArn
+                - !Ref StripeConnectWebhookSecretArn
+      Events:
+        StripeConnectAccountUpdated:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DriverApi
+            Path: /stripe/webhooks/connect
+            Method: POST
+            Auth:
+              Authorizer: NONE
+
+  RealtimeProjectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/realtime.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref DriverEventOutboxTable }
+        - Statement:
+            - Effect: Allow
+              Action: appsync:GraphQL
+              Resource: !Sub '${AppSyncApiArn}/types/Mutation/fields/updateOrder'
+      Events:
+        EventStream:
+          Type: DynamoDB
+          Properties: { Stream: !GetAtt DriverEventOutboxTable.StreamArn, StartingPosition: LATEST, BatchSize: 10, BisectBatchOnFunctionError: true }
+
+  LocationProjectorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/location.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref DriverLocationOutboxTable }
+        - Statement:
+            - Effect: Allow
+              Action: appsync:GraphQL
+              Resource: !Sub '${AppSyncApiArn}/types/Mutation/fields/updateCar'
+      Events:
+        LocationStream:
+          Type: DynamoDB
+          Properties: { Stream: !GetAtt DriverLocationOutboxTable.StreamArn, StartingPosition: LATEST, BatchSize: 10, BisectBatchOnFunctionError: true, FunctionResponseTypes: [ReportBatchItemFailures] }
+
+  OrderPushDispatcherFunction:
+    Type: AWS::Serverless::Function
+    Condition: FcmPushEnabled
+    Properties:
+      Handler: src/projectors/order-push.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref DriverRuntimeTable }
+        - DynamoDBReadPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref ProviderTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref DriverSessionTable }
+        - DynamoDBReadPolicy: { TableName: !Ref DriverBalanceTable }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DescribeStream
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+                - dynamodb:ListStreams
+              Resource: !Ref OrderTableStreamArn
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref FcmServiceAccountSecretArn
+      Events:
+        CanonicalPendingOrders:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref OrderTableStreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+  PassengerCancellationStreamFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/passenger-cancellation.streamHandler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref OrderTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverLockTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverTripHistoryTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverIdempotencyTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverLocationOutboxTable }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}'
+                - !GetAtt DriverLockTable.Arn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DescribeStream
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+                - dynamodb:ListStreams
+              Resource: !Ref OrderTableStreamArn
+      Events:
+        CanonicalPassengerCancellations:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref OrderTableStreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 1
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+  PassengerCancellationSweepFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/passenger-cancellation.sweepHandler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref OrderTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverLockTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverTripHistoryTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverIdempotencyTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverLocationOutboxTable }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}'
+                - !GetAtt DriverLockTable.Arn
+      Events:
+        BoundedCancellationReview:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref PassengerCancellationSweepSchedule
+            Enabled: true
+
+  DriverFinancialProjectionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/financial.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref OrderTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceMovementTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt FinancialProjectionDiscardQueue.QueueName }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CarTableName}'
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DescribeStream
+                - dynamodb:GetRecords
+                - dynamodb:GetShardIterator
+                - dynamodb:ListStreams
+              Resource: !Ref OrderTableStreamArn
+      Events:
+        CanonicalCompletedOrders:
+          Type: DynamoDB
+          Properties:
+            Stream: !Ref OrderTableStreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 1
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            MaximumRecordAgeInSeconds: 3600
+            MaximumRetryAttempts: 3
+            DestinationConfig:
+              OnFailure:
+                Destination: !GetAtt FinancialProjectionDiscardQueue.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"status":{"S":["COMPLETED"]}}}}'
+
+  FinancialProjectionDiscardQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  DriverFinancialReconciliationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/projectors/financial-reconciliation.handler
+      Timeout: 300
+      EventInvokeConfig:
+        MaximumEventAgeInSeconds: 21600
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref OrderTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceMovementTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverRuntimeTable }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${OrderTableName}'
+                - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CarTableName}'
+      Events:
+        CapturedOrderReconciliation:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref FinancialReconciliationSchedule
+            Enabled: true
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: FinancialReconciliationScheduleDLQ
+            RetryPolicy:
+              MaximumEventAgeInSeconds: 86400
+              MaximumRetryAttempts: 12
+
+  DriverWeeklyPayoutFunction:
+    Type: AWS::Serverless::Function
+    Condition: StripeConnectEnabled
+    Properties:
+      Handler: src/projectors/weekly-payouts.handler
+      Timeout: 300
+      EventInvokeConfig:
+        MaximumEventAgeInSeconds: 21600
+        MaximumRetryAttempts: 2
+        DestinationConfig:
+          OnFailure:
+            Type: SQS
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref ProviderTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref PayoutTableName }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverBalanceMovementTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverAuditTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref DriverRuntimeTable }
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProviderTableName}'
+        - Statement:
+            - Effect: Allow
+              Action: secretsmanager:GetSecretValue
+              Resource: !Ref StripeSecretArn
+      Events:
+        WeeklyDriverPayouts:
+          Type: Schedule
+          Properties:
+            Schedule: !Ref WeeklyPayoutSchedule
+            Enabled: true
+            DeadLetterConfig:
+              Type: SQS
+              QueueLogicalId: WeeklyPayoutScheduleDLQ
+            RetryPolicy:
+              MaximumEventAgeInSeconds: 86400
+              MaximumRetryAttempts: 12
+
+  DriverLockTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: driverSub, AttributeType: S }]
+      KeySchema: [{ AttributeName: driverSub, KeyType: HASH }]
+  DriverRuntimeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: driverSub, AttributeType: S }]
+      KeySchema: [{ AttributeName: driverSub, KeyType: HASH }]
+  DriverAuditTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+  DriverIdempotencyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: scopeKey, AttributeType: S }]
+      KeySchema: [{ AttributeName: scopeKey, KeyType: HASH }]
+  DriverTripHistoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: driverSub, AttributeType: S }
+        - { AttributeName: orderCreatedAt, AttributeType: S }
+      KeySchema:
+        - { AttributeName: driverSub, KeyType: HASH }
+        - { AttributeName: orderCreatedAt, KeyType: RANGE }
+  DriverEventOutboxTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+  DriverLocationOutboxTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      StreamSpecification: { StreamViewType: NEW_IMAGE }
+      AttributeDefinitions: [{ AttributeName: id, AttributeType: S }]
+      KeySchema: [{ AttributeName: id, KeyType: HASH }]
+  DriverOfferDeclineTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+      AttributeDefinitions:
+        - { AttributeName: driverSub, AttributeType: S }
+        - { AttributeName: orderId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: driverSub, KeyType: HASH }
+        - { AttributeName: orderId, KeyType: RANGE }
+  DriverSessionTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: driverSub, AttributeType: S }]
+      KeySchema: [{ AttributeName: driverSub, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+  DriverProfileTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: driverSub, AttributeType: S }]
+      KeySchema: [{ AttributeName: driverSub, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+  DriverSOSAlertTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: alertId, AttributeType: S }]
+      KeySchema: [{ AttributeName: alertId, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+  DriverBalanceTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: providerUserId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: providerUserId, KeyType: HASH }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+  DriverBalanceMovementTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: S }
+        - { AttributeName: providerUserId, AttributeType: S }
+        - { AttributeName: occurredAtKey, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byProviderAndOccurredAt
+          KeySchema:
+            - { AttributeName: providerUserId, KeyType: HASH }
+            - { AttributeName: occurredAtKey, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+
+Outputs:
+  DriverApiUrl:
+    Value: !Sub 'https://${DriverApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
+  DriverIdentityPoolId:
+    Description: Authenticated-only Cognito Identity Pool dedicated to DriverApp
+    Value: !Ref DriverIdentityPool
+  DriverAuthenticatedRoleArn:
+    Description: Least-privilege IAM role assumed by authenticated DriverApp identities
+    Value: !GetAtt DriverAuthenticatedRole.Arn
+  DriverDocumentsBucketName:
+    Description: Existing S3 bucket used by DriverApp
+    Value: !Ref DriverDocumentsBucketName
+  DriverDocumentsBucketRegion:
+    Description: AWS region used by the DriverApp document bucket
+    Value: !Ref AWS::Region
+  StripeConnectConfigured:
+    Condition: StripeConnectEnabled
+    Description: Confirms that the deployed stack includes Connect onboarding and weekly transfers
+    Value: 'true'
+  StripeConnectWebhookUrl:
+    Condition: StripeConnectEnabled
+    Description: Connect event destination for account.updated only
+    Value: !Sub 'https://${DriverApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/stripe/webhooks/connect'
+  WeeklyPayoutFailureQueueUrl:
+    Condition: StripeConnectEnabled
+    Description: Automatically generated SQS destination for failed weekly payout invocations
+    Value: !Ref DriverWeeklyPayoutFunction.DestinationQueue
+  FinancialProjectionDiscardQueueUrl:
+    Description: SQS destination for stream records discarded after bounded financial retries
+    Value: !Ref FinancialProjectionDiscardQueue
+  FinancialReconciliationFailureQueueUrl:
+    Description: Automatically generated SQS destination for failed financial backfill invocations
+    Value: !Ref DriverFinancialReconciliationFunction.DestinationQueue

@@ -1,0 +1,12 @@
+node_modules/
+.aws-sam/
+coverage/
+config-report.json
+.tools/
+.npm-cache/
+.pkg-*/
+.admin-baseline/
+
+.verification/
+package-realtime-temp/
+verify-realtime/

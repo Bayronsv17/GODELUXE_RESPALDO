@@ -18,13 +18,16 @@ import { C } from '../theme/colors';
 
 interface Props {
     riderName?: string;
-    onSubmit: (score: number, comment: string) => void;
+    onSubmit: (score: number, comment: string) => Promise<void> | void;
 }
 
 export default function RatingScreen({ riderName, onSubmit }: Props) {
     const { t } = useTranslation();
     const [score, setScore] = useState(0);
     const [comment, setComment] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
+    const submittingRef = useRef(false);
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
     const { width, height } = useWindowDimensions();
@@ -41,6 +44,21 @@ export default function RatingScreen({ riderName, onSubmit }: Props) {
 
     const starLabel = ['', t('rating.veryBad', '¡Muy malo!'), t('rating.bad', 'Malo'), t('rating.regular', 'Regular'), t('rating.good', 'Bueno'), t('rating.excellent', '¡Excelente!')];
     const activeScore = score;
+
+    const handleSubmit = async () => {
+        if (score === 0 || submittingRef.current) return;
+        submittingRef.current = true;
+        setIsSubmitting(true);
+        setSaveFailed(false);
+        try {
+            await onSubmit(score, comment);
+        } catch {
+            setSaveFailed(true);
+        } finally {
+            submittingRef.current = false;
+            setIsSubmitting(false);
+        }
+    };
 
     return (
         <KeyboardAvoidingView
@@ -71,7 +89,7 @@ export default function RatingScreen({ riderName, onSubmit }: Props) {
                 {/* Stars */}
                 <View style={styles.starsRow}>
                     {[1, 2, 3, 4, 5].map(i => (
-                        <TouchableOpacity key={i} onPress={() => setScore(i)} activeOpacity={0.8}>
+                        <TouchableOpacity key={i} testID={`passenger-rating-star-${i}`} onPress={() => setScore(i)} disabled={isSubmitting} activeOpacity={0.8}>
                             <Icon
                                 name={i <= activeScore ? 'star' : 'star-outline'}
                                 size={starSize}
@@ -87,24 +105,33 @@ export default function RatingScreen({ riderName, onSubmit }: Props) {
 
                 {/* Comment */}
                 <TextInput
+                    testID="passenger-rating-comment"
                     style={styles.commentInput}
                     placeholder={t('rating.commentPlaceholder', 'Comentario opcional...')}
                     placeholderTextColor="#8E8E93"
                     value={comment}
+                    editable={!isSubmitting}
                     onChangeText={setComment}
                     multiline
                     maxLength={200}
                 />
 
                 {/* Actions */}
+                {saveFailed && (
+                    <Text style={styles.saveError} accessibilityRole="alert">
+                        {t('rating.retrySaveMessage', 'No se guardó la calificación. Tus respuestas siguen aquí; vuelve a enviarla.')}
+                    </Text>
+                )}
                 <TouchableOpacity
-                    style={[styles.btnPrimary, score === 0 && styles.btnDisabled]}
-                    onPress={() => onSubmit(score, comment)}
-                    disabled={score === 0}
+                    testID="passenger-rating-submit"
+                    style={[styles.btnPrimary, (score === 0 || isSubmitting) && styles.btnDisabled]}
+                    onPress={handleSubmit}
+                    disabled={score === 0 || isSubmitting}
+                    accessibilityState={{ disabled: score === 0 || isSubmitting, busy: isSubmitting }}
                     activeOpacity={0.85}
                 >
                     <Icon name="send-outline" size={16} color="#FFFFFF" />
-                    <Text style={styles.btnPrimaryText}>{t('rating.sendRating', 'Enviar calificación')}</Text>
+                    <Text style={styles.btnPrimaryText}>{isSubmitting ? t('rating.saving', 'Guardando…') : t('rating.sendRating', 'Enviar calificación')}</Text>
                 </TouchableOpacity>
 
             </Animated.View>
@@ -205,5 +232,11 @@ const styles = StyleSheet.create({
     },
     btnDisabled: {
         backgroundColor: '#8E8E93',
+    },
+    saveError: {
+        color: '#B91C1C',
+        fontSize: 14,
+        textAlign: 'center',
+        marginBottom: 16,
     },
 });

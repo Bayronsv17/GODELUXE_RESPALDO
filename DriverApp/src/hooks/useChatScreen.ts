@@ -53,7 +53,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
                     setMessages(orderId, items);
                     markLoaded(orderId);
                 }
-            } catch (error: unknown) {
+            } catch {
                 if (__DEV__) {
                     void 0;
                 }
@@ -79,10 +79,9 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
             onMessage: (msg: ChatMessage, isDriverMsg: boolean) => {
                 if (isMounted.current) {
                     addMessage(orderId, msg, isDriverMsg);
-                    setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
                 }
             },
-            onError: (err: any) => {
+            onError: () => {
                 if (__DEV__) {
                     void 0;
                 }
@@ -122,7 +121,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
 
         setInputText('');
         addMessage(orderId, optimisticMsg, true);
-        setTimeout(() => flatListRef.current?.scrollToOffset({ offset: 0, animated: true }), 100);
+        setIsSending(true);
 
         try {
             await enqueueDriverMessage({
@@ -131,10 +130,12 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
                 text,
                 messageId: optimisticId,
             });
-        } catch (error: unknown) {
+        } catch {
             if (__DEV__) {
                 void 0;
             }
+        } finally {
+            if (isMounted.current) setIsSending(false);
         }
     }, [inputText, isSending, orderId, driver.userId, addMessage]);
 
@@ -142,7 +143,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
         if (msg.status !== 'FAILED') return;
         try {
             await retryFailedMessage(orderId, msg.id, driver.userId, msg.plainText);
-        } catch (error: unknown) {
+        } catch {
             if (__DEV__) {
                 void 0;
             }

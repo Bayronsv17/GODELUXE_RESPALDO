@@ -1,7 +1,7 @@
 ﻿import React, { useRef, useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Animated, PanResponder, Easing, useWindowDimensions, AccessibilityInfo, LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useOrderStore } from '../../store/useOrderStore';
+import { HomeWalletSummary } from './HomeWalletSummary';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useChatStore } from '../../store/useChatStore';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +14,7 @@ interface Props {
   onOpenSupportChat?: () => void;
   onTriggerSOS?: () => void;
   currentArea?: string;
+  hasDiscoveryError?: boolean;
 }
 
 
@@ -37,7 +38,8 @@ const SearchPulse: React.FC<{ reduceMotion: boolean }> = ({ reduceMotion }) => {
         toValue: 1,
         duration: 1400,
         easing: Easing.inOut(Easing.ease),
-        useNativeDriver: true,
+        useNativeDriver: false,
+        isInteraction: false,
       }),
     );
     loop.start();
@@ -65,11 +67,10 @@ const SearchPulse: React.FC<{ reduceMotion: boolean }> = ({ reduceMotion }) => {
   );
 };
 
-export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS, currentArea }) => {
+export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS, currentArea, hasDiscoveryError = false }) => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
-  const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const authUser = useAuthStore(state => state.authUser);
   const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
   const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
@@ -250,10 +251,14 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             <View style={styles.compactStatusText}>
               <Text style={styles.onlineStatusLabel}>{t('online.onlineStatus', 'ONLINE')}</Text>
               <Text style={styles.compactSearchLabel} numberOfLines={1}>
-                {t('online.searchingCompact', 'Searching for trips')}
+                {hasDiscoveryError
+                  ? t('online.searchUnavailableCompact', 'Retrying trip requests')
+                  : t('online.searchingCompact', 'Searching for trips')}
               </Text>
             </View>
-            <SearchPulse reduceMotion={reduceMotion} />
+            {hasDiscoveryError
+              ? <AppIcon name="sync-problem" size={22} color="#D4AF37" />
+              : <SearchPulse reduceMotion={reduceMotion} />}
             <AppIcon
               name={collapsed ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
               size={24}
@@ -280,12 +285,16 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
           <View style={styles.searchStatusBody}>
             <View style={styles.searchTitleRow}>
               <Text style={styles.searchTitle} numberOfLines={2}>
-                {t('online.searchingNextTrip', 'Searching for your next trip')}
+                {hasDiscoveryError
+                  ? t('online.searchUnavailable', 'Unable to load trip requests')
+                  : t('online.searchingNextTrip', 'Searching for your next trip')}
               </Text>
-              <SearchPulse reduceMotion={reduceMotion} />
+              {!hasDiscoveryError && <SearchPulse reduceMotion={reduceMotion} />}
             </View>
-            <Text style={styles.searchDescription}>
-              {t('online.notifyNextTrip', 'We will notify you when a request arrives.')}
+            <Text style={styles.searchDescription} accessibilityLiveRegion="polite">
+              {hasDiscoveryError
+                ? t('online.searchRetrying', 'We will retry automatically. Requests cannot be received until the connection recovers.')
+                : t('online.notifyNextTrip', 'We will notify you when a request arrives.')}
             </Text>
             {!!currentArea?.trim() && (
               <View style={styles.areaRow} testID="online-current-area">
@@ -311,22 +320,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
           pointerEvents={collapsed ? 'none' : 'auto'}
         >
           {/* Strip de estadísticas unificado */}
-          <View style={styles.statStrip}>
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>${totalEarnings.toFixed(2)}</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.earnings', 'GANANCIAS')}</Text>
-            </View>
-            <View style={styles.statStripDivider} />
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalTrips}</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.trips', 'VIAJES')}</Text>
-            </View>
-            <View style={styles.statStripDivider} />
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalHours}h</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.onShift', 'EN TURNO')}</Text>
-            </View>
-          </View>
+          <HomeWalletSummary />
 
           <TouchableOpacity
             testID="end-shift-button"

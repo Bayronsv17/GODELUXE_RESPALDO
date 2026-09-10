@@ -11,7 +11,7 @@ import {
   AccessibilityInfo,
   LayoutChangeEvent,
 } from 'react-native';
-import { useOrderStore } from '../../store/useOrderStore';
+import { HomeWalletSummary } from './HomeWalletSummary';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { AppIcon } from '../ui/AppIcon';
@@ -29,7 +29,6 @@ const COLLAPSED_VISIBLE_HEIGHT = 88;
 
 export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpenMenu, loading }) => {
   const { t } = useTranslation();
-  const { totalEarnings, totalTrips, totalHours } = useOrderStore();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
   const fallbackCollapsedOffset = Math.min(190, Math.max(132, Math.round(height * 0.26)));
@@ -198,22 +197,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
         {/* ── Contenido colapsable (Estadísticas y Botón) ── */}
         <View style={styles.content}>
           {/* Strip de estadísticas unificado */}
-          <View style={styles.statStrip}>
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>${totalEarnings.toFixed(2)}</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.earnings', 'GANANCIAS')}</Text>
-            </View>
-            <View style={styles.statStripDivider} />
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalTrips}</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.trips', 'VIAJES')}</Text>
-            </View>
-            <View style={styles.statStripDivider} />
-            <View style={styles.statStripItem}>
-              <Text style={styles.statStripValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{totalHours}h</Text>
-              <Text style={styles.statStripLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>{t('online.onShift', 'EN TURNO')}</Text>
-            </View>
-          </View>
+          <HomeWalletSummary />
 
           {/* Botón Principal de Conexión */}
           <TouchableOpacity

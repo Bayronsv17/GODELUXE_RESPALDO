@@ -29,18 +29,13 @@
  */
 
 import CryptoJS from 'crypto-js';
+import { CHAT_CRYPTO_SALT } from '../config/env';
 
 /**
- * A constant salt mixed into the key derivation.
- * Obfuscated using character codes to prevent static extraction (reverse engineering) from the APK bundle.
+ * Shared, validated protocol salt. It is not treated as a secret; both apps
+ * must use the exact same configured value to read the same trip messages.
  */
-const getSalt = (): string => {
-    return [
-        String.fromCharCode(71, 79, 68, 69, 76, 85, 88),      // "GODELUX"
-        String.fromCharCode(95, 83, 69, 67, 85, 82, 69),      // "_SECURE"
-        String.fromCharCode(95, 67, 72, 65, 84, 95, 118, 49)  // "_CHAT_v1"
-    ].join('');
-};
+const getSalt = (): string => CHAT_CRYPTO_SALT;
 
 /**
  * Derives a deterministic 256-bit AES key from the orderId.
@@ -48,6 +43,24 @@ const getSalt = (): string => {
  */
 export const deriveKey = (orderId: string): string => {
     return CryptoJS.SHA256(getSalt() + orderId).toString();
+};
+
+const isHexIv = (value: string): boolean => /^[0-9a-fA-F]{32}$/.test(value);
+
+const decryptWithIv = (
+    ciphertext: string,
+    iv: CryptoJS.lib.WordArray,
+    key: string,
+): string => {
+    const cipherParams = CryptoJS.lib.CipherParams.create({
+        ciphertext: CryptoJS.enc.Base64.parse(ciphertext),
+    });
+    const decrypted = CryptoJS.AES.decrypt(cipherParams, CryptoJS.enc.Hex.parse(key), {
+        iv,
+        mode: CryptoJS.mode.CBC,
+        padding: CryptoJS.pad.Pkcs7,
+    });
+    return decrypted.toString(CryptoJS.enc.Utf8);
 };
 
 /**
@@ -76,21 +89,23 @@ export const encryptMessage = (
  */
 export const decryptMessage = (
     ciphertext: string,
-    ivBase64: string,
+    serializedIv: string,
     key: string,
 ): string => {
     try {
-        const iv = CryptoJS.enc.Base64.parse(ivBase64);
-        const cipherParams = CryptoJS.lib.CipherParams.create({
-            ciphertext: CryptoJS.enc.Base64.parse(ciphertext),
-        });
-        const decrypted = CryptoJS.AES.decrypt(cipherParams, CryptoJS.enc.Hex.parse(key), {
-            iv,
-            mode: CryptoJS.mode.CBC,
-            padding: CryptoJS.pad.Pkcs7,
-        });
-        return decrypted.toString(CryptoJS.enc.Utf8);
+        const candidates = isHexIv(serializedIv)
+            ? [CryptoJS.enc.Hex.parse(serializedIv)]
+            : [CryptoJS.enc.Base64.parse(serializedIv), CryptoJS.enc.Hex.parse(serializedIv)];
+
+        for (const iv of candidates) {
+            const text = decryptWithIv(ciphertext, iv, key);
+            if (text && text.trim()) {
+                return text;
+            }
+        }
+
+        return '[mensaje no disponible]';
     } catch {
-        return '[mensaje inaccesible]';
+        return '[mensaje no disponible]';
     }
 };

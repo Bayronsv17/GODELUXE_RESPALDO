@@ -56,6 +56,7 @@ import {
   initializePushNotificationsDetailed,
   ORDERS_CHANNEL_ID,
   parseOrderPushEvent,
+  storePendingOrderPush,
   registerNotificationOpenedHandler,
   registerOrderPushListener,
   setPushDriverService,
@@ -184,7 +185,7 @@ describe('verified order push lifecycle', () => {
   });
 
   it('does not display the regression order when it is already completed', async () => {
-    mockGetOrder.mockResolvedValue({
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(),
       id: 'ea82ed11-ab9e-4828-bd41-31130a9cb8b8',
       type: 'Go Deluxe',
       status: 'COMPLETED',
@@ -199,7 +200,7 @@ describe('verified order push lifecycle', () => {
   });
 
   it('displays a local notification only after exact-order validation', async () => {
-    mockGetOrder.mockResolvedValue({
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(),
       id: 'order-1',
       type: 'Go Deluxe',
       status: 'PENDING',
@@ -215,7 +216,7 @@ describe('verified order push lifecycle', () => {
   });
 
   it('publishes the request silently while in foreground', async () => {
-    mockGetOrder.mockResolvedValue({
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(),
       id: 'order-1',
       type: 'Go Deluxe',
       status: 'PENDING',
@@ -236,7 +237,7 @@ describe('verified order push lifecycle', () => {
 
   it('does not display a push for a service incompatible with the driver', async () => {
     await setPushDriverService('Go Taxi');
-    mockGetOrder.mockResolvedValue({
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(),
       id: 'order-1',
       type: 'Go Deluxe',
       status: 'PENDING',
@@ -252,7 +253,7 @@ describe('verified order push lifecycle', () => {
       ordersQueue: [],
       declinedOrderTimestamps: { 'order-1': Date.now() },
     });
-    mockGetOrder.mockResolvedValue({
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(),
       id: 'order-1',
       type: 'Go Deluxe',
       status: 'PENDING',
@@ -267,7 +268,7 @@ describe('verified order push lifecycle', () => {
   });
 
   it('deduplicates repeated stream deliveries for the same order event', async () => {
-    mockGetOrder.mockResolvedValue({ id: 'order-1', type: 'Go Deluxe', status: 'PENDING', carId: null });
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(), id: 'order-1', type: 'Go Deluxe', status: 'PENDING', carId: null });
     const message = buildMessage();
 
     await expect(handleRemoteOrderPush(message, 'background')).resolves.toBe('displayed');
@@ -278,7 +279,7 @@ describe('verified order push lifecycle', () => {
   });
 
   it('allows a verified reoffer for the same order when offerId changes', async () => {
-    mockGetOrder.mockResolvedValue({ id: 'order-1', type: 'Go Deluxe', status: 'PENDING', carId: null });
+    mockGetOrder.mockResolvedValue({ createdAt: new Date().toISOString(), id: 'order-1', type: 'Go Deluxe', status: 'PENDING', carId: null });
 
     await expect(handleRemoteOrderPush(buildMessage(), 'background')).resolves.toBe('displayed');
     await expect(handleRemoteOrderPush(buildMessage({
@@ -322,5 +323,20 @@ describe('verified order push lifecycle', () => {
 
     unregisterListener();
     cleanup();
+  });
+
+  it('rechecks expiry when consuming a push saved before the app closed', async () => {
+    const data = buildMessage({ createdAt: new Date(Date.now() - 120_000).toISOString(), expiresAt: new Date(Date.now() - 60_000).toISOString() }).data;
+    const event = parseOrderPushEvent(data, 'quit')!;
+    await storePendingOrderPush({ ...event, expired: false });
+    await expect(consumePendingOrderPush()).resolves.toBeNull();
+    await expect(consumePendingOrderPush()).resolves.toBeNull();
+  });
+
+  it('rejects a newly delivered push for an old server order', async () => {
+    mockGetOrder.mockResolvedValueOnce({ id: 'order-1', type: 'Go Deluxe', status: 'PENDING', carId: null,
+      createdAt: new Date(Date.now() - 3_600_000).toISOString(), updatedAt: new Date().toISOString() });
+    await expect(handleRemoteOrderPush(buildMessage(), 'background')).resolves.toBe('cancelled');
+    expect(mockDisplayNotification).not.toHaveBeenCalled();
   });
 });

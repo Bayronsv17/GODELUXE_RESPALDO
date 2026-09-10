@@ -1,0 +1,448 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createStripeConnectAdapter } from '../src/adapters/stripe-connect.js';
+
+const config = {
+  region: 'us-east-1',
+  stripe: {
+    secretArn: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+    onboardingReturnOrigins: ['https://driver.example'],
+    expectedLivemode: false,
+  },
+};
+
+test('creates and verifies a setup-only backup card session without charging it', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_backup' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith('/v1/customers')) return { ok: true, async json() { return { id: 'cus_driver' }; } };
+      if (url.endsWith('/v1/checkout/sessions')) return { ok: true, async json() { return { id: 'cs_test_backup', url: 'https://checkout.stripe.test/setup', expires_at: 1_800_000_000 }; } };
+      return { ok: true, async json() { return {
+        id: 'cs_test_backup', mode: 'setup', status: 'complete', customer: 'cus_driver', client_reference_id: 'driver-1',
+        metadata: { driver_sub: 'driver-1' },
+        setup_intent: {
+          id: 'seti_backup', object: 'setup_intent', status: 'succeeded', customer: 'cus_driver', metadata: { driver_sub: 'driver-1' },
+          payment_method: { id: 'pm_backup', object: 'payment_method', type: 'card', customer: 'cus_driver', card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 } },
+        },
+      }; } };
+    },
+  });
+  const customer = await adapter.createBackupCustomer({ driverSub: 'driver-1', email: 'driver@example.com', idempotencyKey: 'customer-1' });
+  const session = await adapter.createBackupSetupSession({
+    driverSub: 'driver-1', customerId: customer.customerId,
+    successUrl: 'https://driver.example/driver/wallet/backup-redirect?status=success&session_id={CHECKOUT_SESSION_ID}',
+    cancelUrl: 'https://driver.example/driver/wallet/backup-redirect?status=cancel', idempotencyKey: 'setup-1',
+  });
+  const evidence = await adapter.confirmBackupSetupSession({ driverSub: 'driver-1', customerId: customer.customerId, sessionId: session.sessionId });
+
+  const setupBody = requests[1].options.body;
+  assert.match(setupBody, /mode=setup/);
+  assert.match(setupBody, /payment_method_types%5B0%5D=card/);
+  assert.doesNotMatch(setupBody, /payment_intent|amount=/);
+  assert.equal(requests.some(request => request.url.includes('/payment_intents')), false);
+  assert.deepEqual(evidence, {
+    sessionId: 'cs_test_backup', setupIntentId: 'seti_backup', customerId: 'cus_driver', paymentMethodId: 'pm_backup',
+    brand: 'visa', last4: '4242', expMonth: 12, expYear: 2030,
+  });
+});
+
+test('creates a native PaymentSheet SetupIntent without persisting or exposing card data', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_native' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        object: 'setup_intent',
+        id: 'seti_test_native',
+        client_secret: 'seti_test_native_secret_abc123',
+        customer: 'cus_driver',
+        livemode: false,
+        status: 'requires_payment_method',
+        usage: 'off_session',
+        payment_method_types: ['card'],
+        metadata: { driver_sub: 'driver-1', purpose: 'driver_debt_backup' },
+      }; } };
+    },
+  });
+
+  const result = await adapter.createBackupSetupIntent({
+    driverSub: 'driver-1', customerId: 'cus_driver', idempotencyKey: 'native-setup-1',
+  });
+  assert.deepEqual(result, {
+    setupIntentId: 'seti_test_native',
+    clientSecret: 'seti_test_native_secret_abc123',
+    customerId: 'cus_driver',
+  });
+  assert.equal(request.url, 'https://api.stripe.com/v1/setup_intents');
+  assert.equal(request.options.headers['idempotency-key'], 'native-setup-1');
+  assert.match(request.options.body, /customer=cus_driver/);
+  assert.match(request.options.body, /usage=off_session/);
+  assert.match(request.options.body, /payment_method_types%5B0%5D=card/);
+  assert.equal(String(request.options.body).includes('client_secret'), false);
+  assert.equal(String(request.options.body).includes('pm_'), false);
+});
+
+test('confirms only an identity-bound succeeded native SetupIntent', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_native_confirm' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        object: 'setup_intent', id: 'seti_test_native', status: 'succeeded',
+        customer: 'cus_driver', livemode: false, usage: 'off_session',
+        metadata: { driver_sub: 'driver-1', purpose: 'driver_debt_backup' },
+        payment_method: {
+          object: 'payment_method', id: 'pm_test_native', type: 'card', customer: 'cus_driver', livemode: false,
+          card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 },
+        },
+      }; } };
+    },
+  });
+  const result = await adapter.confirmBackupSetupIntent({
+    driverSub: 'driver-1', customerId: 'cus_driver', setupIntentId: 'seti_test_native',
+  });
+  assert.deepEqual(result, {
+    setupIntentId: 'seti_test_native', customerId: 'cus_driver', paymentMethodId: 'pm_test_native',
+    brand: 'visa', last4: '4242', expMonth: 12, expYear: 2030,
+  });
+  assert.match(request.url, /\/v1\/setup_intents\/seti_test_native\?/);
+  assert.match(request.url, /expand%5B0%5D=payment_method/);
+});
+
+test('rejects a native SetupIntent with another driver metadata binding', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_native_reject' }; } },
+    fetchImpl: async () => ({ ok: true, async json() { return {
+      object: 'setup_intent', id: 'seti_test_native', status: 'succeeded', customer: 'cus_driver',
+      livemode: false, usage: 'off_session', metadata: { driver_sub: 'other-driver', purpose: 'driver_debt_backup' },
+      payment_method: { object: 'payment_method', id: 'pm_test_native', type: 'card', customer: 'cus_driver', livemode: false, card: { brand: 'visa', last4: '4242' } },
+    }; } }),
+  });
+  await assert.rejects(
+    adapter.confirmBackupSetupIntent({ driverSub: 'driver-1', customerId: 'cus_driver', setupIntentId: 'seti_test_native' }),
+    error => error.code === 'STRIPE_BACKUP_CONFIRM_FAILED',
+  );
+});
+
+test('Stripe Accounts v2 onboarding stays backend-only and normalizes expiry to ISO', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsSdk: { GetSecretValueCommand: class { constructor(input) { this.input = input; } } },
+    secretsClient: { async send() { return { SecretString: JSON.stringify({ STRIPE_SECRET_KEY: 'sk_test_value' }) }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, async json() { return {
+        object: 'v2.core.account_link', account: 'acct_test', url: 'https://connect.stripe.test/link', expires_at: '2027-01-15T08:00:00.000Z',
+      }; } };
+    },
+  });
+  const result = await adapter.createOnboardingLink({
+    accountId: 'acct_test',
+    returnUrl: 'https://driver.example/driver/wallet/redirect?status=success',
+    refreshUrl: 'https://driver.example/driver/wallet/redirect?status=refresh',
+    idempotencyKey: 'driver:key',
+  });
+  assert.equal(result.expiresAt, '2027-01-15T08:00:00.000Z');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://api.stripe.com/v2/core/account_links');
+  assert.equal(requests[0].options.headers['idempotency-key'], 'driver:key');
+  assert.equal(requests[0].options.headers['stripe-version'], '2026-07-29.dahlia');
+  assert.equal(requests[0].options.headers['content-type'], 'application/json');
+  const onboardingBody = JSON.parse(requests[0].options.body);
+  assert.deepEqual(onboardingBody.use_case.account_onboarding.configurations, ['recipient']);
+  assert.equal(onboardingBody.use_case.account_onboarding.collection_options.fields, 'eventually_due');
+  assert.equal(onboardingBody.use_case.account_onboarding.return_url, 'https://driver.example/driver/wallet/redirect?status=success');
+  assert.equal(String(requests[0].options.body).includes('sk_test_value'), false);
+});
+
+test('Stripe onboarding rejects origins outside the configured callback host', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsSdk: { GetSecretValueCommand: class { constructor(input) { this.input = input; } } },
+    secretsClient: { async send() { throw new Error('should not load secret'); } },
+    fetchImpl: async () => { throw new Error('should not fetch'); },
+  });
+  await assert.rejects(adapter.createOnboardingLink({
+    accountId: 'acct_test',
+    returnUrl: 'https://evil.example/return',
+    refreshUrl: 'https://driver.example/refresh',
+    idempotencyKey: 'driver:key',
+  }), error => error.code === 'ONBOARDING_REDIRECT_NOT_ALLOWED');
+});
+
+test('creates one Accounts v2 recipient through a backend-only idempotent request', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_value' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, async json() { return {
+        id: 'acct_created', object: 'v2.core.account', livemode: false,
+        applied_configurations: ['recipient'], metadata: { driver_sub: 'driver-sub' },
+      }; } };
+    },
+  });
+  const result = await adapter.createAccount({
+    driverSub: 'driver-sub', email: 'driver@example.test', idempotencyKey: 'connect-account-v2:driver-sub',
+  });
+  assert.deepEqual(result, { accountId: 'acct_created' });
+  assert.equal(requests[0].url, 'https://api.stripe.com/v2/core/accounts');
+  assert.equal(requests[0].options.headers['idempotency-key'], 'connect-account-v2:driver-sub');
+  assert.equal(requests[0].options.headers['stripe-version'], '2026-07-29.dahlia');
+  assert.equal(requests[0].options.headers['content-type'], 'application/json');
+  const accountBody = JSON.parse(requests[0].options.body);
+  assert.equal(accountBody.contact_email, 'driver@example.test');
+  assert.equal(accountBody.dashboard, 'express');
+  assert.equal(accountBody.identity.country, 'mx');
+  assert.equal(accountBody.identity.entity_type, 'individual');
+  assert.equal(accountBody.defaults.responsibilities.fees_collector, 'application');
+  assert.equal(accountBody.defaults.responsibilities.losses_collector, 'application');
+  assert.equal(accountBody.configuration.recipient.capabilities.stripe_balance.stripe_transfers.requested, true);
+  assert.deepEqual(accountBody.include, ['configuration.recipient', 'identity', 'requirements', 'defaults']);
+  assert.equal(accountBody.metadata.driver_sub, 'driver-sub');
+  assert.equal(requests[0].options.body.includes('sk_test_value'), false);
+});
+
+test('creates a least-privilege embedded AccountSession without disabling Stripe authentication', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_session' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        object: 'account_session', account: 'acct_driver', client_secret: 'ek_test_ephemeral',
+        expires_at: 2_000_000_000, livemode: false,
+        components: {
+          account_onboarding: {
+            enabled: true,
+            features: { disable_stripe_user_authentication: false },
+          },
+        },
+      }; } };
+    },
+  });
+  const result = await adapter.createAccountSession({ accountId: 'acct_driver' });
+  assert.equal(result.accountId, 'acct_driver');
+  assert.equal(result.clientSecret, 'ek_test_ephemeral');
+  assert.equal(result.expiresAt, new Date(2_000_000_000 * 1000).toISOString());
+  assert.equal(request.url, 'https://api.stripe.com/v1/account_sessions');
+  assert.equal(request.options.headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.match(request.options.body, /account=acct_driver/);
+  assert.match(request.options.body, /components%5Baccount_onboarding%5D%5Benabled%5D=true/);
+  assert.equal(String(request.options.body).includes('client_secret'), false);
+});
+
+test('rejects an AccountSession that enables extra components or disables Stripe authentication', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_session' }; } },
+    fetchImpl: async () => ({ ok: true, async json() { return {
+      object: 'account_session', account: 'acct_driver', client_secret: 'ek_test_ephemeral',
+      expires_at: 2_000_000_000, livemode: false,
+      components: {
+        account_onboarding: { enabled: true, features: { disable_stripe_user_authentication: true } },
+        payouts: { enabled: true },
+      },
+    }; } }),
+  });
+  await assert.rejects(
+    adapter.createAccountSession({ accountId: 'acct_driver' }),
+    error => error.code === 'STRIPE_CONNECT_SESSION_FAILED',
+  );
+});
+
+test('refreshes Accounts v2 recipient capabilities, requirements, and bank summary', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_account' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      assert.equal(options.headers.authorization, 'Bearer sk_test_account');
+      if (url.includes('/v2/core/accounts/')) return { ok: true, async json() { return {
+        id: 'acct_driver', object: 'v2.core.account', livemode: false,
+        applied_configurations: ['recipient'],
+        configuration: { recipient: { capabilities: { stripe_balance: {
+          stripe_transfers: { status: 'active', status_details: [] },
+          payouts: { status: 'restricted', status_details: [{ code: 'requirements_past_due', resolution: 'provide_info' }] },
+        } } } },
+        requirements: { entries: [
+          { id: 'req_document', description: 'individual.verification.document', impact: { restricts_capabilities: { deadline: { at: '2027-01-16T08:00:00.000Z' } } } },
+          { id: 'req_address', description: 'individual.address.city' },
+        ] },
+      }; } };
+      return { ok: true, async json() { return {
+        object: 'list', data: [{ object: 'bank_account', last4: '6789', bank_name: 'Banco Sandbox' }], has_more: false,
+      }; } };
+    },
+  });
+
+  assert.deepEqual(await adapter.getAccount('acct_driver'), {
+    accountId: 'acct_driver', status: 'RESTRICTED', chargesEnabled: false, payoutsEnabled: false,
+    detailsSubmitted: false,
+    requirements: ['individual.verification.document', 'individual.address.city'],
+    disabledReason: 'requirements_past_due',
+    currentDeadline: '2027-01-16T08:00:00.000Z',
+    bankLast4: '6789', bankName: 'Banco Sandbox',
+  });
+  assert.match(requests[0].url, /\/v2\/core\/accounts\/acct_driver\?/);
+  assert.match(requests[0].url, /include%5B0%5D=configuration.recipient/);
+  assert.equal(requests[0].options.headers['stripe-version'], '2026-07-29.dahlia');
+  assert.equal(requests[1].url, 'https://api.stripe.com/v1/accounts/acct_driver/external_accounts?object=bank_account&limit=10');
+});
+
+test('keeps weekly platform transfers compatible with Stripe-managed Accounts v2 bank arrival', async () => {
+  let contacted = false;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_schedule' }; } },
+    fetchImpl: async () => { contacted = true; throw new Error('must not contact Stripe'); },
+  });
+  assert.deepEqual(await adapter.ensureAutomaticPayouts('acct_driver'), {
+    accountId: 'acct_driver', interval: 'stripe_managed',
+  });
+  assert.equal(contacted, false);
+});
+
+test('lists actual connected-account bank payouts with a Stripe cursor', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_payouts' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        data: [
+          { id: 'po_paid', amount: 8800, currency: 'mxn', status: 'paid', created: 1_800_000_000, arrival_date: 1_800_086_400 },
+          { id: 'po_usd', amount: 5000, currency: 'usd', status: 'paid', created: 1_800_050_000 },
+          { id: 'po_failed', amount: 7000, currency: 'mxn', status: 'failed', created: 1_800_100_000, failure_code: 'account_closed' },
+        ],
+        has_more: true,
+      }; } };
+    },
+  });
+
+  const result = await adapter.listPayouts({ accountId: 'acct_driver', limit: 2, nextToken: 'po_before' });
+  assert.equal(request.options.headers['stripe-account'], 'acct_driver');
+  assert.match(request.url, /limit=2/);
+  assert.match(request.url, /starting_after=po_before/);
+  assert.equal(result.nextToken, 'po_failed');
+  assert.equal(result.items.length, 2);
+  assert.equal(result.items[0].status, 'PAID');
+  assert.equal(result.items[0].paidAt, null);
+  assert.equal(result.items[0].estimatedArrivalAt, new Date(1_800_086_400 * 1000).toISOString());
+  assert.equal(result.items[1].failureReason, 'account_closed');
+});
+
+test('creates an idempotent transfer without exposing the backend secret in its body', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_transfer' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        id: 'tr_weekly', destination: 'acct_driver', amount: 8800, currency: 'mxn',
+        transfer_group: 'payout-1', reversed: false, amount_reversed: 0,
+      }; } };
+    },
+  });
+
+  const result = await adapter.createTransfer({
+    accountId: 'acct_driver', amountCents: 8800, currency: 'MXN', idempotencyKey: 'weekly:driver:2026-09-07',
+    transferGroup: 'payout-1', metadata: { providerUserId: 'driver-1', payoutId: 'weekly-driver-1-2026-09-07' },
+  });
+  assert.deepEqual(result, { transferId: 'tr_weekly', accountId: 'acct_driver', amountCents: 8800, currency: 'MXN', reconciled: false });
+  assert.equal(request.url, 'https://api.stripe.com/v1/transfers');
+  assert.equal(request.options.headers['idempotency-key'], 'weekly:driver:2026-09-07');
+  assert.match(request.options.body, /destination=acct_driver/);
+  assert.match(request.options.body, /transfer_group=payout-1/);
+  assert.equal(request.options.body.includes('sk_test_transfer'), false);
+});
+
+test('reconciles a transfer by its unique group before any retry can create money movement', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_reconcile' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return { data: [{
+        id: 'tr_existing', destination: 'acct_driver', amount: 8800, currency: 'mxn',
+        transfer_group: 'WEEKLY#2026-09-07#driver-1', reversed: false, amount_reversed: 0,
+      }], has_more: false }; } };
+    },
+  });
+  assert.deepEqual(await adapter.findTransfer({
+    accountId: 'acct_driver', amountCents: 8800, currency: 'MXN', transferGroup: 'WEEKLY#2026-09-07#driver-1',
+  }), {
+    transferId: 'tr_existing', accountId: 'acct_driver', amountCents: 8800, currency: 'MXN', reconciled: true,
+  });
+  assert.match(request.url, /destination=acct_driver/);
+  assert.match(request.url, /transfer_group=WEEKLY%232026-09-07%23driver-1/);
+  assert.equal(request.options.method, 'GET');
+});
+
+test('never treats a reversed Stripe transfer as a successful payout retry', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_reversed' }; } },
+    fetchImpl: async () => ({ ok: true, async json() { return { data: [{
+      id: 'tr_reversed', destination: 'acct_driver', amount: 8800, currency: 'mxn',
+      transfer_group: 'payout-1', reversed: true, amount_reversed: 8800,
+    }], has_more: false }; } }),
+  });
+  await assert.rejects(
+    adapter.findTransfer({ accountId: 'acct_driver', amountCents: 8800, currency: 'MXN', transferGroup: 'payout-1' }),
+    error => error.code === 'STRIPE_TRANSFER_REVERSED',
+  );
+});
+
+test('reads only the requested currency from the connected Stripe balance', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_balance' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        available: [{ amount: 5000, currency: 'mxn' }, { amount: 100, currency: 'usd' }],
+        pending: [{ amount: 3800, currency: 'mxn' }],
+      }; } };
+    },
+  });
+  assert.deepEqual(await adapter.getBalance('acct_driver', 'MXN'), {
+    availableCents: 5000, pendingCents: 3800, currency: 'MXN',
+  });
+  assert.equal(request.url, 'https://api.stripe.com/v1/balance');
+  assert.equal(request.options.headers['stripe-account'], 'acct_driver');
+});
+
+test('keeps the cached Stripe secret scoped to one adapter instance', async () => {
+  const used = [];
+  const makeAdapter = secret => createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: secret }; } },
+    fetchImpl: async (url, options) => {
+      used.push(options.headers.authorization);
+      if (url.includes('/v2/core/accounts/')) return { ok: true, async json() { return {
+        id: 'acct_driver', object: 'v2.core.account', livemode: false, applied_configurations: ['recipient'],
+        configuration: { recipient: { capabilities: { stripe_balance: {
+          stripe_transfers: { status: 'pending', status_details: [] }, payouts: { status: 'pending', status_details: [] },
+        } } } }, requirements: { entries: [] },
+      }; } };
+      return { ok: true, async json() { return { data: [], has_more: false }; } };
+    },
+  });
+  await makeAdapter('sk_test_first').getAccount('acct_driver');
+  await makeAdapter('sk_test_second').getAccount('acct_driver');
+  assert.deepEqual(used, ['Bearer sk_test_first', 'Bearer sk_test_first', 'Bearer sk_test_second', 'Bearer sk_test_second']);
+});
+
+test('fails before contacting Stripe when the secret mode conflicts with the stack', async () => {
+  let contacted = false;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_live_wrong_environment' }; } },
+    fetchImpl: async () => { contacted = true; throw new Error('must not contact Stripe'); },
+  });
+
+  await assert.rejects(
+    adapter.getAccount('acct_driver'),
+    error => error.code === 'STRIPE_MODE_MISMATCH',
+  );
+  assert.equal(contacted, false);
+});

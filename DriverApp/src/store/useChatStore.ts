@@ -18,7 +18,11 @@ export interface ChatMessage {
     createdAt: string;
     status?: 'PENDING' | 'SENT' | 'FAILED';
     retryCount?: number;
+    failureReason?: string;
 }
+
+const sortMessages = (messages: ChatMessage[]) => [...messages].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 
 interface ChatState {
     messagesByOrder: Record<string, ChatMessage[]>;
@@ -29,7 +33,7 @@ interface ChatState {
 
     setMessages: (orderId: string, messages: ChatMessage[]) => void;
     addMessage: (orderId: string, message: ChatMessage, isRead?: boolean) => void;
-    updateMessageStatus: (orderId: string, messageId: string, status: 'PENDING' | 'SENT' | 'FAILED', retryCount?: number) => void;
+    updateMessageStatus: (orderId: string, messageId: string, status: 'PENDING' | 'SENT' | 'FAILED', retryCount?: number, failureReason?: string) => void;
     updateMessageId: (orderId: string, oldId: string, newId: string, status?: 'PENDING' | 'SENT' | 'FAILED') => void;
     markRead: (orderId: string) => void;
     setActiveChat: (orderId: string | null) => void;
@@ -49,9 +53,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     _bgSub: null,
 
     setMessages: (orderId, messages) =>
-        set(state => ({
-            messagesByOrder: { ...state.messagesByOrder, [orderId]: messages },
-        })),
+        set(state => {
+            const existing = state.messagesByOrder[orderId] ?? [];
+            const serverIds = new Set(messages.map(message => message.id));
+            const localOnly = existing.filter(message =>
+                (message.status === 'PENDING' || message.status === 'FAILED') && !serverIds.has(message.id),
+            );
+            return {
+                messagesByOrder: { ...state.messagesByOrder, [orderId]: sortMessages([...messages, ...localOnly]) },
+            };
+        }),
 
     addMessage: (orderId, message, isReadOverride = false) =>
         set(state => {
@@ -67,13 +78,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 };
             }
 
+            const pendingMatch = existing.find(m => m.status === 'PENDING' && m.senderId === message.senderId && m.plainText === message.plainText);
+            if (pendingMatch) {
+                const reconciled = existing.map(m => m.id === pendingMatch.id ? { ...m, id: message.id, status: 'SENT' as const } : m);
+                return { messagesByOrder: { ...state.messagesByOrder, [orderId]: sortMessages(reconciled) } };
+            }
+
             const isRead = isReadOverride || state.activeChatId === orderId;
             const prevUnread = state.unreadByOrder[orderId] ?? 0;
 
             return {
                 messagesByOrder: {
                     ...state.messagesByOrder,
-                    [orderId]: [...existing, message],
+                    [orderId]: sortMessages([...existing, message]),
                 },
                 unreadByOrder: {
                     ...state.unreadByOrder,
@@ -82,13 +99,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
             };
         }),
 
-    updateMessageStatus: (orderId, messageId, status, retryCount) =>
+    updateMessageStatus: (orderId, messageId, status, retryCount, failureReason) =>
         set(state => {
             const existing = state.messagesByOrder[orderId] ?? [];
             return {
                 messagesByOrder: {
                     ...state.messagesByOrder,
-                    [orderId]: existing.map(m => m.id === messageId ? { ...m, status, retryCount: retryCount ?? m.retryCount } : m),
+                        [orderId]: existing.map(m => m.id === messageId ? {
+                            ...m,
+                            status,
+                            retryCount: retryCount ?? m.retryCount,
+                            ...(failureReason ? { failureReason } : status === 'SENT' ? { failureReason: undefined } : {}),
+                        } : m),
                 },
             };
         }),
@@ -131,10 +153,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     clearChat: (orderId) =>
         set(state => {
-            const { [orderId]: _m, ...restMsgs } = state.messagesByOrder;
-            const { [orderId]: _l, ...restLoaded } = state.loadedOrders;
-            const { [orderId]: _u, ...restUnread } = state.unreadByOrder;
-            return { messagesByOrder: restMsgs, loadedOrders: restLoaded, unreadByOrder: restUnread };
+            const messagesByOrder = { ...state.messagesByOrder };
+            const loadedOrders = { ...state.loadedOrders };
+            const unreadByOrder = { ...state.unreadByOrder };
+            delete messagesByOrder[orderId];
+            delete loadedOrders[orderId];
+            delete unreadByOrder[orderId];
+            return { messagesByOrder, loadedOrders, unreadByOrder };
         }),
 
     clearAll: () => {

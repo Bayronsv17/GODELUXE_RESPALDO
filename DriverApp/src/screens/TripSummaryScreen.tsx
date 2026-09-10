@@ -16,8 +16,9 @@ import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import { Order } from '../types';
 import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { getAppLocale } from '../i18n';
-import { PLATFORM_FEE_RATE } from '../services/walletService';
 import { formatDistanceMeters } from '../utils/distanceUtils';
+import { canonicalFinancial } from '../utils/tripFinancial';
+import { useTripSummaryRefresh } from '../hooks/useTripSummaryRefresh';
 
 type SummaryPaymentMethod = 'CARD' | 'CASH' | 'PENDING';
 
@@ -30,18 +31,15 @@ const CARD_PAYMENT_STATUSES = new Set([
     'REQUIRES_CAPTURE',
 ]);
 
-const CASH_PAYMENT_STATUSES = new Set(['CASH', 'CASH_CAPTURED']);
-
 const resolveSummaryPaymentMethod = (order: Order): SummaryPaymentMethod => {
+    const paymentProvider = (order.paymentProvider ?? '').trim().toUpperCase();
+    if (paymentProvider === 'CASH') return 'CASH';
     if (order.paymentIntentId?.trim()) {
         return 'CARD';
     }
 
     const paymentStatus = (order.paymentStatus ?? '').trim().toUpperCase();
-    if (CASH_PAYMENT_STATUSES.has(paymentStatus)) {
-        return 'CASH';
-    }
-    if (CARD_PAYMENT_STATUSES.has(paymentStatus)) {
+    if (paymentProvider === 'STRIPE' || paymentProvider === 'CARD' || CARD_PAYMENT_STATUSES.has(paymentStatus)) {
         return 'CARD';
     }
 
@@ -54,10 +52,11 @@ interface Props {
     quotedDistanceMeters: number | null;
     durationMin: number | null;
     onContinue: () => void;
+    onRatePassenger?: () => void;
     /**
      * Optional authoritative settlement shown when this detail is opened from
-     * Performance. Leaving it undefined preserves the live trip-completion
-     * experience, while MISSING explicitly prevents local fee/net estimates.
+     * Performance. Without it, use canonical amounts from the completed order.
+     * A fresh server snapshot supersedes this initial settlement.
      */
     financial?: {
         status: 'SETTLED' | 'MISSING';
@@ -69,14 +68,20 @@ interface Props {
 }
 
 export default function TripSummaryScreen({
-    order,
+    order: initialOrder,
     fareTotal,
     quotedDistanceMeters,
     durationMin,
     onContinue,
-    financial,
+    onRatePassenger,
+    financial: initialFinancial,
 }: Props) {
     const { t } = useTranslation();
+    const refreshedOrder = useTripSummaryRefresh(initialOrder);
+    const order = refreshedOrder ?? initialOrder;
+    const financial = refreshedOrder
+        ? canonicalFinancial(refreshedOrder)
+        : initialFinancial ?? canonicalFinancial(order);
     const fadeAnim = useRef(new Animated.Value(0)).current;
     const slideAnim = useRef(new Animated.Value(40)).current;
     const { width, height } = useWindowDimensions();
@@ -100,51 +105,58 @@ export default function TripSummaryScreen({
         && Number.isFinite(financial.grossCents)
         && Number.isFinite(financial.platformFeeCents)
         && Number.isFinite(financial.netCents);
-    const reconciliationPending = financial !== undefined && !hasAuthoritativeSettlement;
+    const reconciliationPending = !hasAuthoritativeSettlement;
     const legacyGrossFare = Math.max(fareTotal, 0);
     const grossFare = hasAuthoritativeSettlement
         ? financial!.grossCents! / 100
-        : reconciliationPending
-            ? null
-            : legacyGrossFare;
-    const platformFee = hasAuthoritativeSettlement
-        ? financial!.platformFeeCents! / 100
-        : reconciliationPending
-            ? null
-            : Math.round(legacyGrossFare * PLATFORM_FEE_RATE * 100) / 100;
-    const driverEarnings = hasAuthoritativeSettlement
-        ? financial!.netCents! / 100
-        : reconciliationPending
-            ? null
-            : Math.max(legacyGrossFare - (platformFee ?? 0), 0);
+        : legacyGrossFare;
     const paymentMethod = resolveSummaryPaymentMethod(order);
     const isCashPayment = paymentMethod === 'CASH';
     const isCardPayment = paymentMethod === 'CARD';
-    const headlineLabel = reconciliationPending
-        ? t('summary.pendingReconciliation', 'Pending reconciliation')
-        : isCashPayment
+    // Temporary display-only breakdown until the server settlement arrives.
+    // It is intentionally unavailable for cash or unknown payment methods.
+    const hasCardEstimate = isCardPayment && reconciliationPending && grossFare > 0;
+    const estimatedPlatformFee = hasCardEstimate ? Math.round(grossFare * 12) / 100 : null;
+    const estimatedDriverEarnings = hasCardEstimate
+        ? Math.round((grossFare - estimatedPlatformFee!) * 100) / 100
+        : null;
+    const platformFee = hasAuthoritativeSettlement
+        ? financial!.platformFeeCents! / 100
+        : estimatedPlatformFee;
+    const driverEarnings = hasAuthoritativeSettlement
+        ? financial!.netCents! / 100
+        : estimatedDriverEarnings;
+    const headlineLabel = isCashPayment
         ? t('summary.cashCollected', 'Cash collected')
-        : t('summary.yourEarnings', 'Your earnings');
-    const headlineAmount = reconciliationPending
-        ? null
-        : isCashPayment
-            ? grossFare
-            : driverEarnings;
+        : hasCardEstimate
+            ? t('summary.estimatedNetEarnings', 'Estimated net earnings')
+            : reconciliationPending
+            ? t('summary.pendingReconciliation', 'Pending reconciliation')
+            : t('summary.yourEarnings', 'Your earnings');
+    const headlineAmount = isCashPayment ? grossFare : driverEarnings;
     const paymentMethodLabel = isCashPayment
         ? t('summary.paidInCash', 'Paid in cash')
         : isCardPayment
             ? t('summary.paidByCard', 'Paid by card')
             : t('summary.paymentPending', 'Payment pending');
-    const feeLabel = isCashPayment
+    const feeLabel = hasCardEstimate
+        ? t('summary.estimatedPlatformFee', 'Estimated platform fee')
+        : reconciliationPending
+        ? t('summary.platformFeePending', 'Platform fee pending')
+        : isCashPayment
         ? t('summary.platformFeeDue', 'Platform fee due')
         : isCardPayment
             ? t('summary.platformFee', 'Platform fee')
-            : t('summary.estimatedPlatformFee', 'Estimated platform fee');
-    const netLabel = isCashPayment
+            : t('summary.platformFee', 'Platform fee');
+    const netLabel = hasCardEstimate
+        ? t('summary.estimatedNetEarnings', 'Estimated net earnings')
+        : reconciliationPending
+        ? t('summary.netEarningsPending', 'Net earnings pending')
+        : isCashPayment
         ? t('summary.netAfterFee', 'Net after fee')
         : isCardPayment
             ? t('summary.netEarnings', 'Net earnings')
-            : t('summary.estimatedNetEarnings', 'Estimated net earnings');
+            : t('summary.netEarnings', 'Net earnings');
 
     const normalizedType = normalizeServiceType(order.type) ?? 'Go Taxi';
     const tierData = SERVICE_TIER_CONFIG[normalizedType];
@@ -155,9 +167,16 @@ export default function TripSummaryScreen({
     const distanceLabel = quotedDistanceMeters == null
         ? t('summary.distanceUnavailable', 'Unavailable')
         : formatDistanceMeters(quotedDistanceMeters);
-    const durationLabel = durationMin == null
+    const startedAt = order.startedAt ? Date.parse(order.startedAt) : NaN;
+    const completedAt = order.completedAt ? Date.parse(order.completedAt) : NaN;
+    const actualDurationMin = Number.isFinite(startedAt) && Number.isFinite(completedAt) && completedAt >= startedAt
+        ? (completedAt - startedAt) / 60000
+        : durationMin;
+    const durationLabel = actualDurationMin == null || !Number.isFinite(actualDurationMin) || actualDurationMin < 0
         ? '--'
-        : `${Math.max(0, Math.round(durationMin))} min`;
+        : actualDurationMin > 0 && actualDurationMin < 1
+            ? t('summary.lessThanMinute', '< 1 min')
+            : `${Math.round(actualDurationMin)} min`;
 
     const hasLocation = order.originLatitude && order.originLongitude && order.destLatitude && order.destLongitude;
     const mapRegion = hasLocation ? {
@@ -341,6 +360,11 @@ export default function TripSummaryScreen({
                     )}
 
                     {/* CTA */}
+                    {onRatePassenger && (
+                        <TouchableOpacity testID="summary-rate-passenger" style={styles.btn} onPress={onRatePassenger} activeOpacity={0.85}>
+                            <Text style={styles.btnText}>{t('rating.title', 'Califica a tu pasajero')}</Text>
+                        </TouchableOpacity>
+                    )}
                     <TouchableOpacity style={styles.btn} onPress={onContinue} activeOpacity={0.85}>
                         <Text style={styles.btnText}>{t('summary.closeSummary', 'Close summary')}</Text>
                     </TouchableOpacity>

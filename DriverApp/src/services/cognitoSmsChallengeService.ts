@@ -42,8 +42,8 @@ export class CognitoChallengeSessionError extends Error {
   }
 }
 
-const endpoint = `https://cognito-idp.${config.AMPLIFY.COGNITO_REGION}.amazonaws.com/`;
-const clientId = config.AMPLIFY.USER_POOL_WEB_CLIENT_ID;
+const endpoint = `https://cognito-idp.${config.AMPLIFY.PROJECT_REGION}.amazonaws.com/`;
+const clientId = config.AMPLIFY.AUTH_USER_POOL_CLIENT_ID;
 
 const makeServiceError = (payload: CognitoServiceError): Error => {
   const rawName = payload.__type || payload.code || 'CognitoServiceException';

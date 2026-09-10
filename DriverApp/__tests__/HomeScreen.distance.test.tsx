@@ -2,14 +2,22 @@ import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { Animated } from 'react-native';
 import type { DriverStatus } from '../src/types/driver';
-import type { Order } from '../src/types';
+import type { Car, Order } from '../src/types';
 
 const mockHomeStateTripProps: Array<Record<string, unknown>> = [];
 const mockHomeStateRequestProps: Array<Record<string, unknown>> = [];
 const mockTripSummaryProps: Array<Record<string, unknown>> = [];
+const mockRatingProps: Array<Record<string, any>> = [];
+const mockSubmitPassengerRating = jest.fn();
+const mockFinishCompletedFlow = jest.fn();
 const mockHaversineDistanceKm = jest.fn(() => 999);
 const mockSetCar = jest.fn();
 const mockNoop = jest.fn();
+const mockBootstrapOpenOrders = jest.fn(async (
+  _car: Car,
+  _signal?: AbortSignal,
+  _getCurrentCar?: () => Car | null,
+) => undefined);
 const mockRefreshCurrentLocation = jest.fn(async () => mockDriverLocation);
 const mockMapLifecycle = { mounts: 0, unmounts: 0 };
 
@@ -23,16 +31,15 @@ const mockDriverLocation = {
 let mockLiveLocation: typeof mockDriverLocation | null = mockDriverLocation;
 let mockCachedLocation: typeof mockDriverLocation | null = null;
 let mockHasFreshLocation = true;
+let mockCurrentCar: Car | null = null;
 
 const mockScenario: {
   driverStatus: DriverStatus;
-  isOnline: boolean;
   activeOrder: Order | null;
   ordersQueue: Order[];
   completedOrder: Order | null;
 } = {
   driverStatus: 'ONLINE',
-  isOnline: false,
   activeOrder: null,
   ordersQueue: [],
   completedOrder: null,
@@ -123,7 +130,7 @@ jest.mock('../src/store/useDriverStore', () => ({
       firstName: 'Test',
       lastName: 'Driver',
     },
-    car: null,
+    car: mockCurrentCar,
     setCar: mockSetCar,
     photoUrl: null,
     lastLocation: null,
@@ -133,6 +140,15 @@ jest.mock('../src/store/useDriverStore', () => ({
 jest.mock('../src/store/useOfflineQueueStore', () => ({
   useOfflineQueueStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
     isConnected: true,
+  }),
+}));
+
+jest.mock('../src/store/useOrderStore', () => ({
+  useOrderStore: (selector: (state: Record<string, unknown>) => unknown) => selector({
+    activeOrder: mockScenario.activeOrder,
+    completedOrder: mockScenario.completedOrder,
+    driverStatus: mockScenario.driverStatus,
+    financiallyBlocked: false,
   }),
 }));
 
@@ -152,25 +168,34 @@ jest.mock('../src/hooks/useDriverLocation', () => ({
   openLocationSettings: mockNoop,
 }));
 
-jest.mock('../src/hooks/useOrderManagement', () => ({
-  useOrderManagement: () => ({
-    driverStatus: mockScenario.driverStatus,
-    setDriverStatus: mockNoop,
+jest.mock('../src/hooks/useOrderDiscovery', () => ({
+  useOrderDiscovery: () => ({
     ordersQueue: mockScenario.ordersQueue,
-    isOnline: mockScenario.isOnline,
-    activeOrder: mockScenario.activeOrder,
-    completedOrder: mockScenario.completedOrder,
-    totalEarnings: 0,
+    refreshOffers: mockNoop,
+    handleDecline: mockNoop,
+  }),
+}));
+
+jest.mock('../src/hooks/useTripRecovery', () => ({
+  useTripRecovery: () => ({ bootstrapOpenOrders: mockBootstrapOpenOrders }),
+}));
+
+jest.mock('../src/hooks/useActiveTrip', () => ({ useActiveTrip: mockNoop }));
+jest.mock('../src/hooks/useDriverLocationReporter', () => ({ useDriverLocationReporter: mockNoop }));
+jest.mock('../src/hooks/useDriverHomeMetrics', () => ({ useDriverHomeMetrics: mockNoop }));
+jest.mock('../src/hooks/useDriverChatSync', () => ({ useDriverChatSync: mockNoop }));
+
+jest.mock('../src/hooks/useTripActions', () => ({
+  useTripActions: () => ({
     isTogglingAvailability: false,
-    bootstrapOpenOrders: mockNoop,
     toggleAvailability: mockNoop,
     handleAccept: mockNoop,
-    handleDecline: mockNoop,
     markOrderStarted: mockNoop,
     markOrderArrived: mockNoop,
     markOrderCompleted: mockNoop,
-    finishCompletedFlow: mockNoop,
+    finishCompletedFlow: mockFinishCompletedFlow,
     handleCancelTrip: mockNoop,
+    submitPassengerRating: mockSubmitPassengerRating,
   }),
 }));
 
@@ -184,8 +209,6 @@ jest.mock('../src/services/amplifyConfig', () => ({
 
 jest.mock('../src/services/amplifyDataService', () => ({
   listUserCars: jest.fn(async () => []),
-  createDriverCar: jest.fn(),
-  updateOrderData: jest.fn(),
 }));
 
 jest.mock('../src/services/emergencyService', () => ({
@@ -233,7 +256,7 @@ jest.mock('../src/screens/TripSummaryScreen', () => (props: Record<string, unkno
   mockTripSummaryProps.push(props);
   return null;
 });
-jest.mock('../src/screens/RatingScreen', () => () => null);
+jest.mock('../src/screens/RatingScreen', () => (props: Record<string, any>) => { mockRatingProps.push(props); return null; });
 jest.mock('../src/screens/ChatScreen', () => () => null);
 
 jest.mock('react-native-maps-directions', () => {
@@ -337,8 +360,12 @@ describe('HomeScreen route distance handling', () => {
     mockHomeStateTripProps.length = 0;
     mockHomeStateRequestProps.length = 0;
     mockTripSummaryProps.length = 0;
+    mockRatingProps.length = 0;
+    mockSubmitPassengerRating.mockReset();
+    mockFinishCompletedFlow.mockClear();
     mockHaversineDistanceKm.mockClear();
     mockNoop.mockClear();
+    mockBootstrapOpenOrders.mockClear();
     mockMapLifecycle.mounts = 0;
     mockMapLifecycle.unmounts = 0;
     mockRefreshCurrentLocation.mockClear();
@@ -348,8 +375,8 @@ describe('HomeScreen route distance handling', () => {
     mockLiveLocation = mockDriverLocation;
     mockCachedLocation = null;
     mockHasFreshLocation = true;
+    mockCurrentCar = null;
     mockScenario.driverStatus = 'ONLINE';
-    mockScenario.isOnline = false;
     mockScenario.activeOrder = null;
     mockScenario.ordersQueue = [];
     mockScenario.completedOrder = null;
@@ -357,6 +384,60 @@ describe('HomeScreen route distance handling', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('retains the completed trip after rejected feedback and clears it after a saved retry', async () => {
+    mockScenario.completedOrder = { id: 'completed-1', status: 'COMPLETED' } as Order;
+    const screen = renderHome();
+    ReactTestRenderer.act(() => (mockTripSummaryProps.at(-1)!.onContinue as () => void)());
+    const submit = mockRatingProps.at(-1)!.onSubmit;
+    mockSubmitPassengerRating.mockRejectedValueOnce(new Error('offline'));
+    await ReactTestRenderer.act(async () => { await expect(submit(5, '')).rejects.toThrow('offline'); });
+    expect(mockFinishCompletedFlow).not.toHaveBeenCalled();
+    mockSubmitPassengerRating.mockResolvedValueOnce(undefined);
+    await ReactTestRenderer.act(async () => { await submit(5, ''); });
+    expect(mockFinishCompletedFlow).toHaveBeenCalledTimes(1);
+    ReactTestRenderer.act(() => screen.unmount());
+  });
+
+  it('bootstraps once per car identity and aborts the previous identity request', async () => {
+    mockCurrentCar = {
+      id: 'car-1',
+      type: 'Go Deluxe',
+      userId: 'driver-1',
+      isActive: false,
+      orderID: null,
+    };
+
+    let screen: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      screen = ReactTestRenderer.create(<HomeScreen onSwitchAccount={mockNoop} />);
+      await Promise.resolve();
+    });
+
+    expect(mockBootstrapOpenOrders).toHaveBeenCalledTimes(1);
+    const firstSignal = mockBootstrapOpenOrders.mock.calls[0][1]!;
+    expect(firstSignal.aborted).toBe(false);
+
+    mockCurrentCar = { ...mockCurrentCar, latitude: 21.51 };
+    await ReactTestRenderer.act(async () => {
+      screen!.update(<HomeScreen onSwitchAccount={mockNoop} />);
+      await Promise.resolve();
+    });
+
+    expect(mockBootstrapOpenOrders).toHaveBeenCalledTimes(1);
+    expect(firstSignal.aborted).toBe(false);
+
+    mockCurrentCar = { ...mockCurrentCar, id: 'car-2' };
+    await ReactTestRenderer.act(async () => {
+      screen!.update(<HomeScreen onSwitchAccount={mockNoop} />);
+      await Promise.resolve();
+    });
+
+    expect(mockBootstrapOpenOrders).toHaveBeenCalledTimes(2);
+    expect(firstSignal.aborted).toBe(true);
+
+    ReactTestRenderer.act(() => screen!.unmount());
   });
 
   it('shows complete route distance separately from the next maneuver while picking up', () => {
@@ -395,7 +476,6 @@ describe('HomeScreen route distance handling', () => {
 
   it('builds the request route from driver to pickup to destination and uses route/quote metrics', () => {
     mockScenario.driverStatus = 'ONLINE';
-    mockScenario.isOnline = true;
     mockScenario.ordersQueue = [pickupOrder];
 
     const renderer = renderHome();
@@ -473,7 +553,6 @@ describe('HomeScreen route distance handling', () => {
 
   it('rebuilds the native map for every semantic route phase in the complete trip lifecycle', () => {
     mockScenario.driverStatus = 'ONLINE';
-    mockScenario.isOnline = true;
     mockScenario.ordersQueue = [pickupOrder];
 
     const renderer = renderHome();
@@ -581,7 +660,6 @@ describe('HomeScreen route distance handling', () => {
 
   it('clears all route layers when an active trip is cancelled', () => {
     mockScenario.driverStatus = 'PICKING_UP_CLIENT';
-    mockScenario.isOnline = true;
     mockScenario.activeOrder = pickupOrder;
 
     const renderer = renderHome();

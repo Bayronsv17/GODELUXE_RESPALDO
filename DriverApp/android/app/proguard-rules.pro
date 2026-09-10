@@ -45,6 +45,11 @@
 -keep class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
 
-# Stripe Push Provisioning (optional module, not bundled)
--dontwarn com.stripe.android.pushProvisioning.**
--keep class com.stripe.android.pushProvisioning.** { *; }
+# Stripe React Native includes an optional Issuing push-provisioning bridge.
+# GO DELUXE does not ship that optional artifact; these are the exact rules R8
+# generates for the absent classes so release shrinking can keep it optional.
+-dontwarn com.stripe.android.pushProvisioning.PushProvisioningActivity$f
+-dontwarn com.stripe.android.pushProvisioning.PushProvisioningActivityStarter$Args
+-dontwarn com.stripe.android.pushProvisioning.PushProvisioningActivityStarter$Error
+-dontwarn com.stripe.android.pushProvisioning.PushProvisioningActivityStarter
+-dontwarn com.stripe.android.pushProvisioning.PushProvisioningEphemeralKeyProvider

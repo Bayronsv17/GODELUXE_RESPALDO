@@ -6,7 +6,7 @@ import EdgeToEdgeScreen from '../../components/EdgeToEdgeScreen';
 import { C } from '../../theme/colors';
 import { AuthAlertModal } from './components/AuthAlertModal';
 import { ErrorBanner } from './components/ErrorBanner';
-import { useAuthSessionFlow } from './hooks/useAuthSessionFlow';
+import { useAuthSessionFlow } from '../../hooks/useAuthSessionFlow';
 import { ForgotConfirmStep } from './steps/ForgotConfirmStep';
 import { ForgotEmailStep } from './steps/ForgotEmailStep';
 import { LoginStep } from './steps/LoginStep';

@@ -1,0 +1,2577 @@
+type AdminNotification @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	type: String!
+	title: String!
+	message: String!
+	status: String!
+	providerId: ID
+	userId: ID
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+input AmplifyAIConversationTurnErrorInput {
+	errorType: String!
+	message: String!
+}
+
+type AuditTrail @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	actorType: String!
+	actorId: String
+	entityType: String!
+	entityId: String!
+	actionType: String!
+	beforeSnapshot: String
+	afterSnapshot: String
+	correlationId: String
+	ipAddress: String
+	userAgent: String
+	createdAtUtc: AWSDateTime
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+type Car @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	type: String!
+	latitude: Float
+	longitude: Float
+	heading: Float
+	isActive: Boolean!
+	userId: ID!
+	orderID: ID
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+	user: CarUserDisplay @aws_iam @aws_cognito_user_pools
+}
+
+input CreateAdminNotificationInput {
+	type: String!
+	title: String!
+	message: String!
+	status: String!
+	providerId: ID
+	userId: ID
+	id: ID
+}
+
+input CreateAuditTrailInput {
+	actorType: String!
+	actorId: String
+	entityType: String!
+	entityId: String!
+	actionType: String!
+	beforeSnapshot: String
+	afterSnapshot: String
+	correlationId: String
+	ipAddress: String
+	userAgent: String
+	createdAtUtc: AWSDateTime
+	id: ID
+}
+
+input CreateCarInput {
+	type: String!
+	latitude: Float
+	longitude: Float
+	heading: Float
+	isActive: Boolean!
+	userId: ID!
+	orderID: ID
+	id: ID
+}
+
+input CreateDisputeInput {
+	stripeDisputeId: String!
+	chargeId: String
+	paymentIntentId: String
+	orderId: ID
+	amountCents: Int!
+	currency: String!
+	reason: String
+	status: DisputeStatus!
+	evidenceSubmitted: Boolean!
+	evidenceDueBy: AWSDateTime
+	createdAt: AWSDateTime
+	resolvedAt: AWSDateTime
+	finalOutcome: String
+	orderCompromised: Boolean!
+	lostAmountCents: Int
+	id: ID
+}
+
+input CreateLedgerEntryInput {
+	orderId: ID
+	accountCode: String!
+	entryType: LedgerEntryType!
+	amountCents: Int!
+	currency: String!
+	referenceType: LedgerReferenceType!
+	referenceId: String!
+	idempotencyKey: String!
+	correlationId: String
+	description: String
+	occurredAt: AWSDateTime!
+	recordedAt: AWSDateTime
+	id: ID
+}
+
+input CreateMessageInput {
+	orderId: ID!
+	senderId: ID!
+	senderRole: MessageSenderRole!
+	content: String!
+	iv: String!
+	id: ID
+}
+
+input CreateOrderInput {
+	type: String!
+	status: OrderStatus!
+	fareTotal: Float!
+	baseFare: Float!
+	multiplierApplied: Float!
+	distance: Float!
+	originAddress: String
+	destAddress: String
+	originLatitude: Float!
+	originLongitude: Float!
+	destLatitude: Float!
+	destLongitude: Float!
+	passengerUsername: String!
+	preferences: [String]
+	scheduledFor: AWSDateTime
+	userId: ID!
+	createdAtKey: String
+	carId: ID
+	passengerRating: Int
+	passengerComment: String
+	passengerReviewedAt: AWSDateTime
+	providerRating: Int
+	providerComment: String
+	providerReviewedAt: AWSDateTime
+	tipAmount: Float
+	paymentProvider: String
+	paymentIntentId: String
+	paymentStatus: PaymentStatus
+	currency: String
+	amountAuthorizedCents: Int
+	amountCapturedCents: Int
+	platformFeeAmountCents: Int
+	providerEarningsAmountCents: Int
+	transferId: String
+	payoutStatus: PayoutStatus
+	payoutId: String
+	refundAmountCents: Int
+	refundStatus: RefundStatus
+	paymentCapturedAt: AWSDateTime
+	disputeId: String
+	disputeStatus: DisputeStatus
+	disputeAmountCents: Int
+	disputeLostAmountCents: Int
+	orderCompromised: Boolean
+	id: ID
+}
+
+input CreatePaymentTransactionInput {
+	orderId: ID!
+	providerName: String!
+	transactionType: PaymentTransactionType!
+	externalId: String
+	paymentIntentId: String
+	chargeId: String
+	refundId: String
+	disputeId: String
+	transferId: String
+	payoutId: String
+	idempotencyKey: String
+	amountCents: Int
+	currency: String
+	status: String
+	payloadSnapshot: String
+	occurredAt: AWSDateTime
+	processedAt: AWSDateTime
+	id: ID
+}
+
+input CreatePayoutInput {
+	providerUserId: ID!
+	orderId: ID
+	transferId: String
+	payoutId: String
+	destinationAccountId: String
+	amountCents: Int!
+	currency: String!
+	status: PayoutChannelStatus!
+	failureCode: String
+	failureReason: String
+	scheduledAt: AWSDateTime
+	paidAt: AWSDateTime
+	id: ID
+}
+
+input CreateProviderInput {
+	email: AWSEmail!
+	username: String!
+	status: String!
+	phone: String
+	city: String
+	curp: String
+	vehicleModel: String
+	vehiclePlate: String
+	vehicleTier: String
+	earningsMultiplier: Float
+	profilePhotoUri: String
+	licensePhotoUri: String
+	circulationCardPhotoUri: String
+	reviewedAt: AWSDateTime
+	rejectionReason: String
+	userId: ID!
+	statusIndex: String
+	stripeAccountId: String
+	stripeAccountStatus: String
+	stripeChargesEnabled: Boolean
+	stripePayoutsEnabled: Boolean
+	stripeDetailsSubmitted: Boolean
+	stripeExternalAccountLast4: String
+	stripeOnboardingCompletedAt: AWSDateTime
+	pendingPayoutCents: Int
+	lastPayoutAt: AWSDateTime
+	totalEarningsCents: Int
+	id: ID
+}
+
+input CreateSavedPlaceInput {
+	label: String!
+	address: String!
+	displayName: String
+	latitude: Float!
+	longitude: Float!
+	icon: String
+	userId: ID!
+	sortIndex: Int
+	createdAtKey: String
+	id: ID
+}
+
+input CreateUserInput {
+	username: String!
+	email: String
+	id: ID
+}
+
+input CreateWebhookEventInput {
+	providerName: String!
+	eventId: String!
+	eventType: String!
+	signature: String
+	orderId: ID
+	paymentIntentId: String
+	processingStatus: WebhookProcessingStatus!
+	processingAttempts: Int
+	deadLetteredAt: AWSDateTime
+	receivedAt: AWSDateTime
+	processedAt: AWSDateTime
+	payloadSnapshot: String
+	processingError: String
+	id: ID
+}
+
+input DeleteAdminNotificationInput {
+	id: ID!
+}
+
+input DeleteAuditTrailInput {
+	id: ID!
+}
+
+input DeleteCarInput {
+	id: ID!
+}
+
+input DeleteDisputeInput {
+	id: ID!
+}
+
+input DeleteLedgerEntryInput {
+	id: ID!
+}
+
+input DeleteMessageInput {
+	id: ID!
+}
+
+input DeleteOrderInput {
+	id: ID!
+}
+
+input DeletePaymentTransactionInput {
+	id: ID!
+}
+
+input DeletePayoutInput {
+	id: ID!
+}
+
+input DeleteProviderInput {
+	id: ID!
+}
+
+input DeleteSavedPlaceInput {
+	id: ID!
+}
+
+input DeleteUserInput {
+	id: ID!
+}
+
+input DeleteWebhookEventInput {
+	id: ID!
+}
+
+type Dispute @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	stripeDisputeId: String!
+	chargeId: String
+	paymentIntentId: String
+	orderId: ID
+	amountCents: Int!
+	currency: String!
+	reason: String
+	status: DisputeStatus!
+	evidenceSubmitted: Boolean!
+	evidenceDueBy: AWSDateTime
+	createdAt: AWSDateTime
+	resolvedAt: AWSDateTime
+	finalOutcome: String
+	orderCompromised: Boolean!
+	lostAmountCents: Int
+	id: ID!
+	updatedAt: AWSDateTime!
+}
+
+enum DisputeStatus {
+	NEEDS_RESPONSE
+	UNDER_REVIEW
+	WON
+	LOST
+	WARNING_CLOSED
+	WARNING_NEEDS_RESPONSE
+	WARNING_UNDER_REVIEW
+}
+
+type LedgerEntry @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	orderId: ID
+	accountCode: String!
+	entryType: LedgerEntryType!
+	amountCents: Int!
+	currency: String!
+	referenceType: LedgerReferenceType!
+	referenceId: String!
+	idempotencyKey: String!
+	correlationId: String
+	description: String
+	occurredAt: AWSDateTime!
+	recordedAt: AWSDateTime
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum LedgerEntryType {
+	DEBIT
+	CREDIT
+}
+
+enum LedgerReferenceType {
+	ORDER
+	PAYMENT_INTENT
+	CHARGE
+	REFUND
+	DISPUTE
+	TRANSFER
+	PAYOUT
+	WEBHOOK_EVENT
+}
+
+type Message @aws_iam
+@aws_cognito_user_pools {
+	orderId: ID!
+	senderId: ID!
+	senderRole: MessageSenderRole!
+	content: String!
+	iv: String!
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum MessageSenderRole {
+	PASSENGER
+	DRIVER
+	PROVIDER
+}
+
+input ModelAdminNotificationConditionInput {
+	type: ModelStringInput
+	title: ModelStringInput
+	message: ModelStringInput
+	status: ModelStringInput
+	providerId: ModelIDInput
+	userId: ModelIDInput
+	and: [ModelAdminNotificationConditionInput]
+	or: [ModelAdminNotificationConditionInput]
+	not: ModelAdminNotificationConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelAdminNotificationConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [AdminNotification]!
+	nextToken: String
+}
+
+input ModelAdminNotificationFilterInput {
+	type: ModelStringInput
+	title: ModelStringInput
+	message: ModelStringInput
+	status: ModelStringInput
+	providerId: ModelIDInput
+	userId: ModelIDInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelAdminNotificationFilterInput]
+	or: [ModelAdminNotificationFilterInput]
+	not: ModelAdminNotificationFilterInput
+}
+
+enum ModelAttributeTypes {
+	binary
+	binarySet
+	bool
+	list
+	map
+	number
+	numberSet
+	string
+	stringSet
+	_null
+}
+
+input ModelAuditTrailConditionInput {
+	actorType: ModelStringInput
+	actorId: ModelStringInput
+	entityType: ModelStringInput
+	entityId: ModelStringInput
+	actionType: ModelStringInput
+	beforeSnapshot: ModelStringInput
+	afterSnapshot: ModelStringInput
+	correlationId: ModelStringInput
+	ipAddress: ModelStringInput
+	userAgent: ModelStringInput
+	createdAtUtc: ModelStringInput
+	and: [ModelAuditTrailConditionInput]
+	or: [ModelAuditTrailConditionInput]
+	not: ModelAuditTrailConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelAuditTrailConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [AuditTrail]!
+	nextToken: String
+}
+
+input ModelAuditTrailFilterInput {
+	actorType: ModelStringInput
+	actorId: ModelStringInput
+	entityType: ModelStringInput
+	entityId: ModelStringInput
+	actionType: ModelStringInput
+	beforeSnapshot: ModelStringInput
+	afterSnapshot: ModelStringInput
+	correlationId: ModelStringInput
+	ipAddress: ModelStringInput
+	userAgent: ModelStringInput
+	createdAtUtc: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelAuditTrailFilterInput]
+	or: [ModelAuditTrailFilterInput]
+	not: ModelAuditTrailFilterInput
+}
+
+input ModelBooleanInput {
+	ne: Boolean
+	eq: Boolean
+	attributeExists: Boolean
+	attributeType: ModelAttributeTypes
+}
+
+input ModelCarConditionInput {
+	type: ModelStringInput
+	latitude: ModelFloatInput
+	longitude: ModelFloatInput
+	heading: ModelFloatInput
+	isActive: ModelBooleanInput
+	userId: ModelIDInput
+	orderID: ModelIDInput
+	and: [ModelCarConditionInput]
+	or: [ModelCarConditionInput]
+	not: ModelCarConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelCarConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [Car]!
+	nextToken: String
+}
+
+input ModelCarFilterInput {
+	type: ModelStringInput
+	latitude: ModelFloatInput
+	longitude: ModelFloatInput
+	heading: ModelFloatInput
+	isActive: ModelBooleanInput
+	userId: ModelIDInput
+	orderID: ModelIDInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelCarFilterInput]
+	or: [ModelCarFilterInput]
+	not: ModelCarFilterInput
+}
+
+input ModelDisputeConditionInput {
+	stripeDisputeId: ModelStringInput
+	chargeId: ModelStringInput
+	paymentIntentId: ModelStringInput
+	orderId: ModelIDInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	reason: ModelStringInput
+	status: ModelDisputeStatusInput
+	evidenceSubmitted: ModelBooleanInput
+	evidenceDueBy: ModelStringInput
+	createdAt: ModelStringInput
+	resolvedAt: ModelStringInput
+	finalOutcome: ModelStringInput
+	orderCompromised: ModelBooleanInput
+	lostAmountCents: ModelIntInput
+	and: [ModelDisputeConditionInput]
+	or: [ModelDisputeConditionInput]
+	not: ModelDisputeConditionInput
+	updatedAt: ModelStringInput
+}
+
+type ModelDisputeConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [Dispute]!
+	nextToken: String
+}
+
+input ModelDisputeFilterInput {
+	stripeDisputeId: ModelStringInput
+	chargeId: ModelStringInput
+	paymentIntentId: ModelStringInput
+	orderId: ModelIDInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	reason: ModelStringInput
+	status: ModelDisputeStatusInput
+	evidenceSubmitted: ModelBooleanInput
+	evidenceDueBy: ModelStringInput
+	createdAt: ModelStringInput
+	resolvedAt: ModelStringInput
+	finalOutcome: ModelStringInput
+	orderCompromised: ModelBooleanInput
+	lostAmountCents: ModelIntInput
+	id: ModelIDInput
+	updatedAt: ModelStringInput
+	and: [ModelDisputeFilterInput]
+	or: [ModelDisputeFilterInput]
+	not: ModelDisputeFilterInput
+}
+
+input ModelDisputeStatusInput {
+	eq: DisputeStatus
+	ne: DisputeStatus
+}
+
+input ModelFloatInput {
+	ne: Float
+	eq: Float
+	le: Float
+	lt: Float
+	ge: Float
+	gt: Float
+	between: [Float]
+	attributeExists: Boolean
+	attributeType: ModelAttributeTypes
+}
+
+input ModelIDInput {
+	ne: ID
+	eq: ID
+	le: ID
+	lt: ID
+	ge: ID
+	gt: ID
+	contains: ID
+	notContains: ID
+	between: [ID]
+	beginsWith: ID
+	attributeExists: Boolean
+	attributeType: ModelAttributeTypes
+	size: ModelSizeInput
+}
+
+input ModelIntInput {
+	ne: Int
+	eq: Int
+	le: Int
+	lt: Int
+	ge: Int
+	gt: Int
+	between: [Int]
+	attributeExists: Boolean
+	attributeType: ModelAttributeTypes
+}
+
+input ModelLedgerEntryConditionInput {
+	orderId: ModelIDInput
+	accountCode: ModelStringInput
+	entryType: ModelLedgerEntryTypeInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	referenceType: ModelLedgerReferenceTypeInput
+	referenceId: ModelStringInput
+	idempotencyKey: ModelStringInput
+	correlationId: ModelStringInput
+	description: ModelStringInput
+	occurredAt: ModelStringInput
+	recordedAt: ModelStringInput
+	and: [ModelLedgerEntryConditionInput]
+	or: [ModelLedgerEntryConditionInput]
+	not: ModelLedgerEntryConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelLedgerEntryConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [LedgerEntry]!
+	nextToken: String
+}
+
+input ModelLedgerEntryFilterInput {
+	orderId: ModelIDInput
+	accountCode: ModelStringInput
+	entryType: ModelLedgerEntryTypeInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	referenceType: ModelLedgerReferenceTypeInput
+	referenceId: ModelStringInput
+	idempotencyKey: ModelStringInput
+	correlationId: ModelStringInput
+	description: ModelStringInput
+	occurredAt: ModelStringInput
+	recordedAt: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelLedgerEntryFilterInput]
+	or: [ModelLedgerEntryFilterInput]
+	not: ModelLedgerEntryFilterInput
+}
+
+input ModelLedgerEntryTypeInput {
+	eq: LedgerEntryType
+	ne: LedgerEntryType
+}
+
+input ModelLedgerReferenceTypeInput {
+	eq: LedgerReferenceType
+	ne: LedgerReferenceType
+}
+
+input ModelMessageConditionInput {
+	orderId: ModelIDInput
+	senderId: ModelIDInput
+	senderRole: ModelMessageSenderRoleInput
+	content: ModelStringInput
+	iv: ModelStringInput
+	and: [ModelMessageConditionInput]
+	or: [ModelMessageConditionInput]
+	not: ModelMessageConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelMessageConnection @aws_iam
+@aws_cognito_user_pools {
+	items: [Message]!
+	nextToken: String
+}
+
+input ModelMessageFilterInput {
+	orderId: ModelIDInput
+	senderId: ModelIDInput
+	senderRole: ModelMessageSenderRoleInput
+	content: ModelStringInput
+	iv: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelMessageFilterInput]
+	or: [ModelMessageFilterInput]
+	not: ModelMessageFilterInput
+}
+
+input ModelMessageSenderRoleInput {
+	eq: MessageSenderRole
+	ne: MessageSenderRole
+}
+
+input ModelOrderConditionInput {
+	type: ModelStringInput
+	status: ModelOrderStatusInput
+	fareTotal: ModelFloatInput
+	baseFare: ModelFloatInput
+	multiplierApplied: ModelFloatInput
+	distance: ModelFloatInput
+	originAddress: ModelStringInput
+	destAddress: ModelStringInput
+	originLatitude: ModelFloatInput
+	originLongitude: ModelFloatInput
+	destLatitude: ModelFloatInput
+	destLongitude: ModelFloatInput
+	passengerUsername: ModelStringInput
+	preferences: ModelStringInput
+	scheduledFor: ModelStringInput
+	userId: ModelIDInput
+	createdAtKey: ModelStringInput
+	carId: ModelIDInput
+	passengerRating: ModelIntInput
+	passengerComment: ModelStringInput
+	passengerReviewedAt: ModelStringInput
+	providerRating: ModelIntInput
+	providerComment: ModelStringInput
+	providerReviewedAt: ModelStringInput
+	tipAmount: ModelFloatInput
+	paymentProvider: ModelStringInput
+	paymentIntentId: ModelStringInput
+	paymentStatus: ModelPaymentStatusInput
+	currency: ModelStringInput
+	amountAuthorizedCents: ModelIntInput
+	amountCapturedCents: ModelIntInput
+	platformFeeAmountCents: ModelIntInput
+	providerEarningsAmountCents: ModelIntInput
+	transferId: ModelStringInput
+	payoutStatus: ModelPayoutStatusInput
+	payoutId: ModelStringInput
+	refundAmountCents: ModelIntInput
+	refundStatus: ModelRefundStatusInput
+	paymentCapturedAt: ModelStringInput
+	disputeId: ModelStringInput
+	disputeStatus: ModelDisputeStatusInput
+	disputeAmountCents: ModelIntInput
+	disputeLostAmountCents: ModelIntInput
+	orderCompromised: ModelBooleanInput
+	and: [ModelOrderConditionInput]
+	or: [ModelOrderConditionInput]
+	not: ModelOrderConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelOrderConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [Order]!
+	nextToken: String
+}
+
+input ModelOrderFilterInput {
+	type: ModelStringInput
+	status: ModelOrderStatusInput
+	fareTotal: ModelFloatInput
+	baseFare: ModelFloatInput
+	multiplierApplied: ModelFloatInput
+	distance: ModelFloatInput
+	originAddress: ModelStringInput
+	destAddress: ModelStringInput
+	originLatitude: ModelFloatInput
+	originLongitude: ModelFloatInput
+	destLatitude: ModelFloatInput
+	destLongitude: ModelFloatInput
+	passengerUsername: ModelStringInput
+	preferences: ModelStringInput
+	scheduledFor: ModelStringInput
+	userId: ModelIDInput
+	createdAtKey: ModelStringInput
+	carId: ModelIDInput
+	passengerRating: ModelIntInput
+	passengerComment: ModelStringInput
+	passengerReviewedAt: ModelStringInput
+	providerRating: ModelIntInput
+	providerComment: ModelStringInput
+	providerReviewedAt: ModelStringInput
+	tipAmount: ModelFloatInput
+	paymentProvider: ModelStringInput
+	paymentIntentId: ModelStringInput
+	paymentStatus: ModelPaymentStatusInput
+	currency: ModelStringInput
+	amountAuthorizedCents: ModelIntInput
+	amountCapturedCents: ModelIntInput
+	platformFeeAmountCents: ModelIntInput
+	providerEarningsAmountCents: ModelIntInput
+	transferId: ModelStringInput
+	payoutStatus: ModelPayoutStatusInput
+	payoutId: ModelStringInput
+	refundAmountCents: ModelIntInput
+	refundStatus: ModelRefundStatusInput
+	paymentCapturedAt: ModelStringInput
+	disputeId: ModelStringInput
+	disputeStatus: ModelDisputeStatusInput
+	disputeAmountCents: ModelIntInput
+	disputeLostAmountCents: ModelIntInput
+	orderCompromised: ModelBooleanInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelOrderFilterInput]
+	or: [ModelOrderFilterInput]
+	not: ModelOrderFilterInput
+}
+
+input ModelOrderStatusInput {
+	eq: OrderStatus
+	ne: OrderStatus
+}
+
+input ModelPaymentStatusInput {
+	eq: PaymentStatus
+	ne: PaymentStatus
+}
+
+input ModelPaymentTransactionConditionInput {
+	orderId: ModelIDInput
+	providerName: ModelStringInput
+	transactionType: ModelPaymentTransactionTypeInput
+	externalId: ModelStringInput
+	paymentIntentId: ModelStringInput
+	chargeId: ModelStringInput
+	refundId: ModelStringInput
+	disputeId: ModelStringInput
+	transferId: ModelStringInput
+	payoutId: ModelStringInput
+	idempotencyKey: ModelStringInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	status: ModelStringInput
+	payloadSnapshot: ModelStringInput
+	occurredAt: ModelStringInput
+	processedAt: ModelStringInput
+	and: [ModelPaymentTransactionConditionInput]
+	or: [ModelPaymentTransactionConditionInput]
+	not: ModelPaymentTransactionConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelPaymentTransactionConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [PaymentTransaction]!
+	nextToken: String
+}
+
+input ModelPaymentTransactionFilterInput {
+	orderId: ModelIDInput
+	providerName: ModelStringInput
+	transactionType: ModelPaymentTransactionTypeInput
+	externalId: ModelStringInput
+	paymentIntentId: ModelStringInput
+	chargeId: ModelStringInput
+	refundId: ModelStringInput
+	disputeId: ModelStringInput
+	transferId: ModelStringInput
+	payoutId: ModelStringInput
+	idempotencyKey: ModelStringInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	status: ModelStringInput
+	payloadSnapshot: ModelStringInput
+	occurredAt: ModelStringInput
+	processedAt: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelPaymentTransactionFilterInput]
+	or: [ModelPaymentTransactionFilterInput]
+	not: ModelPaymentTransactionFilterInput
+}
+
+input ModelPaymentTransactionTypeInput {
+	eq: PaymentTransactionType
+	ne: PaymentTransactionType
+}
+
+input ModelPayoutChannelStatusInput {
+	eq: PayoutChannelStatus
+	ne: PayoutChannelStatus
+}
+
+input ModelPayoutConditionInput {
+	providerUserId: ModelIDInput
+	orderId: ModelIDInput
+	transferId: ModelStringInput
+	payoutId: ModelStringInput
+	destinationAccountId: ModelStringInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	status: ModelPayoutChannelStatusInput
+	failureCode: ModelStringInput
+	failureReason: ModelStringInput
+	scheduledAt: ModelStringInput
+	paidAt: ModelStringInput
+	and: [ModelPayoutConditionInput]
+	or: [ModelPayoutConditionInput]
+	not: ModelPayoutConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelPayoutConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [Payout]!
+	nextToken: String
+}
+
+input ModelPayoutFilterInput {
+	providerUserId: ModelIDInput
+	orderId: ModelIDInput
+	transferId: ModelStringInput
+	payoutId: ModelStringInput
+	destinationAccountId: ModelStringInput
+	amountCents: ModelIntInput
+	currency: ModelStringInput
+	status: ModelPayoutChannelStatusInput
+	failureCode: ModelStringInput
+	failureReason: ModelStringInput
+	scheduledAt: ModelStringInput
+	paidAt: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelPayoutFilterInput]
+	or: [ModelPayoutFilterInput]
+	not: ModelPayoutFilterInput
+}
+
+input ModelPayoutStatusInput {
+	eq: PayoutStatus
+	ne: PayoutStatus
+}
+
+input ModelProviderConditionInput {
+	email: ModelStringInput
+	username: ModelStringInput
+	status: ModelStringInput
+	phone: ModelStringInput
+	city: ModelStringInput
+	curp: ModelStringInput
+	vehicleModel: ModelStringInput
+	vehiclePlate: ModelStringInput
+	vehicleTier: ModelStringInput
+	earningsMultiplier: ModelFloatInput
+	profilePhotoUri: ModelStringInput
+	licensePhotoUri: ModelStringInput
+	circulationCardPhotoUri: ModelStringInput
+	reviewedAt: ModelStringInput
+	rejectionReason: ModelStringInput
+	userId: ModelIDInput
+	statusIndex: ModelStringInput
+	stripeAccountId: ModelStringInput
+	stripeAccountStatus: ModelStringInput
+	stripeChargesEnabled: ModelBooleanInput
+	stripePayoutsEnabled: ModelBooleanInput
+	stripeDetailsSubmitted: ModelBooleanInput
+	stripeExternalAccountLast4: ModelStringInput
+	stripeOnboardingCompletedAt: ModelStringInput
+	pendingPayoutCents: ModelIntInput
+	lastPayoutAt: ModelStringInput
+	totalEarningsCents: ModelIntInput
+	and: [ModelProviderConditionInput]
+	or: [ModelProviderConditionInput]
+	not: ModelProviderConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelProviderConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [Provider]!
+	nextToken: String
+}
+
+input ModelProviderFilterInput {
+	email: ModelStringInput
+	username: ModelStringInput
+	status: ModelStringInput
+	phone: ModelStringInput
+	city: ModelStringInput
+	curp: ModelStringInput
+	vehicleModel: ModelStringInput
+	vehiclePlate: ModelStringInput
+	vehicleTier: ModelStringInput
+	earningsMultiplier: ModelFloatInput
+	profilePhotoUri: ModelStringInput
+	licensePhotoUri: ModelStringInput
+	circulationCardPhotoUri: ModelStringInput
+	reviewedAt: ModelStringInput
+	rejectionReason: ModelStringInput
+	userId: ModelIDInput
+	statusIndex: ModelStringInput
+	stripeAccountId: ModelStringInput
+	stripeAccountStatus: ModelStringInput
+	stripeChargesEnabled: ModelBooleanInput
+	stripePayoutsEnabled: ModelBooleanInput
+	stripeDetailsSubmitted: ModelBooleanInput
+	stripeExternalAccountLast4: ModelStringInput
+	stripeOnboardingCompletedAt: ModelStringInput
+	pendingPayoutCents: ModelIntInput
+	lastPayoutAt: ModelStringInput
+	totalEarningsCents: ModelIntInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelProviderFilterInput]
+	or: [ModelProviderFilterInput]
+	not: ModelProviderFilterInput
+}
+
+input ModelRefundStatusInput {
+	eq: RefundStatus
+	ne: RefundStatus
+}
+
+input ModelSavedPlaceByUserIdAndSortCompositeKeyConditionInput {
+	eq: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+	le: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+	lt: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+	ge: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+	gt: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+	between: [ModelSavedPlaceByUserIdAndSortCompositeKeyInput]
+	beginsWith: ModelSavedPlaceByUserIdAndSortCompositeKeyInput
+}
+
+input ModelSavedPlaceByUserIdAndSortCompositeKeyInput {
+	sortIndex: Int
+	createdAtKey: String
+}
+
+input ModelSavedPlaceConditionInput {
+	label: ModelStringInput
+	address: ModelStringInput
+	displayName: ModelStringInput
+	latitude: ModelFloatInput
+	longitude: ModelFloatInput
+	icon: ModelStringInput
+	userId: ModelIDInput
+	sortIndex: ModelIntInput
+	createdAtKey: ModelStringInput
+	and: [ModelSavedPlaceConditionInput]
+	or: [ModelSavedPlaceConditionInput]
+	not: ModelSavedPlaceConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	owner: ModelStringInput
+}
+
+type ModelSavedPlaceConnection @aws_iam
+@aws_cognito_user_pools {
+	items: [SavedPlace]!
+	nextToken: String
+}
+
+input ModelSavedPlaceFilterInput {
+	label: ModelStringInput
+	address: ModelStringInput
+	displayName: ModelStringInput
+	latitude: ModelFloatInput
+	longitude: ModelFloatInput
+	icon: ModelStringInput
+	userId: ModelIDInput
+	sortIndex: ModelIntInput
+	createdAtKey: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelSavedPlaceFilterInput]
+	or: [ModelSavedPlaceFilterInput]
+	not: ModelSavedPlaceFilterInput
+	owner: ModelStringInput
+}
+
+input ModelSizeInput {
+	ne: Int
+	eq: Int
+	le: Int
+	lt: Int
+	ge: Int
+	gt: Int
+	between: [Int]
+}
+
+enum ModelSortDirection {
+	ASC
+	DESC
+}
+
+input ModelStringInput {
+	ne: String
+	eq: String
+	le: String
+	lt: String
+	ge: String
+	gt: String
+	contains: String
+	notContains: String
+	between: [String]
+	beginsWith: String
+	attributeExists: Boolean
+	attributeType: ModelAttributeTypes
+	size: ModelSizeInput
+}
+
+input ModelStringKeyConditionInput {
+	eq: String
+	le: String
+	lt: String
+	ge: String
+	gt: String
+	between: [String]
+	beginsWith: String
+}
+
+input ModelSubscriptionAdminNotificationFilterInput {
+	type: ModelSubscriptionStringInput
+	title: ModelSubscriptionStringInput
+	message: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	providerId: ModelSubscriptionIDInput
+	userId: ModelSubscriptionIDInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionAdminNotificationFilterInput]
+	or: [ModelSubscriptionAdminNotificationFilterInput]
+}
+
+input ModelSubscriptionAuditTrailFilterInput {
+	actorType: ModelSubscriptionStringInput
+	actorId: ModelSubscriptionStringInput
+	entityType: ModelSubscriptionStringInput
+	entityId: ModelSubscriptionStringInput
+	actionType: ModelSubscriptionStringInput
+	beforeSnapshot: ModelSubscriptionStringInput
+	afterSnapshot: ModelSubscriptionStringInput
+	correlationId: ModelSubscriptionStringInput
+	ipAddress: ModelSubscriptionStringInput
+	userAgent: ModelSubscriptionStringInput
+	createdAtUtc: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionAuditTrailFilterInput]
+	or: [ModelSubscriptionAuditTrailFilterInput]
+}
+
+input ModelSubscriptionBooleanInput {
+	ne: Boolean
+	eq: Boolean
+}
+
+input ModelSubscriptionCarFilterInput {
+	type: ModelSubscriptionStringInput
+	latitude: ModelSubscriptionFloatInput
+	longitude: ModelSubscriptionFloatInput
+	heading: ModelSubscriptionFloatInput
+	isActive: ModelSubscriptionBooleanInput
+	userId: ModelSubscriptionIDInput
+	orderID: ModelSubscriptionIDInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionCarFilterInput]
+	or: [ModelSubscriptionCarFilterInput]
+}
+
+input ModelSubscriptionDisputeFilterInput {
+	stripeDisputeId: ModelSubscriptionStringInput
+	chargeId: ModelSubscriptionStringInput
+	paymentIntentId: ModelSubscriptionStringInput
+	orderId: ModelSubscriptionIDInput
+	amountCents: ModelSubscriptionIntInput
+	currency: ModelSubscriptionStringInput
+	reason: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	evidenceSubmitted: ModelSubscriptionBooleanInput
+	evidenceDueBy: ModelSubscriptionStringInput
+	createdAt: ModelSubscriptionStringInput
+	resolvedAt: ModelSubscriptionStringInput
+	finalOutcome: ModelSubscriptionStringInput
+	orderCompromised: ModelSubscriptionBooleanInput
+	lostAmountCents: ModelSubscriptionIntInput
+	id: ModelSubscriptionIDInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionDisputeFilterInput]
+	or: [ModelSubscriptionDisputeFilterInput]
+}
+
+input ModelSubscriptionFloatInput {
+	ne: Float
+	eq: Float
+	le: Float
+	lt: Float
+	ge: Float
+	gt: Float
+	between: [Float]
+	in: [Float]
+	notIn: [Float]
+}
+
+input ModelSubscriptionIDInput {
+	ne: ID
+	eq: ID
+	le: ID
+	lt: ID
+	ge: ID
+	gt: ID
+	contains: ID
+	notContains: ID
+	between: [ID]
+	beginsWith: ID
+	in: [ID]
+	notIn: [ID]
+}
+
+input ModelSubscriptionIntInput {
+	ne: Int
+	eq: Int
+	le: Int
+	lt: Int
+	ge: Int
+	gt: Int
+	between: [Int]
+	in: [Int]
+	notIn: [Int]
+}
+
+input ModelSubscriptionLedgerEntryFilterInput {
+	orderId: ModelSubscriptionIDInput
+	accountCode: ModelSubscriptionStringInput
+	entryType: ModelSubscriptionStringInput
+	amountCents: ModelSubscriptionIntInput
+	currency: ModelSubscriptionStringInput
+	referenceType: ModelSubscriptionStringInput
+	referenceId: ModelSubscriptionStringInput
+	idempotencyKey: ModelSubscriptionStringInput
+	correlationId: ModelSubscriptionStringInput
+	description: ModelSubscriptionStringInput
+	occurredAt: ModelSubscriptionStringInput
+	recordedAt: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionLedgerEntryFilterInput]
+	or: [ModelSubscriptionLedgerEntryFilterInput]
+}
+
+input ModelSubscriptionMessageFilterInput {
+	orderId: ModelSubscriptionIDInput
+	senderId: ModelSubscriptionIDInput
+	senderRole: ModelSubscriptionStringInput
+	content: ModelSubscriptionStringInput
+	iv: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionMessageFilterInput]
+	or: [ModelSubscriptionMessageFilterInput]
+}
+
+input ModelSubscriptionOrderFilterInput {
+	type: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	fareTotal: ModelSubscriptionFloatInput
+	baseFare: ModelSubscriptionFloatInput
+	multiplierApplied: ModelSubscriptionFloatInput
+	distance: ModelSubscriptionFloatInput
+	originAddress: ModelSubscriptionStringInput
+	destAddress: ModelSubscriptionStringInput
+	originLatitude: ModelSubscriptionFloatInput
+	originLongitude: ModelSubscriptionFloatInput
+	destLatitude: ModelSubscriptionFloatInput
+	destLongitude: ModelSubscriptionFloatInput
+	passengerUsername: ModelSubscriptionStringInput
+	preferences: ModelSubscriptionStringInput
+	scheduledFor: ModelSubscriptionStringInput
+	userId: ModelSubscriptionIDInput
+	createdAtKey: ModelSubscriptionStringInput
+	carId: ModelSubscriptionIDInput
+	passengerRating: ModelSubscriptionIntInput
+	passengerComment: ModelSubscriptionStringInput
+	passengerReviewedAt: ModelSubscriptionStringInput
+	providerRating: ModelSubscriptionIntInput
+	providerComment: ModelSubscriptionStringInput
+	providerReviewedAt: ModelSubscriptionStringInput
+	tipAmount: ModelSubscriptionFloatInput
+	paymentProvider: ModelSubscriptionStringInput
+	paymentIntentId: ModelSubscriptionStringInput
+	paymentStatus: ModelSubscriptionStringInput
+	currency: ModelSubscriptionStringInput
+	amountAuthorizedCents: ModelSubscriptionIntInput
+	amountCapturedCents: ModelSubscriptionIntInput
+	platformFeeAmountCents: ModelSubscriptionIntInput
+	providerEarningsAmountCents: ModelSubscriptionIntInput
+	transferId: ModelSubscriptionStringInput
+	payoutStatus: ModelSubscriptionStringInput
+	payoutId: ModelSubscriptionStringInput
+	refundAmountCents: ModelSubscriptionIntInput
+	refundStatus: ModelSubscriptionStringInput
+	paymentCapturedAt: ModelSubscriptionStringInput
+	disputeId: ModelSubscriptionStringInput
+	disputeStatus: ModelSubscriptionStringInput
+	disputeAmountCents: ModelSubscriptionIntInput
+	disputeLostAmountCents: ModelSubscriptionIntInput
+	orderCompromised: ModelSubscriptionBooleanInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionOrderFilterInput]
+	or: [ModelSubscriptionOrderFilterInput]
+}
+
+input ModelSubscriptionPaymentTransactionFilterInput {
+	orderId: ModelSubscriptionIDInput
+	providerName: ModelSubscriptionStringInput
+	transactionType: ModelSubscriptionStringInput
+	externalId: ModelSubscriptionStringInput
+	paymentIntentId: ModelSubscriptionStringInput
+	chargeId: ModelSubscriptionStringInput
+	refundId: ModelSubscriptionStringInput
+	disputeId: ModelSubscriptionStringInput
+	transferId: ModelSubscriptionStringInput
+	payoutId: ModelSubscriptionStringInput
+	idempotencyKey: ModelSubscriptionStringInput
+	amountCents: ModelSubscriptionIntInput
+	currency: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	payloadSnapshot: ModelSubscriptionStringInput
+	occurredAt: ModelSubscriptionStringInput
+	processedAt: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionPaymentTransactionFilterInput]
+	or: [ModelSubscriptionPaymentTransactionFilterInput]
+}
+
+input ModelSubscriptionPayoutFilterInput {
+	providerUserId: ModelSubscriptionIDInput
+	orderId: ModelSubscriptionIDInput
+	transferId: ModelSubscriptionStringInput
+	payoutId: ModelSubscriptionStringInput
+	destinationAccountId: ModelSubscriptionStringInput
+	amountCents: ModelSubscriptionIntInput
+	currency: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	failureCode: ModelSubscriptionStringInput
+	failureReason: ModelSubscriptionStringInput
+	scheduledAt: ModelSubscriptionStringInput
+	paidAt: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionPayoutFilterInput]
+	or: [ModelSubscriptionPayoutFilterInput]
+}
+
+input ModelSubscriptionProviderFilterInput {
+	email: ModelSubscriptionStringInput
+	username: ModelSubscriptionStringInput
+	status: ModelSubscriptionStringInput
+	phone: ModelSubscriptionStringInput
+	city: ModelSubscriptionStringInput
+	curp: ModelSubscriptionStringInput
+	vehicleModel: ModelSubscriptionStringInput
+	vehiclePlate: ModelSubscriptionStringInput
+	vehicleTier: ModelSubscriptionStringInput
+	earningsMultiplier: ModelSubscriptionFloatInput
+	profilePhotoUri: ModelSubscriptionStringInput
+	licensePhotoUri: ModelSubscriptionStringInput
+	circulationCardPhotoUri: ModelSubscriptionStringInput
+	reviewedAt: ModelSubscriptionStringInput
+	rejectionReason: ModelSubscriptionStringInput
+	userId: ModelSubscriptionIDInput
+	statusIndex: ModelSubscriptionStringInput
+	stripeAccountId: ModelSubscriptionStringInput
+	stripeAccountStatus: ModelSubscriptionStringInput
+	stripeChargesEnabled: ModelSubscriptionBooleanInput
+	stripePayoutsEnabled: ModelSubscriptionBooleanInput
+	stripeDetailsSubmitted: ModelSubscriptionBooleanInput
+	stripeExternalAccountLast4: ModelSubscriptionStringInput
+	stripeOnboardingCompletedAt: ModelSubscriptionStringInput
+	pendingPayoutCents: ModelSubscriptionIntInput
+	lastPayoutAt: ModelSubscriptionStringInput
+	totalEarningsCents: ModelSubscriptionIntInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionProviderFilterInput]
+	or: [ModelSubscriptionProviderFilterInput]
+}
+
+input ModelSubscriptionSavedPlaceFilterInput {
+	label: ModelSubscriptionStringInput
+	address: ModelSubscriptionStringInput
+	displayName: ModelSubscriptionStringInput
+	latitude: ModelSubscriptionFloatInput
+	longitude: ModelSubscriptionFloatInput
+	icon: ModelSubscriptionStringInput
+	userId: ModelSubscriptionIDInput
+	sortIndex: ModelSubscriptionIntInput
+	createdAtKey: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionSavedPlaceFilterInput]
+	or: [ModelSubscriptionSavedPlaceFilterInput]
+	owner: ModelStringInput
+}
+
+input ModelSubscriptionStringInput {
+	ne: String
+	eq: String
+	le: String
+	lt: String
+	ge: String
+	gt: String
+	contains: String
+	notContains: String
+	between: [String]
+	beginsWith: String
+	in: [String]
+	notIn: [String]
+}
+
+input ModelSubscriptionUserFilterInput {
+	username: ModelSubscriptionStringInput
+	email: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionUserFilterInput]
+	or: [ModelSubscriptionUserFilterInput]
+}
+
+input ModelSubscriptionWebhookEventFilterInput {
+	providerName: ModelSubscriptionStringInput
+	eventId: ModelSubscriptionStringInput
+	eventType: ModelSubscriptionStringInput
+	signature: ModelSubscriptionStringInput
+	orderId: ModelSubscriptionIDInput
+	paymentIntentId: ModelSubscriptionStringInput
+	processingStatus: ModelSubscriptionStringInput
+	processingAttempts: ModelSubscriptionIntInput
+	deadLetteredAt: ModelSubscriptionStringInput
+	receivedAt: ModelSubscriptionStringInput
+	processedAt: ModelSubscriptionStringInput
+	payloadSnapshot: ModelSubscriptionStringInput
+	processingError: ModelSubscriptionStringInput
+	id: ModelSubscriptionIDInput
+	createdAt: ModelSubscriptionStringInput
+	updatedAt: ModelSubscriptionStringInput
+	and: [ModelSubscriptionWebhookEventFilterInput]
+	or: [ModelSubscriptionWebhookEventFilterInput]
+}
+
+input ModelUserConditionInput {
+	username: ModelStringInput
+	email: ModelStringInput
+	and: [ModelUserConditionInput]
+	or: [ModelUserConditionInput]
+	not: ModelUserConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelUserConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [User]!
+	nextToken: String
+}
+
+input ModelUserFilterInput {
+	username: ModelStringInput
+	email: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelUserFilterInput]
+	or: [ModelUserFilterInput]
+	not: ModelUserFilterInput
+}
+
+input ModelWebhookEventConditionInput {
+	providerName: ModelStringInput
+	eventId: ModelStringInput
+	eventType: ModelStringInput
+	signature: ModelStringInput
+	orderId: ModelIDInput
+	paymentIntentId: ModelStringInput
+	processingStatus: ModelWebhookProcessingStatusInput
+	processingAttempts: ModelIntInput
+	deadLetteredAt: ModelStringInput
+	receivedAt: ModelStringInput
+	processedAt: ModelStringInput
+	payloadSnapshot: ModelStringInput
+	processingError: ModelStringInput
+	and: [ModelWebhookEventConditionInput]
+	or: [ModelWebhookEventConditionInput]
+	not: ModelWebhookEventConditionInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+}
+
+type ModelWebhookEventConnection @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	items: [WebhookEvent]!
+	nextToken: String
+}
+
+input ModelWebhookEventFilterInput {
+	providerName: ModelStringInput
+	eventId: ModelStringInput
+	eventType: ModelStringInput
+	signature: ModelStringInput
+	orderId: ModelIDInput
+	paymentIntentId: ModelStringInput
+	processingStatus: ModelWebhookProcessingStatusInput
+	processingAttempts: ModelIntInput
+	deadLetteredAt: ModelStringInput
+	receivedAt: ModelStringInput
+	processedAt: ModelStringInput
+	payloadSnapshot: ModelStringInput
+	processingError: ModelStringInput
+	id: ModelIDInput
+	createdAt: ModelStringInput
+	updatedAt: ModelStringInput
+	and: [ModelWebhookEventFilterInput]
+	or: [ModelWebhookEventFilterInput]
+	not: ModelWebhookEventFilterInput
+}
+
+input ModelWebhookProcessingStatusInput {
+	eq: WebhookProcessingStatus
+	ne: WebhookProcessingStatus
+}
+
+type Order @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	type: String!
+	status: OrderStatus!
+	fareTotal: Float!
+	baseFare: Float!
+	multiplierApplied: Float!
+	distance: Float!
+	originAddress: String
+	destAddress: String
+	originLatitude: Float!
+	originLongitude: Float!
+	destLatitude: Float!
+	destLongitude: Float!
+	passengerUsername: String!
+	preferences: [String]
+	scheduledFor: AWSDateTime
+	userId: ID!
+	createdAtKey: String
+	carId: ID
+	passengerRating: Int
+	passengerComment: String
+	passengerReviewedAt: AWSDateTime
+	providerRating: Int
+	providerComment: String
+	providerReviewedAt: AWSDateTime
+	tipAmount: Float
+	paymentProvider: String
+	paymentIntentId: String
+	paymentStatus: PaymentStatus
+	currency: String
+	amountAuthorizedCents: Int
+	amountCapturedCents: Int
+	platformFeeAmountCents: Int
+	providerEarningsAmountCents: Int
+	transferId: String
+	payoutStatus: PayoutStatus
+	payoutId: String
+	refundAmountCents: Int
+	refundStatus: RefundStatus
+	paymentCapturedAt: AWSDateTime
+	disputeId: String
+	disputeStatus: DisputeStatus
+	disputeAmountCents: Int
+	disputeLostAmountCents: Int
+	orderCompromised: Boolean
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum OrderStatus {
+	SCHEDULED
+	PENDING
+	ACCEPTED
+	ARRIVED
+	IN_PROGRESS
+	COMPLETED
+	CANCELLED
+}
+
+enum PaymentStatus {
+	REQUIRES_PAYMENT_METHOD
+	REQUIRES_ACTION
+	AUTHORIZED
+	CAPTURED
+	FAILED
+	CANCELED
+	REFUNDED
+	PARTIALLY_REFUNDED
+	DISPUTE_OPEN
+	DISPUTE_UNDER_REVIEW
+	DISPUTE_WON
+	DISPUTE_LOST
+}
+
+type PaymentTransaction @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	orderId: ID!
+	providerName: String!
+	transactionType: PaymentTransactionType!
+	externalId: String
+	paymentIntentId: String
+	chargeId: String
+	refundId: String
+	disputeId: String
+	transferId: String
+	payoutId: String
+	idempotencyKey: String
+	amountCents: Int
+	currency: String
+	status: String
+	payloadSnapshot: String
+	occurredAt: AWSDateTime
+	processedAt: AWSDateTime
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum PaymentTransactionType {
+	PAYMENT_INTENT_CREATED
+	PAYMENT_AUTHORIZED
+	PAYMENT_CAPTURED
+	PAYMENT_FAILED
+	REFUND_CREATED
+	REFUND_SUCCEEDED
+	REFUND_FAILED
+	DISPUTE_OPENED
+	DISPUTE_UPDATED
+	DISPUTE_CLOSED
+	DISPUTE_FUNDS_WITHDRAWN
+	DISPUTE_FUNDS_REINSTATED
+	TRANSFER_CREATED
+	PAYOUT_CREATED
+	PAYOUT_PAID
+	PAYOUT_FAILED
+}
+
+type Payout @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	providerUserId: ID!
+	orderId: ID
+	transferId: String
+	payoutId: String
+	destinationAccountId: String
+	amountCents: Int!
+	currency: String!
+	status: PayoutChannelStatus!
+	failureCode: String
+	failureReason: String
+	scheduledAt: AWSDateTime
+	paidAt: AWSDateTime
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum PayoutChannelStatus {
+	NOT_REQUESTED
+	PENDING
+	IN_TRANSIT
+	PAID
+	FAILED
+	CANCELED
+}
+
+enum PayoutStatus {
+	NOT_REQUESTED
+	PENDING
+	IN_TRANSIT
+	PAID
+	FAILED
+}
+
+type Provider @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	email: AWSEmail!
+	username: String!
+	status: String!
+	phone: String
+	city: String
+	curp: String
+	vehicleModel: String
+	vehiclePlate: String
+	vehicleTier: String
+	earningsMultiplier: Float
+	profilePhotoUri: String
+	licensePhotoUri: String
+	circulationCardPhotoUri: String
+	reviewedAt: AWSDateTime
+	rejectionReason: String
+	userId: ID!
+	statusIndex: String
+	stripeAccountId: String
+	stripeAccountStatus: String
+	stripeChargesEnabled: Boolean
+	stripePayoutsEnabled: Boolean
+	stripeDetailsSubmitted: Boolean
+	stripeExternalAccountLast4: String
+	stripeOnboardingCompletedAt: AWSDateTime
+	pendingPayoutCents: Int
+	lastPayoutAt: AWSDateTime
+	totalEarningsCents: Int
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum RefundStatus {
+	NONE
+	PENDING
+	SUCCEEDED
+	FAILED
+	PARTIAL
+}
+
+type SavedPlace @aws_iam
+@aws_cognito_user_pools {
+	label: String!
+	address: String!
+	displayName: String
+	latitude: Float!
+	longitude: Float!
+	icon: String
+	userId: ID!
+	sortIndex: Int
+	createdAtKey: String
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+	owner: String
+}
+
+input UpdateAdminNotificationInput {
+	type: String
+	title: String
+	message: String
+	status: String
+	providerId: ID
+	userId: ID
+	id: ID!
+}
+
+input UpdateAuditTrailInput {
+	actorType: String
+	actorId: String
+	entityType: String
+	entityId: String
+	actionType: String
+	beforeSnapshot: String
+	afterSnapshot: String
+	correlationId: String
+	ipAddress: String
+	userAgent: String
+	createdAtUtc: AWSDateTime
+	id: ID!
+}
+
+input UpdateCarInput {
+	type: String
+	latitude: Float
+	longitude: Float
+	heading: Float
+	isActive: Boolean
+	userId: ID
+	orderID: ID
+	id: ID!
+}
+
+input UpdateDisputeInput {
+	stripeDisputeId: String
+	chargeId: String
+	paymentIntentId: String
+	orderId: ID
+	amountCents: Int
+	currency: String
+	reason: String
+	status: DisputeStatus
+	evidenceSubmitted: Boolean
+	evidenceDueBy: AWSDateTime
+	createdAt: AWSDateTime
+	resolvedAt: AWSDateTime
+	finalOutcome: String
+	orderCompromised: Boolean
+	lostAmountCents: Int
+	id: ID!
+}
+
+input UpdateLedgerEntryInput {
+	orderId: ID
+	accountCode: String
+	entryType: LedgerEntryType
+	amountCents: Int
+	currency: String
+	referenceType: LedgerReferenceType
+	referenceId: String
+	idempotencyKey: String
+	correlationId: String
+	description: String
+	occurredAt: AWSDateTime
+	recordedAt: AWSDateTime
+	id: ID!
+}
+
+input UpdateMessageInput {
+	orderId: ID
+	senderId: ID
+	senderRole: MessageSenderRole
+	content: String
+	iv: String
+	id: ID!
+}
+
+input UpdateOrderInput {
+	type: String
+	status: OrderStatus
+	fareTotal: Float
+	baseFare: Float
+	multiplierApplied: Float
+	distance: Float
+	originAddress: String
+	destAddress: String
+	originLatitude: Float
+	originLongitude: Float
+	destLatitude: Float
+	destLongitude: Float
+	passengerUsername: String
+	preferences: [String]
+	scheduledFor: AWSDateTime
+	userId: ID
+	createdAtKey: String
+	carId: ID
+	passengerRating: Int
+	passengerComment: String
+	passengerReviewedAt: AWSDateTime
+	providerRating: Int
+	providerComment: String
+	providerReviewedAt: AWSDateTime
+	tipAmount: Float
+	paymentProvider: String
+	paymentIntentId: String
+	paymentStatus: PaymentStatus
+	currency: String
+	amountAuthorizedCents: Int
+	amountCapturedCents: Int
+	platformFeeAmountCents: Int
+	providerEarningsAmountCents: Int
+	transferId: String
+	payoutStatus: PayoutStatus
+	payoutId: String
+	refundAmountCents: Int
+	refundStatus: RefundStatus
+	paymentCapturedAt: AWSDateTime
+	disputeId: String
+	disputeStatus: DisputeStatus
+	disputeAmountCents: Int
+	disputeLostAmountCents: Int
+	orderCompromised: Boolean
+	id: ID!
+}
+
+input UpdatePaymentTransactionInput {
+	orderId: ID
+	providerName: String
+	transactionType: PaymentTransactionType
+	externalId: String
+	paymentIntentId: String
+	chargeId: String
+	refundId: String
+	disputeId: String
+	transferId: String
+	payoutId: String
+	idempotencyKey: String
+	amountCents: Int
+	currency: String
+	status: String
+	payloadSnapshot: String
+	occurredAt: AWSDateTime
+	processedAt: AWSDateTime
+	id: ID!
+}
+
+input UpdatePayoutInput {
+	providerUserId: ID
+	orderId: ID
+	transferId: String
+	payoutId: String
+	destinationAccountId: String
+	amountCents: Int
+	currency: String
+	status: PayoutChannelStatus
+	failureCode: String
+	failureReason: String
+	scheduledAt: AWSDateTime
+	paidAt: AWSDateTime
+	id: ID!
+}
+
+input UpdateProviderInput {
+	email: AWSEmail
+	username: String
+	status: String
+	phone: String
+	city: String
+	curp: String
+	vehicleModel: String
+	vehiclePlate: String
+	vehicleTier: String
+	earningsMultiplier: Float
+	profilePhotoUri: String
+	licensePhotoUri: String
+	circulationCardPhotoUri: String
+	reviewedAt: AWSDateTime
+	rejectionReason: String
+	userId: ID
+	statusIndex: String
+	stripeAccountId: String
+	stripeAccountStatus: String
+	stripeChargesEnabled: Boolean
+	stripePayoutsEnabled: Boolean
+	stripeDetailsSubmitted: Boolean
+	stripeExternalAccountLast4: String
+	stripeOnboardingCompletedAt: AWSDateTime
+	pendingPayoutCents: Int
+	lastPayoutAt: AWSDateTime
+	totalEarningsCents: Int
+	id: ID!
+}
+
+input UpdateSavedPlaceInput {
+	label: String
+	address: String
+	displayName: String
+	latitude: Float
+	longitude: Float
+	icon: String
+	userId: ID
+	sortIndex: Int
+	createdAtKey: String
+	id: ID!
+}
+
+input UpdateUserInput {
+	username: String
+	email: String
+	id: ID!
+}
+
+input UpdateWebhookEventInput {
+	providerName: String
+	eventId: String
+	eventType: String
+	signature: String
+	orderId: ID
+	paymentIntentId: String
+	processingStatus: WebhookProcessingStatus
+	processingAttempts: Int
+	deadLetteredAt: AWSDateTime
+	receivedAt: AWSDateTime
+	processedAt: AWSDateTime
+	payloadSnapshot: String
+	processingError: String
+	id: ID!
+}
+
+type User @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	username: String!
+	email: String
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+type WebhookEvent @aws_api_key
+@aws_iam
+@aws_cognito_user_pools {
+	providerName: String!
+	eventId: String!
+	eventType: String!
+	signature: String
+	orderId: ID
+	paymentIntentId: String
+	processingStatus: WebhookProcessingStatus!
+	processingAttempts: Int
+	deadLetteredAt: AWSDateTime
+	receivedAt: AWSDateTime
+	processedAt: AWSDateTime
+	payloadSnapshot: String
+	processingError: String
+	id: ID!
+	createdAt: AWSDateTime!
+	updatedAt: AWSDateTime!
+}
+
+enum WebhookProcessingStatus {
+	RECEIVED
+	PROCESSING
+	PROCESSED
+	FAILED
+	DEAD_LETTERED
+}
+
+type Mutation @aws_iam {
+	createUser(input: CreateUserInput!, condition: ModelUserConditionInput): User
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateUser(input: UpdateUserInput!, condition: ModelUserConditionInput): User
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteUser(input: DeleteUserInput!, condition: ModelUserConditionInput): User
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createProvider(input: CreateProviderInput!, condition: ModelProviderConditionInput): Provider
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateProvider(input: UpdateProviderInput!, condition: ModelProviderConditionInput): Provider
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteProvider(input: DeleteProviderInput!, condition: ModelProviderConditionInput): Provider
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createCar(input: CreateCarInput!, condition: ModelCarConditionInput): Car
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateCar(input: UpdateCarInput!, condition: ModelCarConditionInput): Car
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteCar(input: DeleteCarInput!, condition: ModelCarConditionInput): Car
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createOrder(input: CreateOrderInput!, condition: ModelOrderConditionInput): Order
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateOrder(input: UpdateOrderInput!, condition: ModelOrderConditionInput): Order
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteOrder(input: DeleteOrderInput!, condition: ModelOrderConditionInput): Order
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createPaymentTransaction(input: CreatePaymentTransactionInput!, condition: ModelPaymentTransactionConditionInput): PaymentTransaction
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updatePaymentTransaction(input: UpdatePaymentTransactionInput!, condition: ModelPaymentTransactionConditionInput): PaymentTransaction
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deletePaymentTransaction(input: DeletePaymentTransactionInput!, condition: ModelPaymentTransactionConditionInput): PaymentTransaction
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createLedgerEntry(input: CreateLedgerEntryInput!, condition: ModelLedgerEntryConditionInput): LedgerEntry
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateLedgerEntry(input: UpdateLedgerEntryInput!, condition: ModelLedgerEntryConditionInput): LedgerEntry
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteLedgerEntry(input: DeleteLedgerEntryInput!, condition: ModelLedgerEntryConditionInput): LedgerEntry
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createPayout(input: CreatePayoutInput!, condition: ModelPayoutConditionInput): Payout
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updatePayout(input: UpdatePayoutInput!, condition: ModelPayoutConditionInput): Payout
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deletePayout(input: DeletePayoutInput!, condition: ModelPayoutConditionInput): Payout
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createDispute(input: CreateDisputeInput!, condition: ModelDisputeConditionInput): Dispute
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateDispute(input: UpdateDisputeInput!, condition: ModelDisputeConditionInput): Dispute
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteDispute(input: DeleteDisputeInput!, condition: ModelDisputeConditionInput): Dispute
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createWebhookEvent(input: CreateWebhookEventInput!, condition: ModelWebhookEventConditionInput): WebhookEvent
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateWebhookEvent(input: UpdateWebhookEventInput!, condition: ModelWebhookEventConditionInput): WebhookEvent
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteWebhookEvent(input: DeleteWebhookEventInput!, condition: ModelWebhookEventConditionInput): WebhookEvent
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createAuditTrail(input: CreateAuditTrailInput!, condition: ModelAuditTrailConditionInput): AuditTrail
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateAuditTrail(input: UpdateAuditTrailInput!, condition: ModelAuditTrailConditionInput): AuditTrail
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteAuditTrail(input: DeleteAuditTrailInput!, condition: ModelAuditTrailConditionInput): AuditTrail
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createMessage(input: CreateMessageInput!, condition: ModelMessageConditionInput): Message
+		@aws_iam
+@aws_cognito_user_pools
+	updateMessage(input: UpdateMessageInput!, condition: ModelMessageConditionInput): Message
+		@aws_iam
+@aws_cognito_user_pools
+	deleteMessage(input: DeleteMessageInput!, condition: ModelMessageConditionInput): Message
+		@aws_iam
+@aws_cognito_user_pools
+	createAdminNotification(input: CreateAdminNotificationInput!, condition: ModelAdminNotificationConditionInput): AdminNotification
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	updateAdminNotification(input: UpdateAdminNotificationInput!, condition: ModelAdminNotificationConditionInput): AdminNotification
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	deleteAdminNotification(input: DeleteAdminNotificationInput!, condition: ModelAdminNotificationConditionInput): AdminNotification
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	createSavedPlace(input: CreateSavedPlaceInput!, condition: ModelSavedPlaceConditionInput): SavedPlace
+		@aws_iam
+@aws_cognito_user_pools
+	updateSavedPlace(input: UpdateSavedPlaceInput!, condition: ModelSavedPlaceConditionInput): SavedPlace
+		@aws_iam
+@aws_cognito_user_pools
+	deleteSavedPlace(input: DeleteSavedPlaceInput!, condition: ModelSavedPlaceConditionInput): SavedPlace
+		@aws_iam
+@aws_cognito_user_pools
+	sendSecureChatMessage(
+		orderId: ID!,
+		senderRole: MessageSenderRole!,
+		content: String!,
+		iv: String!
+	): Message
+		@aws_iam
+@aws_cognito_user_pools
+}
+
+type Query {
+	getUser(id: ID!): User
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listUsers(filter: ModelUserFilterInput, limit: Int, nextToken: String): ModelUserConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getProvider(id: ID!): Provider
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listProviders(filter: ModelProviderFilterInput, limit: Int, nextToken: String): ModelProviderConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getCar(id: ID!): Car
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listCars(filter: ModelCarFilterInput, limit: Int, nextToken: String): ModelCarConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getOrder(id: ID!): Order
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listOrders(filter: ModelOrderFilterInput, limit: Int, nextToken: String): ModelOrderConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	ordersByUserIdAndCreatedAt(
+		userId: ID!,
+		createdAtKey: ModelStringKeyConditionInput,
+		sortDirection: ModelSortDirection,
+		filter: ModelOrderFilterInput,
+		limit: Int,
+		nextToken: String
+	): ModelOrderConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getPaymentTransaction(id: ID!): PaymentTransaction
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listPaymentTransactions(filter: ModelPaymentTransactionFilterInput, limit: Int, nextToken: String): ModelPaymentTransactionConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getLedgerEntry(id: ID!): LedgerEntry
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listLedgerEntries(filter: ModelLedgerEntryFilterInput, limit: Int, nextToken: String): ModelLedgerEntryConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getPayout(id: ID!): Payout
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listPayouts(filter: ModelPayoutFilterInput, limit: Int, nextToken: String): ModelPayoutConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getDispute(id: ID!): Dispute
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listDisputes(filter: ModelDisputeFilterInput, limit: Int, nextToken: String): ModelDisputeConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getWebhookEvent(id: ID!): WebhookEvent
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listWebhookEvents(filter: ModelWebhookEventFilterInput, limit: Int, nextToken: String): ModelWebhookEventConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getAuditTrail(id: ID!): AuditTrail
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listAuditTrails(filter: ModelAuditTrailFilterInput, limit: Int, nextToken: String): ModelAuditTrailConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getMessage(id: ID!): Message
+		@aws_iam
+@aws_cognito_user_pools
+	listMessages(filter: ModelMessageFilterInput, limit: Int, nextToken: String): ModelMessageConnection
+		@aws_iam
+@aws_cognito_user_pools
+	getAdminNotification(id: ID!): AdminNotification
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	listAdminNotifications(filter: ModelAdminNotificationFilterInput, limit: Int, nextToken: String): ModelAdminNotificationConnection
+		@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	getSavedPlace(id: ID!): SavedPlace
+		@aws_iam
+@aws_cognito_user_pools
+	listSavedPlaces(filter: ModelSavedPlaceFilterInput, limit: Int, nextToken: String): ModelSavedPlaceConnection
+		@aws_iam
+@aws_cognito_user_pools
+	savedPlacesByUserIdAndSort(
+		userId: ID!,
+		sortIndexCreatedAtKey: ModelSavedPlaceByUserIdAndSortCompositeKeyConditionInput,
+		sortDirection: ModelSortDirection,
+		filter: ModelSavedPlaceFilterInput,
+		limit: Int,
+		nextToken: String
+	): ModelSavedPlaceConnection
+		@aws_iam
+@aws_cognito_user_pools
+}
+
+type Subscription {
+	onCreateUser(filter: ModelSubscriptionUserFilterInput): User
+		@aws_subscribe(mutations: ["createUser"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateUser(filter: ModelSubscriptionUserFilterInput): User
+		@aws_subscribe(mutations: ["updateUser"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteUser(filter: ModelSubscriptionUserFilterInput): User
+		@aws_subscribe(mutations: ["deleteUser"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateProvider(filter: ModelSubscriptionProviderFilterInput): Provider
+		@aws_subscribe(mutations: ["createProvider"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateProvider(filter: ModelSubscriptionProviderFilterInput): Provider
+		@aws_subscribe(mutations: ["updateProvider"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteProvider(filter: ModelSubscriptionProviderFilterInput): Provider
+		@aws_subscribe(mutations: ["deleteProvider"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateCar(filter: ModelSubscriptionCarFilterInput): Car
+		@aws_subscribe(mutations: ["createCar"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateCar(filter: ModelSubscriptionCarFilterInput): Car
+		@aws_subscribe(mutations: ["updateCar"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteCar(filter: ModelSubscriptionCarFilterInput): Car
+		@aws_subscribe(mutations: ["deleteCar"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateOrder(filter: ModelSubscriptionOrderFilterInput): Order
+		@aws_subscribe(mutations: ["createOrder"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateOrder(filter: ModelSubscriptionOrderFilterInput): Order
+		@aws_subscribe(mutations: ["updateOrder"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteOrder(filter: ModelSubscriptionOrderFilterInput): Order
+		@aws_subscribe(mutations: ["deleteOrder"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreatePaymentTransaction(filter: ModelSubscriptionPaymentTransactionFilterInput): PaymentTransaction
+		@aws_subscribe(mutations: ["createPaymentTransaction"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdatePaymentTransaction(filter: ModelSubscriptionPaymentTransactionFilterInput): PaymentTransaction
+		@aws_subscribe(mutations: ["updatePaymentTransaction"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeletePaymentTransaction(filter: ModelSubscriptionPaymentTransactionFilterInput): PaymentTransaction
+		@aws_subscribe(mutations: ["deletePaymentTransaction"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateLedgerEntry(filter: ModelSubscriptionLedgerEntryFilterInput): LedgerEntry
+		@aws_subscribe(mutations: ["createLedgerEntry"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateLedgerEntry(filter: ModelSubscriptionLedgerEntryFilterInput): LedgerEntry
+		@aws_subscribe(mutations: ["updateLedgerEntry"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteLedgerEntry(filter: ModelSubscriptionLedgerEntryFilterInput): LedgerEntry
+		@aws_subscribe(mutations: ["deleteLedgerEntry"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreatePayout(filter: ModelSubscriptionPayoutFilterInput): Payout
+		@aws_subscribe(mutations: ["createPayout"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdatePayout(filter: ModelSubscriptionPayoutFilterInput): Payout
+		@aws_subscribe(mutations: ["updatePayout"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeletePayout(filter: ModelSubscriptionPayoutFilterInput): Payout
+		@aws_subscribe(mutations: ["deletePayout"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateDispute(filter: ModelSubscriptionDisputeFilterInput): Dispute
+		@aws_subscribe(mutations: ["createDispute"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateDispute(filter: ModelSubscriptionDisputeFilterInput): Dispute
+		@aws_subscribe(mutations: ["updateDispute"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteDispute(filter: ModelSubscriptionDisputeFilterInput): Dispute
+		@aws_subscribe(mutations: ["deleteDispute"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateWebhookEvent(filter: ModelSubscriptionWebhookEventFilterInput): WebhookEvent
+		@aws_subscribe(mutations: ["createWebhookEvent"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateWebhookEvent(filter: ModelSubscriptionWebhookEventFilterInput): WebhookEvent
+		@aws_subscribe(mutations: ["updateWebhookEvent"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteWebhookEvent(filter: ModelSubscriptionWebhookEventFilterInput): WebhookEvent
+		@aws_subscribe(mutations: ["deleteWebhookEvent"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateAuditTrail(filter: ModelSubscriptionAuditTrailFilterInput): AuditTrail
+		@aws_subscribe(mutations: ["createAuditTrail"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateAuditTrail(filter: ModelSubscriptionAuditTrailFilterInput): AuditTrail
+		@aws_subscribe(mutations: ["updateAuditTrail"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteAuditTrail(filter: ModelSubscriptionAuditTrailFilterInput): AuditTrail
+		@aws_subscribe(mutations: ["deleteAuditTrail"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateMessage(filter: ModelSubscriptionMessageFilterInput): Message
+		@aws_subscribe(mutations: ["createMessage"])
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateMessage(filter: ModelSubscriptionMessageFilterInput): Message
+		@aws_subscribe(mutations: ["updateMessage"])
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteMessage(filter: ModelSubscriptionMessageFilterInput): Message
+		@aws_subscribe(mutations: ["deleteMessage"])
+@aws_iam
+@aws_cognito_user_pools
+	onCreateAdminNotification(filter: ModelSubscriptionAdminNotificationFilterInput): AdminNotification
+		@aws_subscribe(mutations: ["createAdminNotification"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateAdminNotification(filter: ModelSubscriptionAdminNotificationFilterInput): AdminNotification
+		@aws_subscribe(mutations: ["updateAdminNotification"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteAdminNotification(filter: ModelSubscriptionAdminNotificationFilterInput): AdminNotification
+		@aws_subscribe(mutations: ["deleteAdminNotification"])
+@aws_api_key
+@aws_iam
+@aws_cognito_user_pools
+	onCreateSavedPlace(filter: ModelSubscriptionSavedPlaceFilterInput, owner: String): SavedPlace
+		@aws_subscribe(mutations: ["createSavedPlace"])
+@aws_iam
+@aws_cognito_user_pools
+	onUpdateSavedPlace(filter: ModelSubscriptionSavedPlaceFilterInput, owner: String): SavedPlace
+		@aws_subscribe(mutations: ["updateSavedPlace"])
+@aws_iam
+@aws_cognito_user_pools
+	onDeleteSavedPlace(filter: ModelSubscriptionSavedPlaceFilterInput, owner: String): SavedPlace
+		@aws_subscribe(mutations: ["deleteSavedPlace"])
+@aws_iam
+@aws_cognito_user_pools
+}
+
+type CarUserDisplay @aws_iam @aws_cognito_user_pools {
+	username: String!
+}

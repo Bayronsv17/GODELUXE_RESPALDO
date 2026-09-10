@@ -47,6 +47,13 @@ export interface Order {
   destLongitude: number;
   carId?: string | null;
   createdAt?: string | null;
+  updatedAt?: string | null;
+  scheduledFor?: string | null;
+  /** Fixed offer deadline supplied by the driver API; never reset by polling. */
+  offerExpiresAt?: string | null;
+  /** Lifecycle timestamps written by the driver transition API. */
+  startedAt?: string | null;
+  completedAt?: string | null;
   /** Campos de tarifa — calculados localmente */
   fareTotal?: number | null;
   /** Campos financieros bloqueados por servidor */
@@ -83,6 +90,15 @@ export interface Order {
   paymentIntentId?: string | null;
   /** Financial status of the payment intent capture */
   paymentStatus?: string | null;
+  /** Backend-ledger amounts. The phone displays these but never writes them. */
+  amountAuthorizedCents?: number | null;
+  amountCapturedCents?: number | null;
+  platformFeeAmountCents?: number | null;
+  providerEarningsAmountCents?: number | null;
+  paymentProvider?: string | null;
+  payoutStatus?: string | null;
+  payoutId?: string | null;
+  transferId?: string | null;
   /** Optional tip amount added by the passenger */
   tipAmount?: number | null;
 }

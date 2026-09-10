@@ -1,0 +1,28 @@
+{
+  "name": "@godeluxe/driver-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage",
+    "check": "node scripts/check-source.mjs",
+    "validate:config": "node scripts/validate-config.mjs",
+    "build:console": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-console-artifacts.ps1"
+  },
+  "dependencies": {
+    "@aws-crypto/sha256-js": "^5.2.0",
+    "@aws-sdk/client-dynamodb": "3.1126.0",
+    "@aws-sdk/client-s3": "3.1126.0",
+    "@aws-sdk/client-secrets-manager": "3.1126.0",
+    "@aws-sdk/credential-provider-node": "3.972.82",
+    "@aws-sdk/lib-dynamodb": "3.1126.0",
+    "@aws-sdk/s3-request-presigner": "3.1126.0",
+    "@aws-sdk/util-dynamodb": "3.996.9",
+    "@smithy/protocol-http": "5.6.2",
+    "@smithy/signature-v4": "5.7.3"
+  }
+}

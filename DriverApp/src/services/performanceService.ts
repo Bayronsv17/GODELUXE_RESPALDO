@@ -1,6 +1,6 @@
-import { APP_CONFIG } from '../config/appConfig';
-import { Order } from '../types/order';
-import { getAuthBearerToken } from './authService';
+import { canonicalFinancial } from '../utils/tripFinancial';
+import { DriverApiError, listDriverTripHistory } from './driverApiService';
+import type { Order } from '../types/order';
 
 export const PERFORMANCE_PAGE_SIZE = 10;
 
@@ -56,155 +56,21 @@ export class PerformanceServiceError extends Error {
   }
 }
 
-type JsonRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const buildEndpoint = (path: string, params: URLSearchParams) => {
-  const baseUrl = APP_CONFIG.REST_API.PAYMENTS_API_URL.replace(/\/$/, '');
-  return `${baseUrl}${path}?${params.toString()}`;
+const toFinite = (value: unknown): number | undefined => {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) ? number : undefined;
 };
 
-const parseApiResponse = async (response: Response): Promise<unknown> => {
-  const text = await response.text();
-  if (!text) return {};
+const normalizeTrip = (order: Order): PerformanceTrip => {
+  return { ...order, financial: canonicalFinancial(order) };
+};
 
-  try {
-    return JSON.parse(text);
-  } catch {
-    return { message: text };
+const mapError = (error: unknown, fallback: string): PerformanceServiceError => {
+  if (error instanceof PerformanceServiceError) return error;
+  if (error instanceof DriverApiError) {
+    return new PerformanceServiceError(error.message, error.code, error.status);
   }
-};
-
-const getErrorMessage = (data: unknown, fallback: string): string => {
-  if (!isRecord(data)) return fallback;
-
-  for (const candidate of [data.error, data.message, data.details]) {
-    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-    if (isRecord(candidate) && typeof candidate.message === 'string' && candidate.message.trim()) {
-      return candidate.message.trim();
-    }
-  }
-
-  return fallback;
-};
-
-const readFiniteNumber = (value: unknown, fallback = 0): number => {
-  const parsed = typeof value === 'number'
-    ? value
-    : (typeof value === 'string' && value.trim() ? Number(value) : Number.NaN);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-const readOptionalFiniteNumber = (value: unknown): number | undefined => {
-  const parsed = readFiniteNumber(value, Number.NaN);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
-
-const readNullableFiniteNumber = (value: unknown): number | null => {
-  const parsed = readOptionalFiniteNumber(value);
-  return parsed === undefined ? null : parsed;
-};
-
-const readCount = (value: unknown): number =>
-  Math.max(0, Math.trunc(readFiniteNumber(value, 0)));
-
-const normalizeSummary = (value: unknown): PerformanceSummary => {
-  const data = isRecord(value) ? value : {};
-  const settledTrips = readCount(data.settledTrips);
-  const distanceTrips = readCount(data.distanceTrips);
-  const ratedTrips = readCount(data.ratedTrips);
-  const totalDistanceKm = Math.max(0, readFiniteNumber(data.totalDistanceKm, 0));
-  const rawRating = ratedTrips > 0 ? readNullableFiniteNumber(data.averageRating) : null;
-
-  return {
-    currency: typeof data.currency === 'string' && data.currency.trim()
-      ? data.currency.trim().toUpperCase()
-      : 'MXN',
-    netEarningsCents: readFiniteNumber(data.netEarningsCents, 0),
-    completedTrips: readCount(data.completedTrips),
-    settledTrips,
-    averageNetPerSettledTripCents: settledTrips > 0
-      ? readNullableFiniteNumber(data.averageNetPerSettledTripCents)
-      : null,
-    totalDistanceKm,
-    distanceTrips,
-    netPerKmCents: distanceTrips > 0 && totalDistanceKm > 0
-      ? readNullableFiniteNumber(data.netPerKmCents)
-      : null,
-    averageRating: rawRating !== null && rawRating >= 1 && rawRating <= 5 ? rawRating : null,
-    ratedTrips,
-  };
-};
-
-const normalizeTrip = (value: unknown): PerformanceTrip | null => {
-  if (!isRecord(value) || typeof value.id !== 'string' || !value.id.trim()) return null;
-
-  const rawFinancial = isRecord(value.financial) ? value.financial : {};
-  const financial: PerformanceTripFinancial = {
-    status: rawFinancial.status === 'SETTLED' ? 'SETTLED' : 'MISSING',
-  };
-  const grossCents = readOptionalFiniteNumber(rawFinancial.grossCents);
-  const platformFeeCents = readOptionalFiniteNumber(rawFinancial.platformFeeCents);
-  const netCents = readOptionalFiniteNumber(rawFinancial.netCents);
-  if (grossCents !== undefined) financial.grossCents = grossCents;
-  if (platformFeeCents !== undefined) financial.platformFeeCents = platformFeeCents;
-  if (netCents !== undefined) financial.netCents = netCents;
-
-  return { ...value, id: value.id.trim(), financial } as unknown as PerformanceTrip;
-};
-
-const requestPerformance = async (
-  path: string,
-  params: URLSearchParams,
-  signal: AbortSignal | undefined,
-  fallbackError: string,
-): Promise<unknown> => {
-  const token = await getAuthBearerToken();
-  if (!token) {
-    throw new PerformanceServiceError(
-      'No hay una sesión activa para consultar tu rendimiento.',
-      'AUTH_TOKEN_MISSING',
-    );
-  }
-
-  const response = await fetch(buildEndpoint(path, params), {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    signal,
-  });
-  const data = await parseApiResponse(response);
-
-  if (!response.ok) {
-    throw new PerformanceServiceError(
-      getErrorMessage(data, fallbackError),
-      'PERFORMANCE_HTTP_ERROR',
-      response.status,
-    );
-  }
-
-  return data;
-};
-
-export const fetchPerformanceSummary = async ({
-  fromDate,
-  toDate,
-  signal,
-}: PerformanceRangeRequest): Promise<PerformanceSummary> => {
-  const params = new URLSearchParams();
-  params.append('fromDate', fromDate);
-  params.append('toDate', toDate);
-  const response = await requestPerformance(
-    '/wallet/performance/summary',
-    params,
-    signal,
-    'No se pudo consultar el resumen de rendimiento.',
-  );
-  const summary = isRecord(response) && isRecord(response.summary) ? response.summary : response;
-  return normalizeSummary(summary);
+  return new PerformanceServiceError(error instanceof Error ? error.message : fallback, 'PERFORMANCE_ERROR');
 };
 
 export const fetchPerformanceTripsPage = async ({
@@ -213,30 +79,69 @@ export const fetchPerformanceTripsPage = async ({
   nextToken,
   signal,
 }: PerformanceTripsRequest): Promise<PerformanceTripPage> => {
-  const params = new URLSearchParams();
-  params.append('fromDate', fromDate);
-  params.append('toDate', toDate);
-  params.append('limit', String(PERFORMANCE_PAGE_SIZE));
-  params.append('includeFinancial', 'true');
-  if (nextToken) params.append('nextToken', nextToken);
+  try {
+    const page = await listDriverTripHistory({
+      limit: PERFORMANCE_PAGE_SIZE,
+      nextToken,
+      fromDate,
+      signal,
+    });
+    const items = page.items
+      .filter(order => {
+        const created = order.createdAt ? Date.parse(order.createdAt) : NaN;
+        const from = Date.parse(fromDate);
+        const to = Date.parse(toDate);
+        return !Number.isFinite(created) || (created >= from && created <= to);
+      })
+      .map(normalizeTrip);
+    return { items, nextToken: page.nextToken, hasMore: Boolean(page.nextToken) };
+  } catch (error) {
+    throw mapError(error, 'No se pudo consultar el historial de viajes.');
+  }
+};
 
-  const response = await requestPerformance(
-    '/wallet/trips',
-    params,
-    signal,
-    'No se pudo consultar el historial de viajes.',
-  );
-  const data = isRecord(response) ? response : {};
-  const items = Array.isArray(data.items)
-    ? data.items.map(normalizeTrip).filter((item): item is PerformanceTrip => item !== null)
-    : [];
-  const parsedNextToken = typeof data.nextToken === 'string' && data.nextToken
-    ? data.nextToken
-    : null;
+export const fetchPerformanceSummary = async ({
+  fromDate,
+  toDate,
+  signal,
+}: PerformanceRangeRequest): Promise<PerformanceSummary> => {
+  try {
+    const orders: PerformanceTrip[] = [];
+    let nextToken: string | null = null;
+    // Summary reads are bounded by the server page size and stop at the
+    // backend cursor. No client-side mutation or payment calculation occurs.
+    for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+      const page = await fetchPerformanceTripsPage({ fromDate, toDate, nextToken, signal });
+      orders.push(...page.items);
+      if (!page.nextToken) break;
+      nextToken = page.nextToken;
+    }
 
-  return {
-    items,
-    nextToken: parsedNextToken,
-    hasMore: Boolean(parsedNextToken && (data.hasMore ?? true)),
-  };
+    const completed = orders.filter(order => order.status === 'COMPLETED');
+    const settled = completed.filter(order => order.financial.status === 'SETTLED');
+    const netEarningsCents = settled.reduce((sum, order) => sum + (order.financial.netCents ?? 0), 0);
+    const distanceValues = completed
+      .map(order => toFinite(order.distance))
+      .filter((value): value is number => value !== undefined && value >= 0);
+    const rated = completed
+      .map(order => toFinite(order.providerRating))
+      .filter((value): value is number => value !== undefined && value >= 1 && value <= 5);
+    const totalDistanceKm = distanceValues.reduce((sum, value) => sum + value, 0);
+    const currency = completed.find(order => order.currency)?.currency?.toUpperCase() ?? 'MXN';
+
+    return {
+      currency,
+      netEarningsCents,
+      completedTrips: completed.length,
+      settledTrips: settled.length,
+      averageNetPerSettledTripCents: settled.length ? Math.round(netEarningsCents / settled.length) : null,
+      totalDistanceKm,
+      distanceTrips: distanceValues.length,
+      netPerKmCents: totalDistanceKm > 0 ? Math.round(netEarningsCents / totalDistanceKm) : null,
+      averageRating: rated.length ? rated.reduce((sum, value) => sum + value, 0) / rated.length : null,
+      ratedTrips: rated.length,
+    };
+  } catch (error) {
+    throw mapError(error, 'No se pudo consultar el resumen de rendimiento.');
+  }
 };

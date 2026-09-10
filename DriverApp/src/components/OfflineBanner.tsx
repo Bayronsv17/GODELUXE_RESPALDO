@@ -4,7 +4,7 @@
  * pierde la conexión a internet. Se esconde automáticamente al reconectarse.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, Text } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
@@ -16,26 +16,22 @@ export function OfflineBanner() {
   const [isOffline, setIsOffline] = useState(false);
   const [wasOffline, setWasOffline] = useState(false); // para mostrar "Reconectado"
   const slideAnim = useRef(new Animated.Value(-BANNER_HEIGHT)).current;
-  const reconnectedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener((state) => {
       const offline = !state.isConnected || !state.isInternetReachable;
       setIsOffline(offline);
-
-      if (!offline && wasOffline) {
-        // Mostrar brevemente "Reconectado" antes de ocultar
-        setTimeout(() => setWasOffline(false), 2000);
-      }
-
       if (offline) setWasOffline(true);
     });
 
-    return () => {
-      unsubscribe();
-      if (reconnectedTimer.current) clearTimeout(reconnectedTimer.current);
-    };
-  }, [wasOffline]);
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (isOffline || !wasOffline) return undefined;
+    const timer = setTimeout(() => setWasOffline(false), 2000);
+    return () => clearTimeout(timer);
+  }, [isOffline, wasOffline]);
 
   // Animación al aparecer/desaparecer
   useEffect(() => {
@@ -46,7 +42,7 @@ export function OfflineBanner() {
       tension: 80,
       friction: 12,
     }).start();
-  }, [isOffline, wasOffline]);
+  }, [isOffline, slideAnim, wasOffline]);
 
   const isReconnected = !isOffline && wasOffline;
 

@@ -12,7 +12,7 @@ import { sanitizeDiagnostics } from '../utils/secureDiagnostics';
 import { getOrder } from './amplifyDataService';
 import { normalizeServiceType } from '../constants/driverConstants';
 import { useOrderStore } from '../store/useOrderStore';
-import { isOrderInDeclineCooldown } from '../utils/orderDiscovery';
+import { isOrderInDeclineCooldown, isPendingOfferFresh } from '../utils/orderDiscovery';
 
 const FCM_TOKEN_KEY = '@godeluxe_fcm_token';
 const PENDING_ORDER_PUSH_KEY = '@godeluxe_pending_order_push';
@@ -167,7 +167,10 @@ export async function consumePendingOrderPush(): Promise<OrderPushEvent | null> 
   if (!raw) return null;
   await AsyncStorage.removeItem(PENDING_ORDER_PUSH_KEY);
   try {
-    return JSON.parse(raw) as OrderPushEvent;
+    const saved = JSON.parse(raw) as OrderPushEvent;
+    const event = parseOrderPushEvent(saved as unknown as Record<string, unknown>, saved.source, saved.messageId);
+    if (!event || (event.type === 'NEW_ORDER' && event.expired)) return null;
+    return event;
   } catch {
     return null;
   }
@@ -401,7 +404,7 @@ export async function handleRemoteOrderPush(
     const payloadService = normalizeServiceType(event.orderType);
     const orderService = normalizeServiceType(order?.type);
     const driverService = normalizeServiceType(await getPushDriverService());
-    const available = Boolean(order && order.status === 'PENDING' && !order.carId);
+    const available = Boolean(order && isPendingOfferFresh(order));
     const serviceMatches = Boolean(
       driverService
       && orderService
@@ -454,6 +457,10 @@ async function handleOrderNotificationPress(
   const event = parseOrderPushEvent(data, source, messageId);
   if (!event) return;
   await cancelOrderNotification(event.orderId);
+  if (event.type === 'NEW_ORDER' && event.expired) {
+    await clearPendingOrderPush(event.orderId);
+    return;
+  }
   await publishOrderPushEvent(event);
 }
 
@@ -514,6 +521,11 @@ export async function getFCMToken(): Promise<string | null> {
     logPush('warn', 'Could not obtain FCM token', { error: serializeError(e) });
     return null;
   }
+}
+
+/** Returns the last token obtained by Firebase without touching native APIs. */
+export async function getCachedFCMToken(): Promise<string | null> {
+  return (await AsyncStorage.getItem(FCM_TOKEN_KEY)) || null;
 }
 
 export async function clearCachedFCMToken(): Promise<void> {

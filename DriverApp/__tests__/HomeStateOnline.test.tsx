@@ -19,7 +19,7 @@ describe('HomeStateOnline', () => {
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
 
   beforeEach(() => {
-    useOrderStore.setState({ totalEarnings: 126.5, totalTrips: 4, totalHours: 3 });
+    useOrderStore.getState().setHomeWalletSummary({ availableCents: 12650, pendingCents: 500, cashCommissionDueCents: 1116, currency: 'MXN', isBlocked: false, account: null });
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockImplementation(() => new Promise(() => {}));
     jest.spyOn(AccessibilityInfo, 'addEventListener').mockReturnValue({ remove: jest.fn() } as any);
     jest.spyOn(Animated, 'spring').mockImplementation(() => ({
@@ -62,7 +62,7 @@ describe('HomeStateOnline', () => {
     const textValues = tree.root.findAllByType(Text).map(node => (
       Array.isArray(node.props.children) ? node.props.children.join('') : String(node.props.children)
     ));
-    expect(textValues).toEqual(expect.arrayContaining(['$126.50', '4', '3h']));
+    expect(textValues).toEqual(expect.arrayContaining(['$120.34', 'Total balance']));
     expect(tree.root.findAllByProps({ testID: 'online-icon-place' }).length).toBeGreaterThan(0);
     expect(tree.root.findAllByProps({ testID: 'online-icon-power' }).length).toBeGreaterThan(0);
   });

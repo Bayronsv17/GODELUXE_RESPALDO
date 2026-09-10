@@ -9,12 +9,12 @@ import {
   signIn,
   signOut,
   signUp,
-  type UserAttributeKey,
 } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 
 import './amplifyConfig';
 import { AuthSessionUser } from '../types';
+import type { DriverRequiredAttribute } from '../types/auth';
 
 const authNotConfiguredError =
   'Cognito aún no está sincronizado. Configura AWS Amplify antes de usar la autenticación.';
@@ -66,7 +66,7 @@ export type EmailSignInResult =
   | {
       isSignedIn: false;
       nextStep: 'NEW_PASSWORD_REQUIRED';
-      missingAttributes: UserAttributeKey[];
+      missingAttributes: DriverRequiredAttribute[];
     };
 
 const resolveEmailSignIn = async (
@@ -154,7 +154,7 @@ export const signInWithEmail = async (email: string, password: string): Promise<
 export const completeNewPassword = async (
   email: string,
   newPassword: string,
-  missingAttributes: UserAttributeKey[] = [],
+  missingAttributes: DriverRequiredAttribute[] = [],
 ): Promise<AuthSessionUser> => {
   const unsupportedAttributes = missingAttributes.filter((attribute) => attribute !== 'email');
   if (unsupportedAttributes.length > 0) {

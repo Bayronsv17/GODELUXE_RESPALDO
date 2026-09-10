@@ -1,10 +1,11 @@
 ﻿import React, { useCallback, useRef, useEffect, useState } from 'react';
-import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 import AnalyticsDashboardScreen from '../screens/AnalyticsDashboardScreen';
 import ChatScreen from '../screens/ChatScreen';
 import HomeScreen from '../screens/HomeScreen';
 import InboxScreen from '../screens/InboxScreen';
-import OnboardingScreen, { OnboardingExitReason } from '../screens/OnboardingScreen';
+import OnboardingScreen from '../screens/OnboardingScreen';
+import type { OnboardingExitReason } from '../types';
 import ProfileScreen from '../screens/ProfileScreen';
 import WalletScreen from '../screens/WalletScreen';
 import { DrawerMenu } from '../components/DrawerMenu';
@@ -160,22 +161,24 @@ function ScreenOverlay({
   const translateY = useRef(new Animated.Value(18)).current;
 
   useEffect(() => {
-    Animated.parallel([
+    const animation = Animated.parallel([
       Animated.timing(opacity, {
         toValue: closing ? 0 : 1,
         duration: closing ? 150 : 180,
         easing: closing ? Easing.in(Easing.cubic) : Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'android',
       }),
       Animated.timing(translateY, {
         toValue: closing ? 16 : 0,
         duration: closing ? 150 : 180,
         easing: closing ? Easing.in(Easing.cubic) : Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: Platform.OS !== 'android',
       }),
-    ]).start(({ finished }) => {
+    ]);
+    animation.start(({ finished }) => {
       if (finished && closing) onClosed();
     });
+    return () => animation.stop();
   }, [closing, onClosed, opacity, translateY]);
 
   return (

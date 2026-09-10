@@ -1,11 +1,11 @@
 import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { StripeConnectAccount, WalletBalance, WalletTransaction } from '../services/walletService';
+import type { DriverWalletSummary, StripeConnectAccount, WalletBalance, WalletTransaction } from '../types';
+import { getSecureData, removeSecureData, saveSecureData } from '../utils/secureStorage';
 
 export type WalletTabType = 'TRIPS' | 'PAYOUTS';
 export type WalletDateFilter = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL';
 
-export const WALLET_CACHE_VERSION = 2;
+export const WALLET_CACHE_VERSION = 3;
 export const WALLET_CACHE_TTL_MS = 60 * 1000;
 
 export interface WalletHistoryCacheEntry {
@@ -22,6 +22,7 @@ export interface WalletCacheSnapshot {
   walletBalance: WalletBalance | null;
   balanceFetchedAt: number | null;
   stripeAccount: StripeConnectAccount | null;
+  backupMethod: DriverWalletSummary['backupMethod'] | null;
   historyByQuery: Record<string, WalletHistoryCacheEntry>;
   activeTab: WalletTabType;
   dateFilter: WalletDateFilter;
@@ -45,7 +46,8 @@ const isWalletCacheSnapshot = (value: unknown): value is WalletCacheSnapshot => 
     typeof snapshot.historyByQuery === 'object' &&
     typeof snapshot.activeTab === 'string' &&
     typeof snapshot.dateFilter === 'string' &&
-    typeof snapshot.fetchedAt === 'number',
+    typeof snapshot.fetchedAt === 'number' &&
+    Object.prototype.hasOwnProperty.call(snapshot, 'backupMethod'),
   );
 };
 
@@ -54,7 +56,7 @@ export const readWalletCacheSnapshot = async (
   options?: { maxAgeMs?: number; now?: number },
 ): Promise<WalletCacheSnapshot | null> => {
   try {
-    const raw = await AsyncStorage.getItem(getWalletCacheKey(ownerId));
+    const raw = await getSecureData(getWalletCacheKey(ownerId));
     if (!raw) return null;
 
     const parsed = JSON.parse(raw);
@@ -80,7 +82,7 @@ export const writeWalletCacheSnapshot = async (
   snapshot: Omit<WalletCacheSnapshot, 'version' | 'ownerId'>,
 ): Promise<void> => {
   try {
-    await AsyncStorage.setItem(
+    await saveSecureData(
       getWalletCacheKey(ownerId),
       JSON.stringify({
         ...snapshot,
@@ -95,7 +97,7 @@ export const writeWalletCacheSnapshot = async (
 
 export const clearWalletCacheSnapshot = async (ownerId: string): Promise<void> => {
   try {
-    await AsyncStorage.removeItem(getWalletCacheKey(ownerId));
+    await removeSecureData(getWalletCacheKey(ownerId));
   } catch {
     // Cache cleanup is best-effort.
   }

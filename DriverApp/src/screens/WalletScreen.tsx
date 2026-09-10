@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Animated,
   FlatList,
+  Linking,
   Modal,
   Pressable,
   RefreshControl,
@@ -15,16 +16,16 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { WebView } from 'react-native-webview';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { APP_CONFIG } from '../config/appConfig';
+import EmbeddedStripeOnboarding from '../components/stripe/EmbeddedStripeOnboarding';
+import BackupCardSetup from '../components/stripe/BackupCardSetup';
 import { AppIcon } from '../components/ui/AppIcon';
 import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
 import { useWalletData, WalletLoadStatus } from '../hooks/useWalletData';
-import { generateOnboardingLink, StripeConnectAccount, WalletTransaction } from '../services/walletService';
-import { getAuthBearerToken } from '../services/authService';
+import type { StripeConnectAccount, WalletTransaction } from '../types';
 import { useDriverStore } from '../store/useDriverStore';
-import { useOrderStore } from '../store/useOrderStore';
 import { WalletDateFilter, WalletTabType } from '../store/useWalletStore';
 import { getAppLocale } from '../i18n';
 
@@ -241,6 +242,47 @@ const ConnectBankCard = React.memo(function ConnectBankCard({ loading, onPress }
   );
 });
 
+const BackupMethodCard = React.memo(function BackupMethodCard({
+  method,
+  loading,
+  onPress,
+}: {
+  method: ReturnType<typeof useWalletData>['backupMethod'];
+  loading: boolean;
+  onPress: () => void;
+}) {
+  const { t } = useTranslation();
+  const active = method?.status === 'ACTIVE';
+  return (
+    <Pressable
+      accessibilityRole={active ? 'text' : 'button'}
+      accessibilityLabel={active
+        ? t('wallet.backupActive', 'Backup card ending in {{last4}}', { last4: method?.last4 ?? '••••' })
+        : t('wallet.setupBackup', 'Add backup card')}
+      accessibilityState={{ busy: loading, disabled: loading || active }}
+      disabled={loading || active}
+      onPress={onPress}
+      style={({ pressed }) => [styles.backupCard, pressed && styles.pressedCard, loading && styles.disabled]}
+      testID="wallet-backup-method"
+    >
+      <View style={[styles.backupIcon, active && styles.backupIconActive]}>
+        {loading ? <ActivityIndicator color={P.surface} /> : <WalletIcon name={active ? 'verified-user' : 'credit-card'} size={22} color={P.surface} />}
+      </View>
+      <View style={styles.connectCopy}>
+        <Text style={styles.connectTitle}>
+          {active ? t('wallet.backupConfigured', 'Backup card configured') : t('wallet.setupBackup', 'Add backup card')}
+        </Text>
+        <Text style={styles.connectDescription}>
+          {active
+            ? t('wallet.backupConfiguredDesc', '{{brand}} •••• {{last4}} · Used only to recover an unpaid balance.', { brand: method?.brand ?? 'Card', last4: method?.last4 ?? '••••' })
+            : t('wallet.backupDesc', 'Required before accepting trips. No charge is made during setup.')}
+        </Text>
+      </View>
+      {!active ? <WalletIcon name="chevron-right" size={24} color={P.textSecondary} /> : null}
+    </Pressable>
+  );
+});
+
 function InlineNotice({
   message,
   tone = 'error',
@@ -405,6 +447,8 @@ interface WalletHeaderContentProps {
   showConnect: boolean;
   connectLoading: boolean;
   onConnect: () => void;
+  backupMethod: ReturnType<typeof useWalletData>['backupMethod'];
+  onBackupMethod: () => void;
   summaryItems: StatItem[];
   summaryLoading: boolean;
   lastUpdatedAt: number | null;
@@ -470,10 +514,12 @@ const WalletHeaderContent = React.memo(function WalletHeaderContent(props: Walle
 
         {props.balanceError ? <InlineNotice message={props.balanceError} onRetry={props.onRetryBalance} /> : null}
         {props.stripeError ? <InlineNotice message={props.stripeError} onRetry={props.onRetryStripe} /> : null}
-        {!props.balanceError && (props.walletBalance?.comisionEfectivoPendienteCents ?? 0) > 0 ? (
+        {props.walletBalance?.cashPolicy?.cashTripsAllowed === false ? (
           <InlineNotice
             tone="warning"
-            message={`${t('wallet.pendingFees', 'Pending cash fees:')} ${formatMXN(props.walletBalance?.comisionEfectivoPendienteCents ?? 0)}`}
+            message={t('wallet.cashTripsBlocked', 'Cash trips are blocked at {{limit}} MXN debt. Card trips remain available.', {
+              limit: formatMXN(props.walletBalance.cashPolicy.debtLimitCents),
+            })}
           />
         ) : null}
 
@@ -487,6 +533,7 @@ const WalletHeaderContent = React.memo(function WalletHeaderContent(props: Walle
       </View>
 
       {props.showConnect ? <ConnectBankCard onPress={props.onConnect} loading={props.connectLoading} /> : null}
+      <BackupMethodCard method={props.backupMethod} onPress={props.onBackupMethod} loading={props.connectLoading} />
 
       <View style={[styles.navCard, props.narrow && styles.cardNarrow]}>
         <WalletTabs active={props.activeTab} onChange={props.onTabChange} />
@@ -516,7 +563,7 @@ const WalletHeaderContent = React.memo(function WalletHeaderContent(props: Walle
 
 interface WalletModalConfig {
   icon: string;
-  tone: 'success' | 'error';
+  tone: 'success' | 'warning' | 'error';
   title: string;
   message: string;
   primaryLabel: string;
@@ -525,12 +572,17 @@ interface WalletModalConfig {
 function WalletAlertModal({ config, onDismiss }: { config: WalletModalConfig | null; onDismiss: () => void }) {
   if (!config) return null;
   const success = config.tone === 'success';
+  const warning = config.tone === 'warning';
+  const iconColor = success ? P.success : warning ? P.warning : P.error;
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onDismiss}>
       <View style={styles.alertBackdrop}>
         <View style={styles.alertCard} accessibilityViewIsModal accessibilityRole="alert">
-          <View style={[styles.alertIcon, success ? styles.alertIconSuccess : styles.alertIconError]}>
-            <WalletIcon name={config.icon} size={30} color={success ? P.success : P.error} />
+          <View style={[
+            styles.alertIcon,
+            success ? styles.alertIconSuccess : warning ? styles.alertIconWarning : styles.alertIconError,
+          ]}>
+            <WalletIcon name={config.icon} size={30} color={iconColor} />
           </View>
           <Text style={styles.alertTitle}>{config.title}</Text>
           <Text style={styles.alertMessage}>{config.message}</Text>
@@ -542,6 +594,135 @@ function WalletAlertModal({ config, onDismiss }: { config: WalletModalConfig | n
           >
             <Text style={styles.alertButtonText}>{config.primaryLabel}</Text>
           </Pressable>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function BackupCardConsentModal({
+  visible,
+  loading,
+  onCancel,
+  onConfirm,
+}: {
+  visible: boolean;
+  loading: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  const [accepted, setAccepted] = useState(false);
+
+  useEffect(() => {
+    if (visible) setAccepted(false);
+  }, [visible]);
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={loading ? undefined : onCancel}
+    >
+      <View style={styles.consentBackdrop} testID="wallet-backup-consent-overlay">
+        <View
+          style={styles.consentCard}
+          accessibilityViewIsModal
+          accessibilityRole="alert"
+          accessibilityLabel={t('wallet.backupConsentTitle', 'Add a backup card')}
+          testID="wallet-backup-consent"
+        >
+          <View style={styles.consentHandle} />
+          <View style={styles.consentIcon}>
+            <WalletIcon name="credit-card" size={27} color={P.warning} />
+          </View>
+          <Text style={styles.consentEyebrow}>
+            {t('wallet.backupConsentEyebrow', 'SECURE CARD SETUP')}
+          </Text>
+          <Text style={styles.consentTitle}>
+            {t('wallet.backupConsentTitle', 'Add a backup card')}
+          </Text>
+          <Text style={styles.consentIntro}>
+            {t('wallet.backupConsentMessage', 'No charge is made while you set it up.')}
+          </Text>
+
+          <View style={styles.consentSecurityPanel}>
+            <View style={styles.consentSecurityRow}>
+              <View style={styles.consentSecurityIcon}>
+                <WalletIcon name="lock" size={18} color={P.success} />
+              </View>
+              <View style={styles.consentSecurityCopy}>
+                <Text style={styles.consentSecurityTitle}>
+                  {t('wallet.backupConsentStripeTitle', 'Card details go directly to Stripe')}
+                </Text>
+                <Text style={styles.consentSecurityMessage}>
+                  {t('wallet.backupConsentStripeMessage', 'GO DELUXE never receives or stores the full card number or security code.')}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.consentDivider} />
+            <View style={styles.consentSecurityRow}>
+              <View style={styles.consentSecurityIcon}>
+                <WalletIcon name="verified-user" size={18} color={P.success} />
+              </View>
+              <View style={styles.consentSecurityCopy}>
+                <Text style={styles.consentSecurityTitle}>
+                  {t('wallet.backupConsentReferenceTitle', 'We keep only a secure reference')}
+                </Text>
+                <Text style={styles.consentSecurityMessage}>
+                  {t('wallet.backupConsentReferenceMessage', 'GO DELUXE keeps only a Stripe reference and masked card details such as the brand and last four digits.')}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityLabel={t('wallet.backupConsentAuthorization', 'I authorize Stripe to register this payment method as a backup for GO DELUXE. No automatic charge is enabled in this version; any future use will require notice and authorization under the applicable terms.')}
+            accessibilityState={{ checked: accepted }}
+            onPress={() => setAccepted(value => !value)}
+            style={({ pressed }) => [styles.consentTermsRow, pressed && styles.pressed]}
+            testID="wallet-backup-consent-checkbox"
+          >
+            <View style={[styles.consentCheckbox, accepted && styles.consentCheckboxSelected]}>
+              {accepted ? <WalletIcon name="check" size={16} color={P.surface} /> : null}
+            </View>
+            <Text style={styles.consentTermsText}>
+              {t('wallet.backupConsentAuthorization', 'I authorize Stripe to register this payment method as a backup for GO DELUXE. No automatic charge is enabled in this version; any future use will require notice and authorization under the applicable terms.')}
+            </Text>
+          </Pressable>
+
+          <View style={styles.consentActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('common.cancel', 'Cancel')}
+              accessibilityState={{ disabled: loading }}
+              disabled={loading}
+              onPress={onCancel}
+              style={({ pressed }) => [styles.consentCancelButton, pressed && styles.pressed, loading && styles.disabled]}
+              testID="wallet-backup-consent-cancel"
+            >
+              <Text style={styles.consentCancelText}>{t('common.cancel', 'Cancel')}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('wallet.backupConsentAccept', 'Continue securely')}
+              accessibilityState={{ busy: loading, disabled: loading || !accepted }}
+              disabled={loading || !accepted}
+              onPress={onConfirm}
+              style={({ pressed }) => [styles.consentConfirmButton, pressed && styles.pressed, (loading || !accepted) && styles.disabled]}
+              testID="wallet-backup-consent-confirm"
+            >
+              {loading
+                ? <ActivityIndicator color={P.surface} />
+                : <WalletIcon name="lock" size={17} color={P.surface} />}
+              <Text style={styles.consentConfirmText}>
+                {t('wallet.backupConsentAccept', 'Continue securely')}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </Modal>
@@ -562,14 +743,17 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
   const narrow = width < 360;
   const carId = useDriverStore(state => state.carId);
   const car = useDriverStore(state => state.car);
-  const setAllOrdersCache = useOrderStore(state => state.setAllOrdersCache);
   const resolvedCarId = carId ?? car?.id ?? null;
   const [actionLoading, setActionLoading] = useState(false);
-  const [onboardingUrl, setOnboardingUrl] = useState<string | null>(null);
+  const [stripeOnboardingVisible, setStripeOnboardingVisible] = useState(false);
+  const [backupConsentVisible, setBackupConsentVisible] = useState(false);
+  const [backupSetupVisible, setBackupSetupVisible] = useState(false);
   const [alertConfig, setAlertConfig] = useState<WalletModalConfig | null>(null);
+  const connectFetchErrorRef = useRef<Error | null>(null);
+  const connectLoadErrorHandledRef = useRef(false);
 
   const handlePayoutEvent = useCallback((payout: any) => {
-    if (payout.status !== 'PAID' && payout.status !== 'FAILED') return;
+    if (!['PAID', 'FAILED', 'CANCELED'].includes(payout.status)) return;
     const paid = payout.status === 'PAID';
     setAlertConfig({
       icon: paid ? 'check-circle' : 'error-outline',
@@ -585,7 +769,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     });
   }, [t]);
 
-  const wallet = useWalletData({ driverToken, resolvedCarId, setAllOrdersCache, onPayoutEvent: handlePayoutEvent });
+  const wallet = useWalletData({ driverToken, resolvedCarId, onPayoutEvent: handlePayoutEvent });
   const {
     activeTab,
     dateFilter,
@@ -593,10 +777,15 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     loadHistory,
     refreshBalance,
     refreshStripe,
+    startStripeOnboarding,
+    confirmBackupMethodSetup,
+    startBackupMethodSetupIntent,
+    confirmBackupMethodSetupIntent,
     setActiveTab,
     setDateFilter,
     walletBalance,
     stripeAccount,
+    backupMethod,
     balanceStatus,
     stripeStatus,
     balanceError,
@@ -607,13 +796,14 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
   const summaryItems = useMemo<StatItem[]>(() => {
     if (activeTab === 'TRIPS') {
-      const earnings = transactions.reduce((sum, transaction) => sum + transaction.net, 0);
-      const fees = transactions
+      const settledTransactions = transactions.filter(transaction => transaction.status === 'COMPLETED');
+      const earnings = settledTransactions.reduce((sum, transaction) => sum + transaction.net, 0);
+      const fees = settledTransactions
         .filter(transaction => transaction.paymentMethod === 'CASH')
         .reduce((sum, transaction) => sum + transaction.fee, 0);
       return [
         { icon: 'trending-up', value: formatMXN(earnings), label: t('wallet.loadedEarnings', 'Loaded earnings') },
-        { icon: 'directions-car', value: String(transactions.length), label: t('wallet.loadedTrips', 'Loaded trips') },
+        { icon: 'directions-car', value: String(settledTransactions.length), label: t('wallet.loadedTrips', 'Settled trips') },
         { icon: 'receipt-long', value: formatMXN(fees), label: t('wallet.loadedFees', 'Loaded fees') },
       ];
     }
@@ -659,57 +849,168 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     loadHistory(activeTab, dateFilter, true);
   }, [activeTab, dateFilter, loadHistory]);
 
-  const handleStripeOnboard = useCallback(async () => {
-    const token = (await getAuthBearerToken()) || driverToken;
-    if (!token) {
+  const fetchStripeConnectClientSecret = useCallback(async () => {
+    try {
+      connectFetchErrorRef.current = null;
+      const session = await startStripeOnboarding();
+      return session.clientSecret;
+    } catch (error) {
+      const normalized = error instanceof Error
+        ? error
+        : new Error(t('wallet.paymentServerError', 'Could not connect to the payment server.'));
+      connectFetchErrorRef.current = normalized;
+      throw normalized;
+    }
+  }, [startStripeOnboarding, t]);
+
+  const handleStripeOnboard = useCallback(() => {
+    if (!APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY) {
       setAlertConfig({
-        icon: 'error-outline', tone: 'error',
-        title: t('wallet.sessionExpiredTitle', 'Session expired'),
-        message: t('wallet.sessionExpiredMessage', 'No active session was found. Please reopen the app.'),
+        icon: 'error-outline',
+        tone: 'error',
+        title: t('wallet.linkErrorTitle', 'Linking error'),
+        message: t('wallet.paymentSetupUnavailable', 'Bank deposits are temporarily unavailable. Please try again later.'),
         primaryLabel: t('auth.understood', 'Got it'),
       });
       return;
     }
+    connectFetchErrorRef.current = null;
+    connectLoadErrorHandledRef.current = false;
+    setStripeOnboardingVisible(true);
+  }, [t]);
 
+  const finishStripeOnboarding = useCallback(async () => {
     setActionLoading(true);
     try {
-      const link = await generateOnboardingLink(token);
-      if (!link.url) throw new Error(t('wallet.linkUrlMissing', 'No account-linking URL was received.'));
-      setOnboardingUrl(link.url);
+      const account = await refreshStripe(true);
+      const active = account?.status === 'ACTIVE' && account.payoutsEnabled;
+      setAlertConfig({
+        icon: active ? 'check-circle' : 'info-outline',
+        tone: active ? 'success' : 'warning',
+        title: active
+          ? t('wallet.accountLinkedTitle', 'Account linked')
+          : t('wallet.accountReviewTitle', 'Stripe status updated'),
+        message: active
+          ? t('wallet.accountLinkedMessage', 'Your bank account is connected and ready for deposits.')
+          : t('wallet.accountReviewMessage', 'Stripe still needs information or is reviewing it. You can continue from this screen.'),
+        primaryLabel: t('wallet.done', 'Done'),
+      });
     } catch (error) {
       setAlertConfig({
-        icon: 'error-outline', tone: 'error',
-        title: t('wallet.linkErrorTitle', 'Linking error'),
-        message: error instanceof Error ? error.message : t('wallet.paymentServerError', 'Could not connect to the payment server.'),
-        primaryLabel: t('auth.understood', 'Got it'),
+        icon: 'error-outline',
+        tone: 'error',
+        title: t('wallet.statusRefreshErrorTitle', 'Status update pending'),
+        message: error instanceof Error
+          ? error.message
+          : t('wallet.statusRefreshErrorMessage', 'The latest Stripe status could not be loaded.'),
+        primaryLabel: t('wallet.done', 'Done'),
       });
     } finally {
       setActionLoading(false);
     }
-  }, [driverToken, t]);
+  }, [refreshStripe, t]);
 
-  const handleOnboardingUrl = useCallback((url: string) => {
-    const refresh = url.includes('/wallet/redirect?status=refresh') || url.startsWith('godeluxe://wallet/refresh');
-    const success = url.includes('/wallet/redirect?status=success') || (url.startsWith('godeluxe://wallet') && !refresh);
-    if (refresh) {
-      setOnboardingUrl(null);
+  const handleEmbeddedOnboardingExit = useCallback(() => {
+    setStripeOnboardingVisible(false);
+    if (connectLoadErrorHandledRef.current) return;
+    void finishStripeOnboarding();
+  }, [finishStripeOnboarding]);
+
+  const handleEmbeddedOnboardingLoadError = useCallback(({
+    error,
+  }: {
+    error: { type: string; message?: string };
+  }) => {
+    if (connectLoadErrorHandledRef.current) return;
+    connectLoadErrorHandledRef.current = true;
+    setStripeOnboardingVisible(false);
+    const sessionError = connectFetchErrorRef.current;
+    setAlertConfig({
+      icon: 'error-outline',
+      tone: 'error',
+      title: t('wallet.linkErrorTitle', 'Linking error'),
+      message: sessionError?.message ?? t(
+        'wallet.embeddedOnboardingLoadError',
+        'The secure Stripe form could not be loaded. Try again. Reference: {{code}}.',
+        { code: error.type },
+      ),
+      primaryLabel: t('auth.understood', 'Got it'),
+    });
+  }, [t]);
+
+  const handleBackupMethod = useCallback(() => {
+    setBackupConsentVisible(true);
+  }, []);
+
+  const handleBackupConsentConfirm = useCallback(() => {
+    setBackupConsentVisible(false);
+    setBackupSetupVisible(true);
+  }, []);
+
+  const handleBackupSetupComplete = useCallback(() => {
+    setBackupSetupVisible(false);
+    setAlertConfig({
+      icon: 'check-circle',
+      tone: 'success',
+      title: t('wallet.backupConfigured', 'Backup card configured'),
+      message: t('wallet.backupSuccess', 'Stripe registered the payment method securely. GO DELUXE did not receive the full card number or security code. No charge was made.'),
+      primaryLabel: t('wallet.done', 'Done'),
+    });
+  }, [t]);
+
+  const handleBackupSetupCancel = useCallback(() => {
+    setBackupSetupVisible(false);
+  }, []);
+
+  const handleBackupSetupError = useCallback((error: Error) => {
+    setBackupSetupVisible(false);
+    setAlertConfig({
+      icon: 'error-outline',
+      tone: 'error',
+      title: t('wallet.backupErrorTitle', 'Backup card error'),
+      message: error.message || t('wallet.paymentServerError', 'Could not connect to the payment server.'),
+      primaryLabel: t('auth.understood', 'Got it'),
+    });
+  }, [t]);
+
+  const handleOnboardingReturn = useCallback((url: string | null) => {
+    if (url === 'godeluxe://wallet/refresh') {
       handleStripeOnboard();
+      return;
+    }
+    if (url !== 'godeluxe://wallet/success') return;
+    void finishStripeOnboarding();
+  }, [finishStripeOnboarding, handleStripeOnboard]);
+
+  const handleBackupReturn = useCallback((url: string | null) => {
+    if (!url?.startsWith('godeluxe://wallet/backup/success')) return false;
+    let sessionId: string | null = null;
+    try {
+      const match = url.match(/[?&]session_id=([^&#]+)/);
+      sessionId = match?.[1] ? decodeURIComponent(match[1]) : null;
+    } catch { sessionId = null; }
+    if (!sessionId) {
+      setAlertConfig({ icon: 'error-outline', tone: 'error', title: t('wallet.backupErrorTitle', 'Backup card error'), message: t('wallet.backupSessionMissing', 'The backup card session could not be confirmed.'), primaryLabel: t('auth.understood', 'Got it') });
       return true;
     }
-    if (success) {
-      setOnboardingUrl(null);
-      setAlertConfig({
-        icon: 'check-circle', tone: 'success',
-        title: t('wallet.accountLinkedTitle', 'Account linked'),
-        message: t('wallet.accountLinkedMessage', 'Your account is connected. We are updating Stripe Connect.'),
-        primaryLabel: t('wallet.done', 'Done'),
-      });
-      refreshStripe(true);
-      refreshBalance(true);
-      return true;
-    }
-    return false;
-  }, [handleStripeOnboard, refreshBalance, refreshStripe, t]);
+    // Legacy hosted Checkout callback kept for sessions started by an older
+    // app build. New installs use native PaymentSheet and never reach here.
+    confirmBackupMethodSetup(sessionId).then(() => {
+        setAlertConfig({ icon: 'check-circle', tone: 'success', title: t('wallet.backupConfigured', 'Backup card configured'), message: t('wallet.backupSuccess', 'Stripe registered the payment method securely. GO DELUXE did not receive the full card number or security code. No charge was made.'), primaryLabel: t('wallet.done', 'Done') });
+    }).catch(error => {
+      setAlertConfig({ icon: 'error-outline', tone: 'error', title: t('wallet.backupErrorTitle', 'Backup card error'), message: error instanceof Error ? error.message : t('wallet.backupConfirmError', 'The backup card could not be confirmed.'), primaryLabel: t('auth.understood', 'Got it') });
+    });
+    return true;
+  }, [confirmBackupMethodSetup, t]);
+
+  useEffect(() => {
+    const handleUrl = (url: string | null) => {
+      if (!handleBackupReturn(url)) handleOnboardingReturn(url);
+    };
+    const subscription = Linking.addEventListener('url', event => handleUrl(event.url));
+    Linking.getInitialURL().then(handleUrl).catch(() => undefined);
+    return () => subscription.remove();
+  }, [handleBackupReturn, handleOnboardingReturn]);
 
   const showConnect = Boolean(
     stripeAccount &&
@@ -736,6 +1037,8 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
       showConnect={showConnect}
       connectLoading={actionLoading}
       onConnect={handleStripeOnboard}
+      backupMethod={backupMethod}
+      onBackupMethod={handleBackupMethod}
       summaryItems={summaryItems}
       summaryLoading={summaryLoading}
       lastUpdatedAt={lastUpdatedAt}
@@ -746,6 +1049,8 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     />
   ), [
     actionLoading,
+    backupMethod,
+    handleBackupMethod,
     handleStripeOnboard,
     narrow,
     retryHistory,
@@ -884,41 +1189,34 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
         />
       )}
 
-      <Modal
-        visible={Boolean(onboardingUrl)}
-        animationType="slide"
-        presentationStyle="fullScreen"
-        onRequestClose={() => setOnboardingUrl(null)}
-      >
-        <SafeAreaView style={styles.webViewShell}>
-          <View style={styles.webViewHeader}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('wallet.closeLinking', 'Close account linking')}
-              onPress={() => setOnboardingUrl(null)}
-              style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
-            >
-              <WalletIcon name="close" size={25} />
-            </Pressable>
-            <Text style={styles.webViewTitle}>{t('wallet.linkAccountTitle', 'Link account')}</Text>
-            <View style={styles.headerButton} />
-          </View>
-          {onboardingUrl ? (
-            <WebView
-              source={{ uri: onboardingUrl }}
-              startInLoadingState
-              onShouldStartLoadWithRequest={request => !handleOnboardingUrl(request.url)}
-              onNavigationStateChange={state => { handleOnboardingUrl(state.url); }}
-              renderLoading={() => (
-                <View style={styles.webViewLoader}>
-                  <ActivityIndicator color={P.primary} />
-                  <Text style={styles.webViewLoadingText}>{t('wallet.loadingSecureLink', 'Loading secure Stripe connection...')}</Text>
-                </View>
-              )}
-            />
-          ) : null}
-        </SafeAreaView>
-      </Modal>
+      <EmbeddedStripeOnboarding
+        visible={stripeOnboardingVisible}
+        publishableKey={APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY}
+        locale={getAppLocale()}
+        title={t('wallet.linkAccountTitle', 'Link bank account')}
+        fetchClientSecret={fetchStripeConnectClientSecret}
+        onExit={handleEmbeddedOnboardingExit}
+        onLoadError={handleEmbeddedOnboardingLoadError}
+      />
+
+      <BackupCardSetup
+        visible={backupSetupVisible}
+        publishableKey={APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY}
+        primaryButtonLabel={t('wallet.backupPaymentSheetButton', 'Save card securely')}
+        createSetupIntent={startBackupMethodSetupIntent}
+        confirmSetupIntent={confirmBackupMethodSetupIntent}
+        onComplete={handleBackupSetupComplete}
+        onCancel={handleBackupSetupCancel}
+        onError={handleBackupSetupError}
+      />
+
+      <BackupCardConsentModal
+        visible={backupConsentVisible}
+        loading={actionLoading}
+        onCancel={() => setBackupConsentVisible(false)}
+        onConfirm={handleBackupConsentConfirm}
+      />
+
       <WalletAlertModal config={alertConfig} onDismiss={() => setAlertConfig(null)} />
     </View>
   );
@@ -1000,6 +1298,13 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
     flexDirection: 'row', alignItems: 'center', gap: 14,
   },
+  backupCard: {
+    marginHorizontal: 20, marginBottom: 16, minHeight: 84, padding: 16, borderRadius: 20,
+    borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+  },
+  backupIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
+  backupIconActive: { backgroundColor: P.success },
   connectIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
   connectCopy: { flex: 1, minWidth: 0 },
   connectTitle: { color: P.text, fontSize: 14, fontWeight: '800', marginBottom: 3 },
@@ -1082,11 +1387,89 @@ const styles = StyleSheet.create({
   alertCard: { alignItems: 'center', padding: 26, borderRadius: 24, backgroundColor: P.surface },
   alertIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: 15 },
   alertIconSuccess: { backgroundColor: P.successContainer },
+  alertIconWarning: { backgroundColor: P.warningContainer },
   alertIconError: { backgroundColor: P.errorContainer },
   alertTitle: { color: P.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
   alertMessage: { color: P.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 8, marginBottom: 22 },
   alertButton: { width: '100%', minHeight: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
   alertButtonText: { color: P.surface, fontSize: 14, fontWeight: '800' },
+  consentBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    paddingHorizontal: 14,
+    paddingBottom: 18,
+    backgroundColor: 'rgba(28,27,31,0.62)',
+  },
+  consentCard: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 20,
+    borderRadius: 28,
+    backgroundColor: P.surface,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+  },
+  consentHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: P.outline, marginBottom: 14 },
+  consentIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    backgroundColor: P.warningContainer,
+    marginBottom: 10,
+  },
+  consentEyebrow: { color: P.warning, fontSize: 10, lineHeight: 14, fontWeight: '900', letterSpacing: 1.2, textAlign: 'center' },
+  consentTitle: { color: P.text, fontSize: 21, lineHeight: 27, fontWeight: '800', textAlign: 'center', marginTop: 3 },
+  consentIntro: { color: P.textSecondary, fontSize: 13, lineHeight: 19, fontWeight: '500', textAlign: 'center', marginTop: 5 },
+  consentSecurityPanel: {
+    marginTop: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 18,
+    backgroundColor: P.successContainer,
+    borderWidth: 1,
+    borderColor: '#D5E8D5',
+  },
+  consentSecurityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingVertical: 11 },
+  consentSecurityIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: P.surface },
+  consentSecurityCopy: { flex: 1, minWidth: 0 },
+  consentSecurityTitle: { color: P.text, fontSize: 12, lineHeight: 17, fontWeight: '800' },
+  consentSecurityMessage: { color: P.textSecondary, fontSize: 11, lineHeight: 16, fontWeight: '500', marginTop: 2 },
+  consentDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#C9DFC9', marginLeft: 41 },
+  consentTermsRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, marginTop: 14, paddingHorizontal: 4 },
+  consentCheckbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: P.outline, alignItems: 'center', justifyContent: 'center', marginTop: 1, backgroundColor: P.surface },
+  consentCheckboxSelected: { borderColor: P.primary, backgroundColor: P.primary },
+  consentTermsText: { flex: 1, color: P.textSecondary, fontSize: 10.5, lineHeight: 15, fontWeight: '500' },
+  consentActions: { flexDirection: 'row', gap: 10, marginTop: 17 },
+  consentCancelButton: {
+    minHeight: 50,
+    minWidth: 104,
+    paddingHorizontal: 16,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: P.surface,
+    borderWidth: 1,
+    borderColor: P.outline,
+  },
+  consentCancelText: { color: P.text, fontSize: 13, fontWeight: '800' },
+  consentConfirmButton: {
+    flex: 1,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: P.primary,
+  },
+  consentConfirmText: { color: P.surface, fontSize: 13, fontWeight: '800', textAlign: 'center' },
   webViewShell: { flex: 1, backgroundColor: P.background },
   webViewHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.outlineVariant, backgroundColor: P.background, paddingHorizontal: 12 },
   webViewTitle: { flex: 1, color: P.text, fontSize: 16, fontWeight: '700', textAlign: 'center' },

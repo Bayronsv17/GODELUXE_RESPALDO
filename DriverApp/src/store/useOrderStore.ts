@@ -1,11 +1,6 @@
 import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Order, DriverStatus } from '../types';
-import { useAuthStore } from './useAuthStore';
+import { Order, DriverStatus, DriverWalletSummary } from '../types';
 import { isOrderInDeclineCooldown } from '../utils/orderDiscovery';
-
-const EARNINGS_KEY = '@godeluxe_daily_earnings';
-const EARNINGS_DATE_KEY = '@godeluxe_earnings_date';
 
 const filterQueueAgainstCurrentCooldowns = (
   orders: Order[],
@@ -20,34 +15,6 @@ const filterQueueAgainstCurrentCooldowns = (
   });
 };
 
-/** Persiste las ganancias de la sesión actual (día actual) por usuario. */
-export async function persistDailyEarnings(userId: string, total: number): Promise<void> {
-  const now = new Date();
-  const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-  try {
-    await AsyncStorage.multiSet([
-      [`${EARNINGS_KEY}:${userId}`, String(total)],
-      [`${EARNINGS_DATE_KEY}:${userId}`, today],
-    ]);
-  } catch { /* ignorar errores de IO */ }
-}
-
-/** Restaura las ganancias si corresponden al día de hoy; de lo contrario retorna 0. */
-export async function restoreDailyEarnings(userId: string): Promise<number> {
-  const now = new Date();
-  const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-  try {
-    const [[, savedTotal], [, savedDate]] = await AsyncStorage.multiGet([
-      `${EARNINGS_KEY}:${userId}`,
-      `${EARNINGS_DATE_KEY}:${userId}`,
-    ]);
-    if (savedDate === today && savedTotal !== null) {
-      return parseFloat(savedTotal) || 0;
-    }
-  } catch { /* ignorar */ }
-  return 0;
-}
-
 interface OrderState {
   driverStatus: DriverStatus;
   activeOrder: Order | null;
@@ -55,15 +22,14 @@ interface OrderState {
   completedOrder: Order | null;
   /** ID del último viaje completado — para suscribirse al providerRating del pasajero */
   completedOrderId: string | null;
-  totalEarnings: number;
-  totalTrips: number;
-  totalHours: number;
+  availableBalance: number | null;
+  pendingBalance: number | null;
+  financiallyBlocked: boolean | null;
+  homeWalletSummary: DriverWalletSummary | null;
+  setHomeWalletSummary: (summary: DriverWalletSummary | null) => void;
   isTogglingAvailability: boolean;
   /** UUID del viaje activo en RDS PostgreSQL (tabla trips) */
   restTripId: string | null;
-  /** Caché global de órdenes históricas para no saturar AWS AppSync */
-  allOrdersCache: Order[];
-  lastOrdersFetchTime: number | null;
 
   setDriverStatus: (status: DriverStatus) => void;
   setActiveOrder: (order: Order | null) => void;
@@ -73,14 +39,12 @@ interface OrderState {
   removeOrderFromQueue: (orderId: string) => void;
   setCompletedOrder: (order: Order | null | ((prev: Order | null) => Order | null)) => void;
   setCompletedOrderId: (id: string | null) => void;
-  setTotalEarnings: (earnings: number | ((prev: number) => number), userId?: string) => void;
-  setTotalTrips: (trips: number) => void;
-  setTotalHours: (hours: number) => void;
+  setAvailableBalance: (balance: number | null) => void;
+  setPendingBalance: (balance: number | null) => void;
+  setFinanciallyBlocked: (blocked: boolean | null) => void;
   setIsTogglingAvailability: (isToggling: boolean) => void;
   /** Guarda el tripId de RDS al aceptar un viaje */
   setRestTripId: (tripId: string | null) => void;
-  setAllOrdersCache: (orders: Order[]) => void;
-  updateOrderInCache: (orderId: string, fields: Partial<Order>) => void;
   /** Mapa de ID de orden -> timestamp (ms) de cuando fue rechazada */
   declinedOrderTimestamps: Record<string, number>;
   declineOrder: (orderId: string, declinedAt?: number) => void;
@@ -93,13 +57,18 @@ export const useOrderStore = create<OrderState>((set) => ({
   ordersQueue: [],
   completedOrder: null,
   completedOrderId: null,
-  totalEarnings: 0,
-  totalTrips: 0,
-  totalHours: 0,
+  availableBalance: null,
+  pendingBalance: null,
+  financiallyBlocked: null,
+  homeWalletSummary: null,
+  setHomeWalletSummary: (summary) => set({
+    homeWalletSummary: summary,
+    availableBalance: summary ? summary.availableCents / 100 : null,
+    pendingBalance: summary ? summary.pendingCents / 100 : null,
+    financiallyBlocked: summary?.isBlocked ?? null,
+  }),
   isTogglingAvailability: false,
   restTripId: null,
-  allOrdersCache: [],
-  lastOrdersFetchTime: null,
   declinedOrderTimestamps: {},
 
   setDriverStatus: (status) => set({ driverStatus: status }),
@@ -155,35 +124,11 @@ export const useOrderStore = create<OrderState>((set) => ({
     completedOrder: typeof order === 'function' ? order(state.completedOrder) : order,
   })),
   setCompletedOrderId: (id) => set({ completedOrderId: id }),
-  setTotalEarnings: (earnings, userId) => set((state) => {
-    const next = typeof earnings === 'function' ? earnings(state.totalEarnings) : earnings;
-    if (userId) void persistDailyEarnings(userId, next); // guardar con ID de usuario
-    return { totalEarnings: next };
-  }),
-  setTotalTrips: (trips) => set({ totalTrips: trips }),
-  setTotalHours: (hours) => set({ totalHours: hours }),
+  setAvailableBalance: (balance) => set({ availableBalance: balance }),
+  setPendingBalance: (balance) => set({ pendingBalance: balance }),
+  setFinanciallyBlocked: (blocked) => set({ financiallyBlocked: blocked }),
   setIsTogglingAvailability: (isToggling) => set({ isTogglingAvailability: isToggling }),
   setRestTripId: (tripId) => set({ restTripId: tripId }),
-  setAllOrdersCache: (orders) => {
-    const now = new Date();
-    const completedToday = orders.filter(o => {
-      if (o.status !== 'COMPLETED' || !o.createdAt) return false;
-      const d = new Date(o.createdAt);
-      return d.getDate() === now.getDate() && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-    });
-    const totalTrips = completedToday.length;
-    const totalHours = Math.round(totalTrips * (25 / 60));
-    const totalEarnings = completedToday.reduce((sum, o) => sum + (o.fareTotal ?? 0), 0);
-
-    const userId = useAuthStore.getState().authUser?.userId;
-    if (userId) void persistDailyEarnings(userId, totalEarnings);
-
-    set({ allOrdersCache: orders, lastOrdersFetchTime: Date.now(), totalTrips, totalHours, totalEarnings });
-  },
-  updateOrderInCache: (orderId, fields) => set((state) => {
-    const updatedCache = state.allOrdersCache.map(o => o.id === orderId ? { ...o, ...fields } : o);
-    return { allOrdersCache: updatedCache };
-  }),
   /** SCRUM-140: Limpieza completa al cerrar sesión */
   resetOrderState: () => set({
     driverStatus: 'OFFLINE',
@@ -191,13 +136,12 @@ export const useOrderStore = create<OrderState>((set) => ({
     ordersQueue: [],
     completedOrder: null,
     completedOrderId: null,
-    totalEarnings: 0,
-    totalTrips: 0,
-    totalHours: 0,
+    availableBalance: null,
+    pendingBalance: null,
+    financiallyBlocked: null,
+    homeWalletSummary: null,
     isTogglingAvailability: false,
     restTripId: null,
-    allOrdersCache: [],
-    lastOrdersFetchTime: null,
     declinedOrderTimestamps: {},
   }),
 }));

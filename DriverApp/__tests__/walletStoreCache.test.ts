@@ -8,6 +8,18 @@ import {
   writeWalletCacheSnapshot,
 } from '../src/store/useWalletStore';
 
+const mockSecureValues = new Map<string, string>();
+
+jest.mock('../src/utils/secureStorage', () => ({
+  getSecureData: jest.fn(async (key: string) => mockSecureValues.get(key) ?? null),
+  saveSecureData: jest.fn(async (key: string, value: string) => {
+    mockSecureValues.set(key, value);
+  }),
+  removeSecureData: jest.fn(async (key: string) => {
+    mockSecureValues.delete(key);
+  }),
+}));
+
 const baseSnapshot = {
   walletBalance: {
     available: 28336,
@@ -59,6 +71,7 @@ const baseSnapshot = {
 describe('wallet persistent cache', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockSecureValues.clear();
     await AsyncStorage.clear();
   });
 
@@ -103,6 +116,6 @@ describe('wallet persistent cache', () => {
   it('clears a driver cache snapshot', async () => {
     await writeWalletCacheSnapshot('driver-a', baseSnapshot);
     await clearWalletCacheSnapshot('driver-a');
-    await expect(AsyncStorage.getItem(getWalletCacheKey('driver-a'))).resolves.toBeNull();
+    await expect(readWalletCacheSnapshot('driver-a')).resolves.toBeNull();
   });
 });

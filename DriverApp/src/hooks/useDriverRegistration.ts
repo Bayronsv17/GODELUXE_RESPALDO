@@ -1,0 +1,284 @@
+import { useEffect, useState } from 'react';
+import { Alert, Keyboard, Linking } from 'react-native';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { useTranslation } from 'react-i18next';
+import { closeSession } from '../services/authService';
+import { releaseDriverSession } from '../services/driverSessionService';
+import { upsertDriverPrivateProfile } from '../services/driverApiService';
+import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
+import { submitProviderOnboarding } from '../services/providerOnboardingService';
+import { useAuthStore } from '../store/useAuthStore';
+import { useDriverStore } from '../store/useDriverStore';
+import type { DriverAccount, VehicleTier } from '../types';
+import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
+import { getSecureData, purgeLegacyInsecureData, removeSecureData, saveSecureData } from '../utils/secureStorage';
+
+const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
+const REGISTRATION_DRAFT_KEY = '@registration_draft';
+const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
+const regexPhone = /^\d{10}$/;
+const regexCurp = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
+const regexYear = /^(19|20)\d{2}$/;
+const regexPlate = /^[A-Z0-9-]{6,10}$/;
+
+type DocumentField = 'ine' | 'license' | 'profile' | 'circulation';
+
+const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
+  for (const candidate of candidates) {
+    const digits = candidate?.replace(/\D/g, '') ?? '';
+    const localNumber = digits.startsWith('52') ? digits.slice(2) : digits;
+    if (/^\d{10}$/.test(localNumber)) return `+52${localNumber}`;
+  }
+  return '';
+};
+
+export const useDriverRegistration = () => {
+  const { t } = useTranslation();
+  const { driverAccount, setDriverAccount } = useDriverStore();
+  const { authUser, setAuthUser } = useAuthStore();
+  const verifiedPhone = getVerifiedMexicanPhone(authUser?.phone);
+  const verifiedCellphone = verifiedPhone.replace(/^\+52/, '');
+  const registrationDraftKey = authUser ? `${REGISTRATION_DRAFT_KEY}:${authUser.userId}` : null;
+
+  const [step, setStep] = useState(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitProgressLabel, setSubmitProgressLabel] = useState('');
+  const [isExiting, setIsExiting] = useState(false);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const [cellphone, setCellphone] = useState(verifiedCellphone);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [lastName, setLastName] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [city, setCity] = useState('');
+  const [curp, setCurp] = useState('');
+  const [vehicleBrand, setVehicleBrand] = useState('');
+  const [vehicleModel, setVehicleModel] = useState('');
+  const [vehicleYear, setVehicleYear] = useState('');
+  const [vehiclePlate, setVehiclePlate] = useState('');
+  const [licenseNumberText, setLicenseNumberText] = useState('');
+  const [autoColor, setAutoColor] = useState('');
+  const [selectedTier, setSelectedTier] = useState<VehicleTier>('Go Taxi');
+  const [isYearPickerOpen, setIsYearPickerOpen] = useState(false);
+  const [inePhotoUri, setInePhotoUri] = useState('');
+  const [licensePhotoUri, setLicensePhotoUri] = useState('');
+  const [profilePhotoUri, setProfilePhotoUri] = useState('');
+  const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
+
+  const canonicalSelectedTier = normalizeServiceType(selectedTier) ?? 'Go Taxi';
+  const uploadedDocsCount = [
+    inePhotoUri,
+    licensePhotoUri,
+    profilePhotoUri,
+    circulationCardPhotoUri,
+  ].filter(uri => uri.trim().length > 0).length;
+  const isStep1Valid = regexPhone.test(cellphone) && acceptedTerms;
+  const isStep2Valid = regexName.test(lastName.trim()) &&
+    regexName.test(firstName.trim()) &&
+    city.trim().length > 2 &&
+    regexCurp.test(curp.trim().toUpperCase());
+  const isStep3Valid = vehicleBrand.trim().length >= 2 &&
+    vehicleModel.trim().length >= 2 &&
+    regexYear.test(vehicleYear) &&
+    regexPlate.test(vehiclePlate.trim().toUpperCase()) &&
+    licenseNumberText.trim().length >= 5 &&
+    regexName.test(autoColor.trim());
+  const isStep4Valid = Boolean(selectedTier);
+  const isStep5Valid = uploadedDocsCount === 4;
+
+  useEffect(() => {
+    if (verifiedCellphone) setCellphone(verifiedCellphone);
+  }, [verifiedCellphone]);
+
+  useEffect(() => {
+    const loadSavedData = async () => {
+      try {
+        await purgeLegacyInsecureData(REGISTRATION_DRAFT_KEY);
+        const saved = registrationDraftKey ? await getSecureData(registrationDraftKey) : null;
+        const localData = saved ? JSON.parse(saved) : null;
+
+        if (driverAccount?.status === 'REJECTED') {
+          if (registrationDraftKey) await removeSecureData(registrationDraftKey);
+          setCellphone(verifiedCellphone || driverAccount.phone?.replace('+52', '') || '');
+          setLastName(driverAccount.lastName || '');
+          setFirstName(driverAccount.firstName || '');
+          setCity(driverAccount.city || '');
+          setCurp(driverAccount.curp || '');
+          setVehicleBrand(driverAccount.vehicleBrand || '');
+          setVehicleModel(driverAccount.vehicleModel || '');
+          setVehicleYear(driverAccount.vehicleYear || '');
+          setAutoColor(driverAccount.autoColor || '');
+          setLicenseNumberText(driverAccount.licenseNumberText || '');
+          setVehiclePlate(driverAccount.vehiclePlate || '');
+          setInePhotoUri('');
+          setLicensePhotoUri('');
+          setProfilePhotoUri('');
+          setCirculationCardPhotoUri('');
+          setSelectedTier(normalizeServiceType(driverAccount.vehicleTier) ?? 'Go Taxi');
+          return;
+        }
+
+        if (localData) {
+          setCellphone(verifiedCellphone || localData.cellphone || '');
+          setLastName(localData.lastName || '');
+          setFirstName(localData.firstName || '');
+          setCity(localData.city || '');
+          setCurp(localData.curp || '');
+          setVehicleBrand(localData.vehicleBrand || '');
+          setVehicleModel(localData.vehicleModel || '');
+          setVehicleYear(localData.vehicleYear || '');
+          setVehiclePlate(localData.vehiclePlate || '');
+          setLicenseNumberText(localData.licenseNumberText || '');
+          setAutoColor(localData.autoColor || '');
+          if (localData.inePhotoUri) setInePhotoUri(localData.inePhotoUri);
+          if (localData.licensePhotoUri) setLicensePhotoUri(localData.licensePhotoUri);
+          if (localData.profilePhotoUri) setProfilePhotoUri(localData.profilePhotoUri);
+          if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
+          if (localData.selectedTier) setSelectedTier(normalizeServiceType(localData.selectedTier) ?? 'Go Taxi');
+          if (localData.step) setStep(localData.step);
+        }
+      } catch {
+        // Invalid or unavailable local drafts never block a fresh registration.
+      }
+    };
+    loadSavedData().catch(() => undefined);
+  }, [driverAccount, registrationDraftKey, verifiedCellphone]);
+
+  useEffect(() => {
+    const draft = {
+      cellphone, lastName, firstName, city, curp,
+      vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
+      licenseNumberText, autoColor, inePhotoUri,
+      licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
+      selectedTier: canonicalSelectedTier,
+      step,
+    };
+    if (registrationDraftKey) saveSecureData(registrationDraftKey, JSON.stringify(draft)).catch(() => undefined);
+  }, [
+    autoColor, canonicalSelectedTier, cellphone, circulationCardPhotoUri, city, curp,
+    firstName, inePhotoUri, lastName, licenseNumberText, licensePhotoUri, profilePhotoUri,
+    registrationDraftKey, step, vehicleBrand, vehicleModel, vehiclePlate, vehicleYear,
+  ]);
+
+  const handleNext = () => setStep(current => current + 1);
+  const handleBack = () => setStep(current => Math.max(1, current - 1));
+
+  const openCurpLookup = async () => {
+    try {
+      if (!await Linking.canOpenURL(CURP_LOOKUP_URL)) throw new Error('Unsupported URL');
+      await Linking.openURL(CURP_LOOKUP_URL);
+    } catch {
+      Alert.alert(
+        t('registration.linkOpenErrorTitle', 'Could not open the link'),
+        t('registration.linkOpenErrorMessage', { url: CURP_LOOKUP_URL }),
+      );
+    }
+  };
+
+  const handleExit = async () => {
+    if (isSubmitting || isExiting) return;
+    setIsExiting(true);
+    Keyboard.dismiss();
+    try {
+      if (registrationDraftKey) await removeSecureData(registrationDraftKey);
+      await releaseDriverSession().catch(() => undefined);
+      await closeSession();
+    } catch {
+      // A stale Cognito session should not keep the user trapped in onboarding.
+    } finally {
+      setDriverAccount(null);
+      setAuthUser(null);
+      setIsExiting(false);
+    }
+  };
+
+  const pickDocumentImage = async (field: DocumentField) => {
+    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
+    const uri = result.assets?.[0]?.uri;
+    if (result.didCancel || !uri) return;
+    if (field === 'ine') setInePhotoUri(uri);
+    else if (field === 'license') setLicensePhotoUri(uri);
+    else if (field === 'profile') setProfilePhotoUri(uri);
+    else setCirculationCardPhotoUri(uri);
+  };
+
+  const submitRegistration = async () => {
+    if (!authUser || !isStep5Valid) return;
+    setIsSubmitting(true);
+    setSubmitProgressLabel(t('registration.preparingDocuments', 'Preparing documents...'));
+    try {
+      const account: DriverAccount = {
+        userId: authUser.userId,
+        phone: authUser.phone || `+52${cellphone}`,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        city: city.trim(),
+        curp: curp.trim(),
+        serviceType: 'AUTO',
+        vehicleBrand: vehicleBrand.trim(),
+        vehicleModel: vehicleModel.trim(),
+        vehicleYear: vehicleYear.trim(),
+        vehiclePlate: vehiclePlate.trim(),
+        vehicleTier: canonicalSelectedTier,
+        licenseNumberText: licenseNumberText.trim(),
+        autoColor: autoColor.trim(),
+        earningsMultiplier: SERVICE_TIER_CONFIG[canonicalSelectedTier].multiplier,
+        documents: { profilePhotoUri, licensePhotoUri, inePhotoUri, circulationCardPhotoUri },
+        createdAt: new Date().toISOString(),
+        status: 'PENDING_APPROVAL',
+      };
+
+      const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account, {
+        onProgress: ({ completed, total }) => {
+          if (total > 0 && completed > 0) {
+            setSubmitProgressLabel(t('registration.uploadingDocumentsProgress', { completed, total }));
+          }
+        },
+      });
+      setSubmitProgressLabel(t('registration.savingRegistration', 'Saving registration...'));
+      await upsertDriverPrivateProfile({
+        profile: {
+          userId: authUser.userId,
+          phone: accountWithS3Links.phone,
+          firstName: accountWithS3Links.firstName,
+          lastName: accountWithS3Links.lastName,
+          city: accountWithS3Links.city,
+          curp: accountWithS3Links.curp,
+          vehicleBrand: accountWithS3Links.vehicleBrand || '',
+          vehicleModel: accountWithS3Links.vehicleModel,
+          vehicleYear: accountWithS3Links.vehicleYear || '',
+          vehiclePlate: accountWithS3Links.vehiclePlate,
+          vehicleTier: accountWithS3Links.vehicleTier,
+          licenseNumberText: accountWithS3Links.licenseNumberText || '',
+          autoColor: accountWithS3Links.autoColor || '',
+          documents: accountWithS3Links.documents,
+          createdAt: accountWithS3Links.createdAt,
+        },
+        idempotencyKey: `driver-profile:${authUser.userId}:${accountWithS3Links.createdAt}`,
+      });
+      await submitProviderOnboarding(authUser, accountWithS3Links);
+      setSubmitProgressLabel(t('registration.finishingRegistration', 'Finishing...'));
+      if (registrationDraftKey) await removeSecureData(registrationDraftKey);
+      const finalPayload = { ...accountWithS3Links, status: 'PENDING_APPROVAL' } as DriverAccount;
+      setDriverAccount(finalPayload);
+      await saveSecureData(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
+    } catch (error: any) {
+      const message = error.errors?.[0]?.message || error.message || t('registration.connectionError', 'Connection error');
+      Alert.alert(t('registration.registrationErrorTitle', 'Registration error'), message);
+    } finally {
+      setIsSubmitting(false);
+      setSubmitProgressLabel('');
+    }
+  };
+
+  return {
+    driverAccount, verifiedPhone, step, isSubmitting, submitProgressLabel, isExiting, footerHeight,
+    setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms, lastName, setLastName,
+    firstName, setFirstName, city, setCity, curp, setCurp, vehicleBrand, setVehicleBrand,
+    vehicleModel, setVehicleModel, vehicleYear, setVehicleYear, vehiclePlate, setVehiclePlate,
+    licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier,
+    canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, licensePhotoUri,
+    profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isStep1Valid, isStep2Valid,
+    isStep3Valid, isStep4Valid, isStep5Valid, handleNext, handleBack, openCurpLookup, handleExit,
+    pickDocumentImage, submitRegistration,
+  };
+};

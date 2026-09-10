@@ -23,11 +23,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '../components/ui/AppIcon';
 import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
 import { usePerformanceData } from '../hooks/usePerformanceData';
-import { PerformanceSummary, PerformanceTrip } from '../services/performanceService';
+import type { PerformanceSummary, PerformanceTrip } from '../types';
 import { getAppLocale } from '../i18n';
 import { useDriverStore } from '../store/useDriverStore';
 import { kilometersToMeters } from '../utils/distanceUtils';
 import TripSummaryScreen from './TripSummaryScreen';
+import RatingScreen from './RatingScreen';
+import { submitDriverPassengerFeedback } from '../services/driverApiService';
 
 interface Props {
   onClose: () => void;
@@ -458,6 +460,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
   const [period, setPeriod] = useState<PerformancePeriod>('day');
   const [anchorDate, setAnchorDate] = useState(() => atLocalNoon(new Date()));
   const [selectedTrip, setSelectedTrip] = useState<PerformanceTrip | null>(null);
+  const [showPassengerRating, setShowPassengerRating] = useState(false);
   const [iosDatePickerVisible, setIosDatePickerVisible] = useState(false);
   const [iosDraftDate, setIosDraftDate] = useState(anchorDate);
   const range = useMemo(
@@ -836,18 +839,48 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
 
       <Modal
         animationType="slide"
-        onRequestClose={() => setSelectedTrip(null)}
+        onRequestClose={() => { setShowPassengerRating(false); setSelectedTrip(null); }}
         presentationStyle="pageSheet"
         visible={Boolean(selectedTrip)}
       >
-        {selectedTrip ? (
+        {selectedTrip && showPassengerRating ? (
+          <RatingScreen
+            riderName={selectedTrip.passengerUsername ?? undefined}
+            onSubmit={async (rating, comment) => {
+              const result = await submitDriverPassengerFeedback({
+                orderId: selectedTrip.id, rating, comment,
+                idempotencyKey: `passenger-feedback:${selectedTrip.id}:${rating}`,
+              });
+              setSelectedTrip(current => current?.id === result.orderId
+                ? { ...current, passengerRating: result.rating, passengerComment: comment.trim() || null }
+                : current);
+              setShowPassengerRating(false);
+              refresh();
+            }}
+          />
+        ) : selectedTrip ? (
           <TripSummaryScreen
-            durationMin={(selectedTrip as PerformanceTrip & { durationMin?: number; duration?: number }).durationMin
-              ?? (selectedTrip as PerformanceTrip & { duration?: number }).duration
-              ?? null}
+            durationMin={(() => {
+              const trip = selectedTrip as PerformanceTrip & {
+                durationMin?: number;
+                duration?: number;
+                startedAt?: string | null;
+                completedAt?: string | null;
+              };
+              const explicit = trip.durationMin ?? trip.duration;
+              if (typeof explicit === 'number' && Number.isFinite(explicit)) return explicit;
+              const startedAt = trip.startedAt ? Date.parse(trip.startedAt) : NaN;
+              const completedAt = trip.completedAt ? Date.parse(trip.completedAt) : NaN;
+              return Number.isFinite(startedAt) && Number.isFinite(completedAt) && completedAt >= startedAt
+                ? (completedAt - startedAt) / 60000
+                : null;
+            })()}
             fareTotal={selectedFare}
             financial={{ ...selectedTrip.financial, currency }}
             onContinue={() => setSelectedTrip(null)}
+            onRatePassenger={selectedTrip.status === 'COMPLETED' && selectedTrip.passengerRating == null && !selectedTrip.passengerReviewedAt
+              ? () => setShowPassengerRating(true)
+              : undefined}
             order={selectedTrip}
             quotedDistanceMeters={typeof selectedTrip.distance === 'number' && selectedTrip.distance > 0
               ? kilometersToMeters(selectedTrip.distance)

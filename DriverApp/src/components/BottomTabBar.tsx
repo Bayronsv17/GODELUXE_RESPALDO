@@ -18,7 +18,7 @@ interface Props {
     inboxUnreadCount?: number;
 }
 
-export function BottomTabBar({ activeTab, onTabChange, inboxUnreadCount = 0 }: Props) {
+export function BottomTabBar({ activeTab, onTabChange }: Props) {
     const { t } = useTranslation();
     const insets = useSafeAreaInsets();
     const bottomPad = Platform.OS === 'ios' ? Math.max(insets.bottom, 16) : Math.max(insets.bottom, 6);

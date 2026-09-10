@@ -1,11 +1,10 @@
-## Driver App (React Native CLI)
+# GO DELUXE DriverApp
 
-Estructura base para la app del conductor. Incluye autenticación Amplify, mapa, tracking de ubicación y cola de órdenes.
+Aplicacion React Native del conductor. Esta rama usa a la app de pasajero como contrato de integracion, pero todo cambio se limita a `Conductor`.
 
-### 1) Instalación local
+## Desarrollo local
 
-Requisitos: Node.js 20 o superior, el entorno nativo de React Native y acceso
-al backend de desarrollo.
+Requisitos: Node.js 20 o superior y el entorno nativo de React Native.
 
 ```sh
 cd DriverApp
@@ -14,147 +13,103 @@ cp .env.example .env
 npm start
 ```
 
-Completa `.env` con valores locales válidos antes de ejecutar Android o iOS.
-El archivo contiene configuración sensible y nunca debe subirse.
+Completa `.env` con valores del sandbox. Nunca subas ese archivo ni credenciales.
+
+No se construye/instala una APK ni se controla el emulador como parte de las validaciones normales. Esas acciones requieren una solicitud explicita.
+
+## Configuracion y autenticacion
+
+La unica fuente runtime es `.env`, validada por `src/config/env.ts`:
+
+- `DRIVER_API_URL`
+- `AMPLIFY_AUTH_USER_POOL_ID`
+- `AMPLIFY_AUTH_USER_POOL_CLIENT_ID`
+- `AMPLIFY_AUTH_IDENTITY_POOL_ID`
+- `AMPLIFY_DATA_URL`
+- `AMPLIFY_PROJECT_REGION`
+- `AWS_S3_BUCKET` y `AWS_S3_BUCKET_REGION`
+- `STRIPE_PUBLISHABLE_KEY` solo mientras exista una funcion cliente que realmente la necesite
+- `CHAT_CRYPTO_SALT`
+
+Los aliases antiguos no se aceptan: si falta un nombre canonico, la app falla de forma explicita antes de usar otro backend.
+
+`src/amplifyconfiguration.json`, `src/aws-exports.js` y `amplify_outputs.json` no son fuentes runtime y no deben existir dentro del bundle: pueden contener una API key o apuntar a otro backend. AppSync se configura en `src/config/amplifyRuntimeConfig.ts` con `userPool` como unico modo movil.
+
+No ejecutes `amplify pull`, `amplify push`, despliegues, reconciliaciones, commits o push de Git sin autorizacion expresa.
+
+## Arquitectura
+
+- `src/App.tsx`: gates globales de sesion, perfil y aprobacion.
+- `src/app/DriverShell.tsx`: navegacion y layout.
+- `src/screens/*`: presentacion; no importan servicios ni infraestructura.
+- `src/hooks/*`: orquestacion de casos de uso.
+- `src/services/*`: fronteras REST, Cognito, AppSync, S3 y dispositivo.
+- `src/store/*`: estado local y cache, nunca autoridad del viaje o dinero.
+- `src/types` y `src/config`: contratos compartidos.
+- `backend/*`: API autoritativa, outboxes, ubicacion, push, chat, wallet y reconciliacion.
+
+Consulta `docs/architecture.md` para las reglas completas. `__tests__/architectureBoundaries.test.ts` evita que las capas vuelvan a mezclarse.
+
+## Viajes
+
+El telefono no escribe el ciclo de viaje directamente en AppSync. Usa endpoints JWT de `DRIVER_API_URL`:
+
+- `GET /driver/offers`
+- `POST /driver/trips/{id}/claim`
+- `POST /driver/trips/{id}/transition`
+- `GET /driver/trips/active`
+- `PUT /driver/availability`
+- `PUT /driver/location`
+- `POST /driver/trips/{id}/messages`
+- `GET /driver/trips/{id}/messages`
+- `GET /driver/support/messages`
+- `GET /driver/profile` y `PUT /driver/profile`
+- `PUT /driver/car`
+- `POST /driver/onboarding`
+- `POST /driver/emergency/sos`
+- `GET /driver/wallet` y `GET /driver/payouts`
+- `POST /driver/wallet/connect-session`
+- `POST /driver/wallet/onboarding-link`
+
+Todas las mutaciones REST viajan dentro de un sobre ligado a la sesion activa del dispositivo. Claim y transiciones son transacciones condicionadas e idempotentes y nunca se encolan offline. La ubicacion se confirma en `Car`; cercanos se calcula desde esa tabla canónica y AppSync publica el seguimiento. Un vehiculo asignado permanece activo para que Pasajero valide el viaje, pero se excluye de conductores cercanos.
+
+## Dinero
+
+DriverApp no captura PaymentIntents, no liquida viajes y no acredita ganancias. Al completar un viaje solo confirma `COMPLETED`. Captura, webhook, ledger y payout pertenecen al backend. Un pago con tarjeta solo se muestra liquidado con evidencia canonica `CAPTURED`; reembolsos y disputas reconcilian la posicion reconocida antes del siguiente payout; efectivo requiere clasificacion explicita y movimiento idempotente.
+
+CURP, datos del vehiculo y documentos regulatorios se guardan mediante `/driver/profile` en la tabla privada del backend. El modelo compartido `Provider` conserva solamente los campos minimos de identidad, estado y presentacion que necesita el ecosistema.
+
+Stripe Connect usa el componente oficial `ConnectAccountOnboarding`: la UI se
+presenta dentro de DriverApp y recibe una `AccountSession` efimera desde el
+backend. La clave secreta Stripe nunca entra en la app y el `client_secret` de
+la sesion no se persiste. El endpoint de Account Link queda solo como
+compatibilidad controlada, no como flujo principal del telefono.
+
+El backend refresca capacidades y requisitos directamente con Stripe, y la
+pestaña Depósitos consulta el estado bancario real. Los saldos positivos se
+reservan atómicamente y se transfieren por el worker semanal con idempotencia;
+un Transfer nunca se presenta como `PAID` hasta que Stripe reporte el payout
+bancario. Configuración, despliegue y prueba sandbox:
+`docs/stripe-driver-payouts.md`.
+
+## Backend y planes seguros
+
+`backend/template.yaml` define la pila SAM autoritativa del conductor. Incluye API JWT, Identity Pool autenticado exclusivo, rol S3 de minimo privilegio, tablas internas, claim atomico, outboxes AppSync, dispatcher FCM, sesion/heartbeat y reconciliacion de cancelaciones del pasajero. No requiere Redis. Los artefactos de consola se generan con `npm --prefix backend run build:console -- -ArtifactBucket <bucket>` y cualquier despliegue sigue requiriendo autorizacion explicita.
+
+- `backend/infra-plan`: genera `before/after/rollback` offline para la autenticacion de AppSync. No contiene modo apply.
+- `backend/reconciliation`: exporta y propone reconciliacion read-only con hashes. No contiene modo apply.
+- `backend-lambdas`: implementacion legacy; permanece fuera de la fuente autoritativa hasta comprobar paridad y retirarla por separado.
+
+## Validacion
 
 ```sh
-npm run android
-# o
-npm run ios
+npx tsc --noEmit
+npm run lint -- --no-fix
+npm test -- --runInBand
+npm run check:backend
+npm run test:backend
+npm --prefix backend/reconciliation run verify
+npm --prefix backend/infra-plan run verify
 ```
 
-En iOS, ejecuta `bundle install` y `bundle exec pod install` dentro de `ios/`
-después de cambiar dependencias nativas.
-
-### 2) Conectar con Amplify
-
-1. Colócate en `DriverApp` y ejecuta:
-
-```sh
-amplify pull --appId <APP_ID> --envName <ENV> --providers awscloudformation --pullBackend --yes --disable-iam-auth
-```
-
-La app consume `src/amplifyconfiguration.json` y debe usar Cognito User Pools,
-no API Key. Los archivos `src/amplifyconfiguration.json`, `src/aws-exports.js`,
-`amplify_outputs.json`, `amplify/#current-cloud-backend` y `.config/local-*`
-son generados o locales y no se versionan. El código fuente de infraestructura
-que sí se mantiene en Git está en `amplify/backend`.
-
-### 3) Claves de Google Maps
-
-- Android: coloca la clave en `android/app/src/main/res/values/strings.xml` (`google_maps_api_key`).
-- iOS: añade la clave en AppDelegate/GoogleMaps si usas provider Google o deja vacío para Apple Maps por defecto.
-
-### 4) Flujo por partes implementado
-
-1. **Sesión Amplify (Auth/Cognito)**
-  - Login, registro y recuperación de contraseña en `src/screens/AuthSessionScreen.tsx`.
-  - Manejo de sesión en `src/App.tsx` usando `src/services/authService.ts`.
-2. **Registro de conductor/proveedor**
-  - El conductor completa onboarding y se envía a GraphQL con estado `PENDING_APPROVAL`.
-  - Se persisten documentos y metadata en `Provider`.
-3. **Notificación administrativa**
-  - Al enviar onboarding se crea `AdminNotification` para revisión en panel admin.
-4. **Respuesta al proveedor**
-  - La app se suscribe a cambios de `Provider.status` y notifica `APPROVED/REJECTED`.
-  - Sólo muestra `HomeScreen` cuando el estado está `APPROVED`.
-
-### 5) Esquema GraphQL (documentado)
-
-```graphql
-input AMPLIFY { globalAuthRule: AuthRule = { allow: private, provider: userPools } }
-
-type User @model @auth(rules: [{allow: private, provider: userPools}]) {
-  id: ID!
-  username: String!
-  email: String
-}
-
-type Provider @model @auth(rules: [{allow: private, provider: userPools}]) {
-  id: ID!
-  email: AWSEmail!
-  username: String!
-  status: String!
-  phone: String
-  city: String
-  curp: String
-  vehicleModel: String
-  vehiclePlate: String
-  vehicleTier: String
-  profilePhotoUri: String
-  licensePhotoUri: String
-  circulationCardPhotoUri: String
-  reviewedAt: AWSDateTime
-  rejectionReason: String
-  userId: ID!
-}
-
-type AdminNotification @model @auth(rules: [{allow: private, provider: userPools}]) {
-  id: ID!
-  type: String!
-  title: String!
-  message: String!
-  status: String!
-  providerId: ID
-  userId: ID
-  createdAt: AWSDateTime
-}
-
-type Car @model @auth(rules: [{allow: private, provider: userPools}]) {
-  id: ID!
-  type: String!
-  latitude: Float
-  longitude: Float
-  heading: Float
-  isActive: Boolean!
-  userId: ID!
-  user: User @belongsTo
-  orderID: ID
-  order: Order @belongsTo
-}
-
-type Order @model @auth(rules: [{allow: private, provider: userPools}]) {
-  id: ID!
-  createdAt: String
-  type: String!
-  status: String!
-  originLatitude: Float!
-  originLongitude: Float!
-  destLatitude: Float!
-  destLongitude: Float!
-  userId: ID!
-  user: User @belongsTo
-  carId: ID
-  car: Car @belongsTo
-}
-```
-
-### 6) Estructura clave
-
-- `src/App.tsx`: sesión, onboarding y gating por aprobación.
-- `src/screens/HomeScreen.tsx`: mapa, estado del conductor, GO, tracking y flujo de órdenes.
-- `src/screens/AuthSessionScreen.tsx`: login/registro/recuperación.
-- `src/components/NewOrderPopup.tsx`: pop-up para aceptar/rechazar.
-- `src/graphql/*`: queries/mutations/subscriptions manuales.
-- `src/services/amplifyConfig.ts`: inicialización de Amplify.
-- `src/config/env.ts`: validación centralizada de las variables de `.env`.
-- `src/services/authService.ts`: sesiones y recuperación de contraseña.
-- `src/services/providerOnboardingService.ts`: alta de proveedor + notificación admin + suscripción de estado.
-- `backend-lambdas/`: las tres Lambdas del conductor y sus instrucciones de despliegue.
-
-### 7) Notas de comportamiento
-
-- Para activar el schema/backend de conductor, ejecutar desde `DriverApp` (que ahora ya contiene su carpeta `amplify/`):
-
-```sh
-amplify push
-```
-
-- Para que login/recuperación funcionen, `amplifyconfiguration.json` debe incluir configuración de Cognito (User Pool).
-
-- No subas APK, AAB, ZIP, logs, cachés, `node_modules`, builds nativos ni
-  credenciales. Todos esos artefactos están cubiertos por `.gitignore`.
-
-- El botón **GO** alterna `Car.isActive` en backend y activa suscripciones a órdenes nuevas.
-- Al iniciar sesión se busca/crea `Car` (UberX, offline por defecto) y se actualiza en cada cambio de ubicación con throttle.
-- Al aceptar una orden se marca `PICKING_UP_CLIENT`, asigna `carId` y traza ruta pickup → destino. Al completar se marca `COMPLETED` y vuelve a búsqueda.
+Estas pruebas son evidencia local. No demuestran que AWS, FCM, Stripe o un APK instalado esten funcionando hasta desplegar y ejecutar una prueba sandbox de extremo a extremo con autorizacion explicita.

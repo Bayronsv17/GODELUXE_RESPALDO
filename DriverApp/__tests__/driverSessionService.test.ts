@@ -15,6 +15,7 @@ describe('driverSessionService', () => {
     jest.doMock('../src/config/appConfig', () => ({
       APP_CONFIG: {
         REST_API: {
+          DRIVER_BASE_URL: 'https://driver.test',
           MAIN_BASE_URL: 'https://api.test',
           PAYMENTS_API_URL: 'https://payments.test',
         },
@@ -56,7 +57,7 @@ describe('driverSessionService', () => {
     await claimDriverSession();
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://payments.test/wallet/driver/session/claim',
+      'https://driver.test/driver/session/claim',
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ Authorization: 'Bearer jwt-token' }),
@@ -88,7 +89,7 @@ describe('driverSessionService', () => {
     await updateActiveSessionFcmToken('fcm-token');
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://payments.test/wallet/driver/session/fcm-token',
+      'https://driver.test/driver/session/fcm-token',
       expect.objectContaining({
         body: JSON.stringify({
           sessionId: 'session-id',
@@ -104,12 +105,35 @@ describe('driverSessionService', () => {
     memory['@godeluxe_driver_session_token'] = 'session-token';
     mockJsonResponse(200, { ok: true, code: 'SESSION_RELEASED' });
 
-    await releaseDriverSession();
+    await releaseDriverSession('car-1');
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://payments.test/wallet/driver/session/release',
-      expect.objectContaining({ method: 'POST' }),
+      'https://driver.test/driver/session/release',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: 'session-id',
+          sessionToken: 'session-token',
+          carId: 'car-1',
+        }),
+      }),
     );
     expect(memory).toEqual({});
+  });
+
+  it('keeps local session credentials when canonical release fails so it can retry', async () => {
+    memory['@godeluxe_driver_session_id'] = 'session-id';
+    memory['@godeluxe_driver_session_token'] = 'session-token';
+    mockJsonResponse(409, {
+      error: { code: 'ACTIVE_TRIP_EXISTS', message: 'Driver session cannot close during an active trip' },
+    });
+
+    await expect(releaseDriverSession('car-1')).rejects.toMatchObject({
+      code: 'ACTIVE_TRIP_EXISTS',
+    });
+    expect(memory).toEqual({
+      '@godeluxe_driver_session_id': 'session-id',
+      '@godeluxe_driver_session_token': 'session-token',
+    });
   });
 });

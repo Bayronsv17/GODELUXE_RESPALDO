@@ -1,46 +1,28 @@
-import { authClient } from './amplifyConfig';
-import { createAdminNotification } from '../graphql/mutations';
+import { createDriverSOSAlert } from './driverApiService';
+import type { DriverSOSAlertResult } from '../types';
 
 interface SOSParams {
-  driverUserId: string;
-  driverName: string;
-  providerId?: string;
+  carId: string;
   orderId?: string | null;
-  lat?: number | null;
-  lng?: number | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
+let sosSequence = 0;
+
 export async function sendSOSAlert({
-  driverUserId,
-  driverName,
-  providerId,
+  carId,
   orderId,
-  lat,
-  lng,
-}: SOSParams) {
-  try {
-    const response = await authClient.graphql({
-      query: createAdminNotification,
-      variables: {
-        input: {
-          type: 'SOS_ALERT',
-          title: '🚨 ¡SOS ACTIVO! 🚨',
-          message: `El conductor ${driverName} ha activado el botón de emergencias.`,
-          status: 'PENDING',
-          providerId: providerId || driverUserId,
-          userId: driverUserId,
-          driverUserId,
-          orderId: orderId || null,
-          driverName,
-          lat: lat || null,
-          lng: lng || null,
-        },
-      },
-    });
-    void 0;
-    return response.data?.createAdminNotification;
-  } catch (error) {
-    void 0;
-    throw error;
-  }
+  latitude,
+  longitude,
+}: SOSParams): Promise<DriverSOSAlertResult> {
+  const hasLocation = Number.isFinite(latitude) && Number.isFinite(longitude);
+  return createDriverSOSAlert({
+    carId,
+    orderId,
+    position: hasLocation
+      ? { latitude: latitude as number, longitude: longitude as number }
+      : null,
+    idempotencyKey: `sos:${carId}:${Date.now()}:${sosSequence++}`,
+  });
 }

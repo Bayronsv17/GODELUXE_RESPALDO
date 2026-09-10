@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "baseUrl": "../../..",
+    "paths": {
+      "@aws-sdk/*": [".main-security/node_modules/@aws-sdk/*"],
+      "aws-jwt-verify": [".main-security/node_modules/aws-jwt-verify"]
+    },
+    "typeRoots": ["../../node_modules/@types", "../../../.main-security/node_modules/@types"],
+    "types": ["node", "aws-lambda"]
+  },
+  "include": ["src/**/*.ts"]
+}

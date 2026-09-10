@@ -1,15 +1,10 @@
-import React, { useCallback, useEffect } from 'react';
+import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useTranslation } from 'react-i18next';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
-import { fetchFullProviderAccount, fetchProviderStatus } from '../services/providerOnboardingService';
-import { useAuthStore } from '../store/useAuthStore';
-import { useDriverStore } from '../store/useDriverStore';
+import { usePendingVerification } from '../hooks/usePendingVerification';
 import { C } from '../theme/colors';
-import { saveSecureData } from '../utils/secureStorage';
-
-const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 
 interface Props {
   onSignOut: () => void;
@@ -39,32 +34,7 @@ function StatusRow({ icon, iconBackground, iconColor, title, description }: Stat
 
 export function PendingVerificationScreen({ onSignOut }: Props) {
   const { t } = useTranslation();
-  const { authUser } = useAuthStore();
-  const { driverAccount, setDriverAccount } = useDriverStore();
-
-  const syncApprovalStatus = useCallback(async () => {
-    if (!authUser?.userId || !driverAccount) return;
-
-    try {
-      const status = await fetchProviderStatus(authUser.userId);
-      if (!status || status === driverAccount.status) return;
-
-      const fullAccount = await fetchFullProviderAccount(authUser.userId, authUser.email);
-      if (!fullAccount) return;
-
-      setDriverAccount(fullAccount);
-      await saveSecureData(
-        `${DRIVER_ACCOUNT_STORAGE_KEY}:${authUser.userId}`,
-        JSON.stringify(fullAccount),
-      );
-    } catch {
-      // The status subscription will update this screen once the connection is restored.
-    }
-  }, [authUser?.email, authUser?.userId, driverAccount, setDriverAccount]);
-
-  useEffect(() => {
-    syncApprovalStatus().catch(() => undefined);
-  }, [syncApprovalStatus]);
+  usePendingVerification();
 
   return (
     <EdgeToEdgeScreen style={styles.root} contentStyle={styles.page} keyboardAvoiding={false}>

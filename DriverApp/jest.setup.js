@@ -96,3 +96,25 @@ jest.mock('react-native-image-picker', () => ({
   launchImageLibrary: jest.fn(async () => ({ didCancel: true })),
   launchCamera: jest.fn(async () => ({ didCancel: true })),
 }));
+
+// Connect embedded onboarding is a native Stripe surface in production. Keep
+// unit tests focused on wallet orchestration without loading the native bridge.
+jest.mock('@stripe/stripe-react-native', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    ConnectComponentsProvider: ({ children, ...props }) => <View {...props}>{children}</View>,
+    ConnectAccountOnboarding: ({ onExit, onLoadError, ...props }) => (
+      <View testID="mock-connect-account-onboarding" {...props} onExit={onExit} onLoadError={onLoadError} />
+    ),
+    loadConnectAndInitialize: jest.fn(options => options),
+    initStripe: jest.fn(async () => undefined),
+    handleURLCallback: jest.fn(async () => true),
+    initPaymentSheet: jest.fn(async () => ({})),
+    presentPaymentSheet: jest.fn(async () => ({})),
+    retrieveSetupIntent: jest.fn(async () => ({
+      setupIntent: { id: 'seti_test_backup', status: 'Succeeded' },
+    })),
+    LinkDisplay: { AUTOMATIC: 'automatic', NEVER: 'never' },
+  };
+});

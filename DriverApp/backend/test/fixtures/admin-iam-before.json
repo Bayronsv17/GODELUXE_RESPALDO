@@ -1,0 +1,218 @@
+{
+  "source": "Original administrative release before IAM size correction",
+  "policies": [
+    {
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": [
+            "s3:GetObject",
+            "s3:GetObjectVersion"
+          ],
+          "Resource": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/private/*/providers/*/*"
+            },
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:s3:::${DriverDocumentsBucketName}/protected/*/providers/*/*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "OrderTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "CarTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "UserTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "ProviderTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBReadPolicy": {
+        "TableName": {
+          "Ref": "PayoutTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBReadPolicy": {
+        "TableName": {
+          "Ref": "MessageTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBWritePolicy": {
+        "TableName": {
+          "Ref": "AdminNotificationTableName"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverBalanceTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverBalanceMovementTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverLockTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverRuntimeTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverAuditTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverIdempotencyTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverTripHistoryTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverEventOutboxTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverLocationOutboxTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverOfferDeclineTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverSessionTable"
+        }
+      }
+    },
+    {
+      "DynamoDBCrudPolicy": {
+        "TableName": {
+          "Ref": "DriverProfileTable"
+        }
+      }
+    },
+    {
+      "DynamoDBWritePolicy": {
+        "TableName": {
+          "Ref": "DriverSOSAlertTable"
+        }
+      }
+    },
+    {
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": "dynamodb:ConditionCheckItem",
+          "Resource": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ProviderTableName}"
+            },
+            {
+              "Fn::GetAtt": "DriverBalanceTable.Arn"
+            },
+            {
+              "Fn::GetAtt": "DriverProfileTable.Arn"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": "appsync:GraphQL",
+          "Resource": [
+            {
+              "Fn::Sub": "${AppSyncApiArn}/types/Mutation/fields/createMessage"
+            },
+            {
+              "Fn::Sub": "${AppSyncApiArn}/types/Query/fields/getMessage"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Fn::If": [
+        "StripeConnectEnabled",
+        {
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "secretsmanager:GetSecretValue",
+              "Resource": {
+                "Ref": "StripeSecretArn"
+              }
+            }
+          ]
+        },
+        {
+          "Ref": "AWS::NoValue"
+        }
+      ]
+    }
+  ]
+}

@@ -75,7 +75,12 @@ describe('documentUploadService', () => {
     Object.defineProperty(global, 'FileReader', { configurable: true, value: MockFileReader });
     global.fetch = jest.fn() as any;
     mockCompress.mockResolvedValue(jpegBase64);
-    mockUploadData.mockImplementation(() => ({ result: Promise.resolve({}) }));
+    mockUploadData.mockImplementation(({ path }) => {
+      const resolvedPath = typeof path === 'function'
+        ? path({ identityId: 'us-east-1:identity-1' })
+        : path;
+      return { result: Promise.resolve({ path: resolvedPath }) };
+    });
     mockDownloadData.mockImplementation(() => ({
       result: Promise.resolve({ body: { blob: async () => createBlob(jpegBytes) } }),
     }));
@@ -102,9 +107,12 @@ describe('documentUploadService', () => {
     expect(result.documents.licensePhotoUri).toContain('/license-');
     expect(result.documents.inePhotoUri).toContain('/ine-');
     expect(result.documents.circulationCardPhotoUri).toContain('/circulation-');
-    expect(Object.values(result.documents).every((path) => path.startsWith('public/providers/driver-user-1/'))).toBe(true);
+    expect(result.documents.profilePhotoUri).toMatch(/^protected\/us-east-1:identity-1\/providers\/driver-user-1\//);
+    expect(result.documents.licensePhotoUri).toMatch(/^private\/us-east-1:identity-1\/providers\/driver-user-1\//);
+    expect(result.documents.inePhotoUri).toMatch(/^private\/us-east-1:identity-1\/providers\/driver-user-1\//);
+    expect(result.documents.circulationCardPhotoUri).toMatch(/^private\/us-east-1:identity-1\/providers\/driver-user-1\//);
     expect(mockUploadData).toHaveBeenCalledWith(expect.objectContaining({
-      path: expect.stringMatching(/^public\/providers\/driver-user-1\//),
+      path: expect.any(Function),
       options: expect.objectContaining({
         checksumAlgorithm: 'crc-32',
         contentType: 'image/jpeg',
@@ -125,10 +133,10 @@ describe('documentUploadService', () => {
 
   it('skips documents that already point to stored provider keys', async () => {
     const storedDocuments: DriverAccount['documents'] = {
-      profilePhotoUri: 'public/providers/driver-user-1/profile-1.jpg',
-      licensePhotoUri: 'public/providers/driver-user-1/license-1.jpg',
-      inePhotoUri: 'public/providers/driver-user-1/ine-1.jpg',
-      circulationCardPhotoUri: 'public/providers/driver-user-1/circulation-1.jpg',
+      profilePhotoUri: 'protected/identity/providers/driver-user-1/profile-1.jpg',
+      licensePhotoUri: 'private/identity/providers/driver-user-1/license-1.jpg',
+      inePhotoUri: 'private/identity/providers/driver-user-1/ine-1.jpg',
+      circulationCardPhotoUri: 'private/identity/providers/driver-user-1/circulation-1.jpg',
     };
 
     const account = createAccount(storedDocuments);

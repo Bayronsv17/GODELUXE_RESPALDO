@@ -5,7 +5,6 @@ import { Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { APP_CONFIG } from './config/appConfig';
 import './i18n';
 import DriverShell from './app/DriverShell';
 import { AppButton } from './components/ui/AppButton';
@@ -15,32 +14,16 @@ import { PendingVerificationScreen } from './screens/PendingVerificationScreen';
 import AuthSessionScreen from './screens/AuthSessionScreen';
 import DriverRegistrationScreen from './screens/DriverRegistrationScreen';
 import { useDriverBootstrap } from './hooks/useDriverBootstrap';
-import { OnboardingExitReason } from './screens/OnboardingScreen';
-import { markDriverOnboardingCompleted } from './services/onboardingService';
-
-let StripeProvider: React.ComponentType<any> = ({ children }: any) => <>{children}</>;
-try {
-  const StripeModule = require('@stripe/stripe-react-native');
-  if (StripeModule?.StripeProvider) {
-    StripeProvider = StripeModule.StripeProvider;
-  }
-} catch {
-  // Tests and unlinked native binaries can render without Stripe native bindings.
-}
+import { useOnboardingCompletion } from './hooks/useOnboardingCompletion';
 
 export default function DriverApp() {
   return (
-    <StripeProvider
-      publishableKey={APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY}
-      merchantIdentifier="merchant.com.godeluxe"
-    >
-      <GestureHandlerRootView style={styles.root}>
-        <SafeAreaProvider>
-          <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
-          <AppContent />
-        </SafeAreaProvider>
-      </GestureHandlerRootView>
-    </StripeProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+        <AppContent />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -62,21 +45,11 @@ function AppContent() {
     showOnboarding,
   } = useDriverBootstrap();
 
-  const handleOnboardingExit = useCallback((reason: OnboardingExitReason) => {
-    if (reason === 'closed') {
-      setShowOnboarding(false);
-      return;
-    }
-
-    if (!authUser?.userId) {
-      setShowOnboarding(false);
-      return;
-    }
-
-    markDriverOnboardingCompleted(authUser.userId)
-      .catch(() => undefined)
-      .finally(() => setShowOnboarding(false));
-  }, [authUser?.userId, setShowOnboarding]);
+  const closeOnboarding = useCallback(() => setShowOnboarding(false), [setShowOnboarding]);
+  const handleOnboardingExit = useOnboardingCompletion({
+    userId: authUser?.userId,
+    close: closeOnboarding,
+  });
 
   const renderSplashScreen = () => (
     <View style={styles.splashContainer}>

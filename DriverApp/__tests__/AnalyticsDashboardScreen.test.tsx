@@ -8,6 +8,14 @@ import AnalyticsDashboardScreen, {
 } from '../src/screens/AnalyticsDashboardScreen';
 import { usePerformanceData } from '../src/hooks/usePerformanceData';
 import i18n from '../src/i18n';
+import { submitDriverPassengerFeedback } from '../src/services/driverApiService';
+
+jest.mock('../src/services/driverApiService', () => ({ submitDriverPassengerFeedback: jest.fn() }));
+jest.mock('../src/screens/RatingScreen', () => {
+  const ReactLocal = require('react');
+  const { View: ViewLocal } = require('react-native');
+  return (props: Record<string, unknown>) => ReactLocal.createElement(ViewLocal, { ...props, testID: 'performance-passenger-rating' });
+});
 
 const mockDatePickerOpen = jest.fn();
 
@@ -44,9 +52,9 @@ jest.mock('../src/store/useDriverStore', () => ({
 jest.mock('../src/screens/TripSummaryScreen', () => {
   const ReactLocal = require('react');
   const { Text: TextLocal, View: ViewLocal } = require('react-native');
-  return ({ order }: { order: { id: string } }) => ReactLocal.createElement(
+  return ({ order, ...props }: { order: { id: string }; onRatePassenger?: () => void }) => ReactLocal.createElement(
     ViewLocal,
-    { testID: 'performance-trip-summary' },
+    { ...props, testID: 'performance-trip-summary' },
     ReactLocal.createElement(TextLocal, null, order.id),
   );
 });
@@ -258,5 +266,28 @@ describe('AnalyticsDashboardScreen', () => {
 
     ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'performance-trip-trip-1' }).props.onPress());
     expect(result.renderer.root.findByProps({ testID: 'performance-trip-summary' })).toBeTruthy();
+  });
+
+  it('recovers an unsaved historical passenger rating and closes the form only on success', async () => {
+    const result = renderScreen();
+    renderers.push(result.renderer);
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'performance-trip-trip-1' }).props.onPress());
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'performance-trip-summary' }).props.onRatePassenger());
+    const submit = result.renderer.root.findByProps({ testID: 'performance-passenger-rating' }).props.onSubmit;
+    jest.mocked(submitDriverPassengerFeedback).mockRejectedValueOnce(new Error('offline'));
+    await ReactTestRenderer.act(async () => { await expect(submit(4, '')).rejects.toThrow('offline'); });
+    expect(result.renderer.root.findByProps({ testID: 'performance-passenger-rating' })).toBeTruthy();
+    expect(result.performance.refresh).not.toHaveBeenCalled();
+    jest.mocked(submitDriverPassengerFeedback).mockResolvedValueOnce({ orderId: trip.id, rating: 4 });
+    await ReactTestRenderer.act(async () => { await submit(4, ''); });
+    expect(result.performance.refresh).toHaveBeenCalledTimes(1);
+    expect(result.renderer.root.findByProps({ testID: 'performance-trip-summary' }).props.onRatePassenger).toBeUndefined();
+  });
+
+  it('keeps an existing passenger rating immutable in history', () => {
+    const result = renderScreen({ trips: [{ ...trip, passengerRating: 5 }] });
+    renderers.push(result.renderer);
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'performance-trip-trip-1' }).props.onPress());
+    expect(result.renderer.root.findByProps({ testID: 'performance-trip-summary' }).props.onRatePassenger).toBeUndefined();
   });
 });

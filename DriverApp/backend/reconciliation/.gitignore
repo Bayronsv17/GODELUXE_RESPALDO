@@ -1,0 +1,4 @@
+artifacts/
+*.snapshot.json
+*.proposal.json
+.env

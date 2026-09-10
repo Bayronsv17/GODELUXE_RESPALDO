@@ -1,43 +1,26 @@
 import type { ResourcesConfig } from 'aws-amplify';
 import { config } from './env';
 
-const graphQlAuthMode = (() => {
-  switch (config.AMPLIFY.APPSYNC_AUTH_TYPE) {
-    case 'AMAZON_COGNITO_USER_POOLS':
-      return 'userPool' as const;
-    case 'AWS_IAM':
-      return 'iam' as const;
-    case 'OPENID_CONNECT':
-      return 'oidc' as const;
-    case 'AWS_LAMBDA':
-      return 'lambda' as const;
-    case 'API_KEY':
-    default:
-      return 'apiKey' as const;
-  }
-})();
-
 /**
- * Runtime configuration for the Driver App only.
+ * Runtime configuration for the Driver App.
  *
- * Runtime authentication uses the email/password driver pool. The phone-only
- * pool remains available in AWS as a future SMS fallback, but it is not a
- * prerequisite for registration or sign-in.
+ * The mobile client uses Cognito user pools as the only GraphQL auth mode.
+ * API-key access is intentionally kept out of the APK and out of this runtime
+ * configuration so the app cannot fall back to an insecure GraphQL path.
  */
 export const amplifyRuntimeConfig: ResourcesConfig = {
   API: {
     GraphQL: {
-      endpoint: config.AMPLIFY.APPSYNC_GRAPHQL_ENDPOINT,
-      region: config.AMPLIFY.APPSYNC_REGION,
-      defaultAuthMode: graphQlAuthMode,
-      ...(config.AMPLIFY.APPSYNC_API_KEY ? { apiKey: config.AMPLIFY.APPSYNC_API_KEY } : {}),
+      endpoint: config.AMPLIFY.DATA_URL,
+      region: config.AMPLIFY.PROJECT_REGION,
+      defaultAuthMode: 'userPool',
     },
   },
   Auth: {
     Cognito: {
-      identityPoolId: config.AMPLIFY.COGNITO_IDENTITY_POOL_ID,
-      userPoolId: config.AMPLIFY.USER_POOL_ID,
-      userPoolClientId: config.AMPLIFY.USER_POOL_WEB_CLIENT_ID,
+      identityPoolId: config.AMPLIFY.AUTH_IDENTITY_POOL_ID,
+      userPoolId: config.AMPLIFY.AUTH_USER_POOL_ID,
+      userPoolClientId: config.AMPLIFY.AUTH_USER_POOL_CLIENT_ID,
       loginWith: { email: true },
       userAttributes: {
         email: { required: true },
@@ -47,8 +30,8 @@ export const amplifyRuntimeConfig: ResourcesConfig = {
   },
   Storage: {
     S3: {
-      bucket: config.AMPLIFY.S3_BUCKET,
-      region: config.AMPLIFY.S3_BUCKET_REGION,
+      bucket: config.AMPLIFY.AWS_S3_BUCKET,
+      region: config.AMPLIFY.AWS_S3_BUCKET_REGION,
     },
   },
 };

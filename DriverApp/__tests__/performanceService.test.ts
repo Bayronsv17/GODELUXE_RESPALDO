@@ -1,14 +1,20 @@
-jest.mock('@env', () => ({
-  REST_MAIN_BASE_URL: 'https://api.example.test/',
-  STRIPE_PAYMENTS_API_URL: 'https://payments.example.test/',
-  STRIPE_PUBLISHABLE_KEY: 'pk_test_placeholder',
-}), { virtual: true });
+jest.mock('../src/services/driverApiService', () => {
+  class MockDriverApiError extends Error {
+    code: string;
+    status: number;
 
-jest.mock('../src/services/authService', () => ({
-  getAuthBearerToken: jest.fn(),
-}));
-
-import { getAuthBearerToken } from '../src/services/authService';
+    constructor(message: string, options: { code?: string; status?: number } = {}) {
+      super(message);
+      this.code = options.code ?? 'DRIVER_API_ERROR';
+      this.status = options.status ?? 0;
+    }
+  }
+  return {
+    DriverApiError: MockDriverApiError,
+    listDriverTripHistory: jest.fn(),
+  };
+});
+import { DriverApiError, listDriverTripHistory } from '../src/services/driverApiService';
 import {
   PerformanceServiceError,
   fetchPerformanceSummary,
@@ -18,169 +24,147 @@ import {
 const fromDate = '2026-07-13T06:00:00.000Z';
 const toDate = '2026-07-20T05:59:59.999Z';
 
-const jsonResponse = (body: unknown, status = 200) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  text: async () => JSON.stringify(body),
-}) as Response;
+const baseOrder = {
+  id: 'trip-1',
+  type: 'Go Select',
+  status: 'COMPLETED' as const,
+  userId: 'passenger-1',
+  originLatitude: 21.5,
+  originLongitude: -104.9,
+  destLatitude: 21.6,
+  destLongitude: -104.8,
+  createdAt: '2026-07-15T12:00:00.000Z',
+};
 
-describe('performanceService', () => {
-  const originalFetch = global.fetch;
-
+describe('performanceService canonical driver API', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (getAuthBearerToken as jest.Mock).mockResolvedValue('secret-driver-token');
   });
 
-  afterAll(() => {
-    global.fetch = originalFetch;
-  });
+  it('normalizes ledger-backed financial data without mutating it', async () => {
+    (listDriverTripHistory as jest.Mock).mockResolvedValue({
+      items: [{
+        ...baseOrder,
+        fareTotal: 100,
+        paymentProvider: 'STRIPE',
+        paymentStatus: 'CAPTURED',
+        paymentIntentId: 'pi_trip_1',
+        amountCapturedCents: 10000,
+        platformFeeAmountCents: 1200,
+        providerEarningsAmountCents: 8800,
+      }],
+      nextToken: null,
+    });
 
-  it('loads and defensively normalizes a performance summary', async () => {
-    const controller = new AbortController();
-    global.fetch = jest.fn(async () => jsonResponse({
-      currency: 'mxn',
-      netEarningsCents: '24680',
-      completedTrips: '3',
-      settledTrips: 2,
-      averageNetPerSettledTripCents: '12340',
-      totalDistanceKm: '41.25',
-      distanceTrips: 2,
-      netPerKmCents: 598.303,
-      averageRating: '4.75',
-      ratedTrips: 2,
-    })) as jest.Mock;
-
-    await expect(fetchPerformanceSummary({ fromDate, toDate, signal: controller.signal }))
-      .resolves.toEqual({
-        currency: 'MXN',
-        netEarningsCents: 24680,
-        completedTrips: 3,
-        settledTrips: 2,
-        averageNetPerSettledTripCents: 12340,
-        totalDistanceKm: 41.25,
-        distanceTrips: 2,
-        netPerKmCents: 598.303,
-        averageRating: 4.75,
-        ratedTrips: 2,
-      });
-
-    const [url, request] = (global.fetch as jest.Mock).mock.calls[0];
-    expect(url).toContain('/wallet/performance/summary?');
-    expect(url).toContain(`fromDate=${encodeURIComponent(fromDate)}`);
-    expect(url).toContain(`toDate=${encodeURIComponent(toDate)}`);
-    expect(request).toEqual(expect.objectContaining({
-      method: 'GET',
-      headers: { Authorization: 'Bearer secret-driver-token' },
-      signal: controller.signal,
+    await expect(fetchPerformanceTripsPage({ fromDate, toDate })).resolves.toMatchObject({
+      hasMore: false,
+      items: [{
+        id: 'trip-1',
+        financial: { status: 'SETTLED', grossCents: 10000, platformFeeCents: 1200, netCents: 8800 },
+      }],
+    });
+    expect(listDriverTripHistory).toHaveBeenCalledWith(expect.objectContaining({
+      limit: 10, fromDate, nextToken: undefined,
     }));
   });
 
-  it('uses null for derived metrics without denominator coverage', async () => {
-    global.fetch = jest.fn(async () => jsonResponse({
-      completedTrips: -2,
-      settledTrips: 0,
-      averageNetPerSettledTripCents: 999,
-      totalDistanceKm: -10,
-      distanceTrips: 0,
-      netPerKmCents: 999,
-      ratedTrips: 0,
-      averageRating: 5,
-    })) as jest.Mock;
-
-    await expect(fetchPerformanceSummary({ fromDate, toDate })).resolves.toMatchObject({
-      currency: 'MXN',
-      completedTrips: 0,
-      settledTrips: 0,
-      averageNetPerSettledTripCents: null,
-      totalDistanceKm: 0,
-      distanceTrips: 0,
-      netPerKmCents: null,
-      averageRating: null,
-      ratedTrips: 0,
-    });
-  });
-
-  it('requests ten financially enriched trips and normalizes each financial record', async () => {
-    global.fetch = jest.fn(async () => jsonResponse({
-      items: [
-        {
-          id: ' trip-1 ',
-          type: 'LITE',
-          status: 'COMPLETED',
-          financial: {
-            status: 'SETTLED',
-            grossCents: '10000',
-            platformFeeCents: 1200,
-            netCents: '8800',
-          },
-        },
-        { id: 'trip-2', type: 'LUX', status: 'COMPLETED' },
-        { type: 'LITE', status: 'COMPLETED' },
-      ],
-      nextToken: 'cursor+/=',
-      hasMore: true,
-    })) as jest.Mock;
-
-    const page = await fetchPerformanceTripsPage({
-      fromDate,
-      toDate,
-      nextToken: 'previous+/=',
-    });
-
-    expect(page).toMatchObject({
-      nextToken: 'cursor+/=',
-      hasMore: true,
-      items: [
-        {
-          id: 'trip-1',
-          financial: {
-            status: 'SETTLED',
-            grossCents: 10000,
-            platformFeeCents: 1200,
-            netCents: 8800,
-          },
-        },
-        { id: 'trip-2', financial: { status: 'MISSING' } },
-      ],
-    });
-    expect(page.items).toHaveLength(2);
-
-    const [url] = (global.fetch as jest.Mock).mock.calls[0];
-    expect(url).toContain('limit=10');
-    expect(url).toContain('includeFinancial=true');
-    expect(url).toContain(`nextToken=${encodeURIComponent('previous+/=')}`);
-  });
-
-  it('does not claim another page when the server omits its cursor', async () => {
-    global.fetch = jest.fn(async () => jsonResponse({ items: [], hasMore: true })) as jest.Mock;
-
-    await expect(fetchPerformanceTripsPage({ fromDate, toDate })).resolves.toMatchObject({
+  it('does not call an unresolved or uncaptured payment settled', async () => {
+    (listDriverTripHistory as jest.Mock).mockResolvedValue({
+      items: [{ ...baseOrder, fareTotal: 100, paymentStatus: 'PENDING_CAPTURE' }],
       nextToken: null,
-      hasMore: false,
+    });
+
+    const page = await fetchPerformanceTripsPage({ fromDate, toDate });
+    expect(page.items[0].financial.status).toBe('MISSING');
+  });
+
+  it('does not estimate earnings when a captured trip lacks canonical ledger amounts', async () => {
+    (listDriverTripHistory as jest.Mock).mockResolvedValue({
+      items: [{
+        ...baseOrder,
+        fareTotal: 100,
+        paymentProvider: 'STRIPE',
+        paymentStatus: 'CAPTURED',
+        paymentIntentId: 'pi_trip_1',
+      }],
+      nextToken: null,
+    });
+
+    const page = await fetchPerformanceTripsPage({ fromDate, toDate });
+    expect(page.items[0].financial).toEqual({ status: 'MISSING' });
+  });
+
+  it('derives a read-only summary from canonical completed trips', async () => {
+    (listDriverTripHistory as jest.Mock).mockResolvedValue({
+      items: [
+        {
+          ...baseOrder,
+          currency: 'mxn',
+          distance: 12,
+          passengerRating: 5,
+          providerRating: 2,
+          paymentProvider: 'STRIPE',
+          paymentStatus: 'CAPTURED',
+          paymentIntentId: 'pi_trip_1',
+          fareTotal: 100,
+          amountCapturedCents: 10000,
+          platformFeeAmountCents: 1200,
+          providerEarningsAmountCents: 8800,
+        },
+        {
+          ...baseOrder,
+          id: 'trip-2',
+          distance: 8,
+          passengerRating: 4,
+          providerRating: 5,
+          paymentStatus: 'PENDING_CAPTURE',
+          fareTotal: 50,
+        },
+      ],
+      nextToken: null,
+    });
+
+    await expect(fetchPerformanceSummary({ fromDate, toDate })).resolves.toEqual({
+      currency: 'MXN',
+      netEarningsCents: 8800,
+      completedTrips: 2,
+      settledTrips: 1,
+      averageNetPerSettledTripCents: 8800,
+      totalDistanceKm: 20,
+      distanceTrips: 2,
+      netPerKmCents: 440,
+      averageRating: 3.5,
+      ratedTrips: 2,
     });
   });
 
-  it('preserves server error text and HTTP status', async () => {
-    global.fetch = jest.fn(async () => jsonResponse({ error: 'Financial ledger unavailable' }, 503)) as jest.Mock;
+  it('paginates only through backend cursors and forwards AbortSignal', async () => {
+    const controller = new AbortController();
+    (listDriverTripHistory as jest.Mock)
+      .mockResolvedValueOnce({ items: [{ ...baseOrder, paymentStatus: 'CAPTURED' }], nextToken: 'next' })
+      .mockResolvedValueOnce({ items: [{ ...baseOrder, id: 'trip-2', paymentStatus: 'CAPTURED' }], nextToken: null });
+
+    const summary = await fetchPerformanceSummary({ fromDate, toDate, signal: controller.signal });
+    expect(summary.completedTrips).toBe(2);
+    expect(listDriverTripHistory).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      nextToken: 'next', signal: controller.signal,
+    }));
+  });
+
+  it('does not count feedback given to a passenger as a driver rating', async () => {
+    (listDriverTripHistory as jest.Mock).mockResolvedValue({ items: [{ ...baseOrder, passengerRating: 5 }], nextToken: null });
+    await expect(fetchPerformanceSummary({ fromDate, toDate })).resolves.toMatchObject({ averageRating: null, ratedTrips: 0 });
+  });
+
+  it('preserves driver API error code and status', async () => {
+    (listDriverTripHistory as jest.Mock).mockRejectedValue(
+      new DriverApiError('Financial ledger unavailable', { code: 'LEDGER_UNAVAILABLE', status: 503 }),
+    );
 
     const error = await fetchPerformanceSummary({ fromDate, toDate }).catch(value => value);
-
     expect(error).toBeInstanceOf(PerformanceServiceError);
     expect(error).toMatchObject({
-      message: 'Financial ledger unavailable',
-      code: 'PERFORMANCE_HTTP_ERROR',
-      status: 503,
+      message: 'Financial ledger unavailable', code: 'LEDGER_UNAVAILABLE', status: 503,
     });
-  });
-
-  it('fails before fetch when no authenticated bearer token exists', async () => {
-    (getAuthBearerToken as jest.Mock).mockResolvedValue(null);
-    global.fetch = jest.fn() as jest.Mock;
-
-    await expect(fetchPerformanceSummary({ fromDate, toDate })).rejects.toMatchObject({
-      code: 'AUTH_TOKEN_MISSING',
-    });
-    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

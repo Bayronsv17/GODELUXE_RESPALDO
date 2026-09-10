@@ -115,16 +115,19 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                         </View>
                     </View>
                     {mine && item.status === 'FAILED' && (
-                        <TouchableOpacity
-                            style={styles.retryBtn}
-                            onPress={() => handleRetry(item)}
-                            activeOpacity={0.7}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('chat.retrySendLabel', 'Retry failed message send')}
-                        >
-                            <Icon name="refresh-outline" size={12} color="#FF3B30" />
-                            <Text style={styles.retryBtnText}>{t('chat.retry', 'Retry')}</Text>
-                        </TouchableOpacity>
+                        <>
+                            {item.failureReason ? <Text style={styles.failureReason}>{item.failureReason}</Text> : null}
+                            <TouchableOpacity
+                                style={styles.retryBtn}
+                                onPress={() => handleRetry(item)}
+                                activeOpacity={0.7}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('chat.retrySendLabel', 'Retry failed message send')}
+                            >
+                                <Icon name="refresh-outline" size={12} color="#FF3B30" />
+                                <Text style={styles.retryBtnText}>{t('chat.retry', 'Retry')}</Text>
+                            </TouchableOpacity>
+                        </>
                     )}
                 </View>
             </View>
@@ -522,11 +525,14 @@ const styles = StyleSheet.create({
         marginTop: 6,
         paddingHorizontal: 2,
     },
-    retryBtnText: {
+  retryBtnText: {
         color: '#FF6B6B',
         fontSize: 11,
         fontWeight: '700',
-    },
+  },
+  failureReason: {
+    color: '#B42318', fontSize: 10, lineHeight: 14, marginTop: 3, maxWidth: 230,
+  },
     emptyWrap: {
         flex: 1,
         alignItems: 'center',

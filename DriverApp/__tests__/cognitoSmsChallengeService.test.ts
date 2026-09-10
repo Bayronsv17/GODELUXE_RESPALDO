@@ -1,8 +1,8 @@
 jest.mock('../src/config/env', () => ({
   config: {
     AMPLIFY: {
-      COGNITO_REGION: 'us-east-1',
-      USER_POOL_WEB_CLIENT_ID: 'driver-client',
+      PROJECT_REGION: 'us-east-1',
+      AUTH_USER_POOL_CLIENT_ID: 'driver-client',
     },
   },
 }));

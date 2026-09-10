@@ -1,11 +1,11 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import DriverRegistrationScreen from '../src/screens/DriverRegistrationScreen';
 
 let mockDriverAccount: any = null;
 let mockAuthUser: any = { userId: 'driver-1', email: 'driver@example.com' };
+let mockRegistrationDraft: string | null = null;
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -53,16 +53,23 @@ jest.mock('../src/services/documentUploadService', () => ({
   uploadProviderDocumentsIfNeeded: jest.fn(),
 }));
 
+jest.mock('../src/services/driverApiService', () => ({
+  upsertDriverPrivateProfile: jest.fn(async ({ profile }: any) => profile),
+}));
+
 jest.mock('../src/utils/secureStorage', () => ({
-  saveSecureData: jest.fn(),
+  saveSecureData: jest.fn(async () => undefined),
+  getSecureData: jest.fn(async () => mockRegistrationDraft),
+  removeSecureData: jest.fn(async () => undefined),
+  purgeLegacyInsecureData: jest.fn(async () => undefined),
 }));
 
 describe('DriverRegistrationScreen responsive layout', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
     mockDriverAccount = null;
     mockAuthUser = { userId: 'driver-1', email: 'driver@example.com' };
-    await AsyncStorage.clear();
+    mockRegistrationDraft = null;
   });
 
   it('does not derive a verified phone number from digits in an email or username', () => {
@@ -111,7 +118,7 @@ describe('DriverRegistrationScreen responsive layout', () => {
     const { submitProviderOnboarding } = require('../src/services/providerOnboardingService');
     let resolveUpload: ((account: any) => void) | undefined;
 
-    await AsyncStorage.setItem('@registration_draft', JSON.stringify({
+    mockRegistrationDraft = JSON.stringify({
       cellphone: '1234567890',
       lastName: 'Lovelace',
       firstName: 'Ada',
@@ -129,12 +136,12 @@ describe('DriverRegistrationScreen responsive layout', () => {
       profilePhotoUri: 'file:///profile.jpg',
       circulationCardPhotoUri: 'file:///circulation.jpg',
       step: 5,
-    }));
+    });
 
     uploadProviderDocumentsIfNeeded.mockImplementation(async (_user: any, account: any, options: any) => {
       options.onProgress({ completed: 1, total: 4 });
       return new Promise((resolve) => {
-        resolveUpload = resolve;
+        resolveUpload = (uploaded: any) => resolve({ ...account, ...uploaded });
       });
     });
     submitProviderOnboarding.mockResolvedValue({ providerId: 'driver-1' });
@@ -173,10 +180,10 @@ describe('DriverRegistrationScreen responsive layout', () => {
     await ReactTestRenderer.act(async () => {
       resolveUpload?.({
         documents: {
-          inePhotoUri: 'protected/providers/driver-1/ine.jpg',
-          licensePhotoUri: 'protected/providers/driver-1/license.jpg',
+          inePhotoUri: 'private/identity/providers/driver-1/ine.jpg',
+          licensePhotoUri: 'private/identity/providers/driver-1/license.jpg',
           profilePhotoUri: 'protected/providers/driver-1/profile.jpg',
-          circulationCardPhotoUri: 'protected/providers/driver-1/circulation.jpg',
+          circulationCardPhotoUri: 'private/identity/providers/driver-1/circulation.jpg',
         },
       });
       await Promise.resolve();
@@ -201,10 +208,10 @@ describe('DriverRegistrationScreen responsive layout', () => {
       vehicleTier: 'Go Deluxe',
       status: 'REJECTED',
       documents: {
-        inePhotoUri: 'public/providers/driver-1/ine-old.jpg',
-        licensePhotoUri: 'public/providers/driver-1/license-old.jpg',
-        profilePhotoUri: 'public/providers/driver-1/profile-old.jpg',
-        circulationCardPhotoUri: 'public/providers/driver-1/circulation-old.jpg',
+        inePhotoUri: 'private/identity/providers/driver-1/ine-old.jpg',
+        licensePhotoUri: 'private/identity/providers/driver-1/license-old.jpg',
+        profilePhotoUri: 'protected/identity/providers/driver-1/profile-old.jpg',
+        circulationCardPhotoUri: 'private/identity/providers/driver-1/circulation-old.jpg',
       },
     };
 

@@ -10,7 +10,6 @@ const DOCUMENT_FIELDS: DriverDocumentKey[] = [
   'circulationCardPhotoUri',
 ];
 
-const STORAGE_PATH_PREFIX = 'public';
 const JPEG_CONTENT_TYPE = 'image/jpeg';
 const JPEG_HEADER_LENGTH = 3;
 
@@ -162,10 +161,14 @@ const uploadLocalAssetToS3 = async (
   const data = await createCompressedJpegData(assetUri);
   const timestamp = Date.now();
   const s3Key = `providers/${sessionUser.userId}/${mapFieldToPrefix(field)}-${timestamp}.jpg`;
-  const fullPath = `${STORAGE_PATH_PREFIX}/${s3Key}`;
+  const accessLevel = field === 'profilePhotoUri' ? 'protected' : 'private';
+  const pathResolver = ({ identityId }: { identityId?: string }) => {
+    if (!identityId) throw new Error('No se pudo resolver la identidad segura para el documento.');
+    return `${accessLevel}/${identityId}/${s3Key}`;
+  };
 
   const uploadOperation = uploadData({
-    path: fullPath,
+    path: pathResolver,
     data,
     options: {
       checksumAlgorithm: 'crc-32',
@@ -173,9 +176,12 @@ const uploadLocalAssetToS3 = async (
     },
   } as any);
 
-  await uploadOperation.result;
-  await verifyUploadedJpeg(fullPath);
-  return fullPath;
+  const result = await uploadOperation.result as { path?: string };
+  if (!result.path || !result.path.includes(`/${s3Key}`)) {
+    throw new Error('S3 no devolvio una referencia segura para el documento.');
+  }
+  await verifyUploadedJpeg(result.path);
+  return result.path;
 };
 
 export const uploadProviderDocumentsIfNeeded = async (

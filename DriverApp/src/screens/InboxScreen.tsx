@@ -8,7 +8,7 @@ import {
     StatusBar,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { DriverAccount, Order } from '../types';
+import { Order } from '../types';
 import ChatScreen from './ChatScreen';
 import { useDriverStore } from '../store/useDriverStore';
 import { C } from '../theme/colors';

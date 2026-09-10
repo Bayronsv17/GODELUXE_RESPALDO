@@ -3,7 +3,6 @@ import { Platform, PermissionsAndroid, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Geolocation from '@react-native-community/geolocation';
 import MapView from 'react-native-maps';
-import { updateDriverCar } from '../services/amplifyDataService';
 import { Car } from '../types';
 import { haversineDistanceKm } from '../utils/locationUtils';
 import { APP_CONFIG } from '../config/appConfig';
@@ -192,17 +191,15 @@ const loadLastLocation = async (): Promise<CachedDriverLocation | null> => {
 /** Solicita permiso y retorna { granted, denied }. */
 const requestLocationPermission = async (): Promise<{ granted: boolean; denied: boolean }> => {
     if (Platform.OS === 'android') {
-        const result = await PermissionsAndroid.request(
-            PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-            {
-                title: 'Permiso de ubicación requerido',
-                message: 'goDeluxe necesita acceso a tu ubicación para mostrarte en el mapa y recibir viajes cercanos.',
-                buttonPositive: 'Permitir',
-                buttonNegative: 'No, gracias',
-            },
+        const results = await PermissionsAndroid.requestMultiple(
+            [
+                PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+                PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+            ],
         );
-        const granted = result === PermissionsAndroid.RESULTS.GRANTED;
-        const denied = result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
+        const fineResult = results[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+        const granted = fineResult === PermissionsAndroid.RESULTS.GRANTED;
+        const denied = fineResult === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN;
         return { granted, denied };
     }
     // iOS: el mapa de react-native-maps solicita permiso nativamente.
@@ -215,10 +212,11 @@ export function openLocationSettings(): void {
 }
 
 export function useDriverLocation(
-    car: Car | null,
-    setCar: (car: Car | null) => void,
+    _car: Car | null,
+    _setCar: (car: Car | null) => void,
     mapRef: RefObject<MapView | null>,
     _driverId?: string,
+    keepLiveLocationFresh = false,
 ) {
     // `currentLocation` se conserva como alias compatible de la lectura GPS viva.
     // Nunca se llena desde AsyncStorage: la caché sólo centra el mapa.
@@ -231,8 +229,8 @@ export function useDriverLocation(
     const [locationPermissionDenied, setLocationPermissionDenied] = useState(false);
 
     const hasCenteredOnGpsRef = useRef(false);
-    const lastSyncRef = useRef<number>(0);
-    const lastSyncedLocationRef = useRef<LiveDriverLocation | null>(null);
+    const lastAcceptedTimestampRef = useRef(0);
+    const currentLocationRequestRef = useRef<Promise<LiveDriverLocation | null> | null>(null);
     const freshnessTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const scheduleFreshnessExpiry = useCallback((location: LiveDriverLocation) => {
@@ -260,6 +258,8 @@ export function useDriverLocation(
     }, []);
 
     const applyLiveLocation = useCallback((loc: LiveDriverLocation) => {
+        if (loc.timestamp < lastAcceptedTimestampRef.current) return null;
+        lastAcceptedTimestampRef.current = loc.timestamp;
         setMockLocationDetected(false);
         setLiveLocation(loc);
         scheduleFreshnessExpiry(loc);
@@ -281,30 +281,56 @@ export function useDriverLocation(
         if (!hasLocationPermission) {
             return Promise.resolve(null);
         }
+        if (currentLocationRequestRef.current) {
+            return currentLocationRequestRef.current;
+        }
 
-        return new Promise((resolve) => {
+        const request = new Promise<LiveDriverLocation | null>((resolve) => {
+            let settled = false;
+            let timeoutId: ReturnType<typeof setTimeout> | null = null;
+            const finish = (location: LiveDriverLocation | null) => {
+                if (settled) return;
+                settled = true;
+                if (timeoutId) clearTimeout(timeoutId);
+                resolve(location);
+            };
+            timeoutId = setTimeout(() => finish(null), 12_000);
+
             Geolocation.getCurrentPosition(
                 (position) => {
+                    if (settled) return;
                     if (isMockLocation(position)) {
                         rejectMockLocation();
-                        resolve(null);
+                        finish(null);
                         return;
                     }
                     const location = toLiveDriverLocation(position);
-                    if (!location || !isGpsAccuracyAcceptable(location.accuracy)) {
-                        resolve(null);
+                    if (
+                        !location
+                        || !isGpsAccuracyAcceptable(location.accuracy)
+                        || !isLiveLocationFresh(location)
+                    ) {
+                        finish(null);
                         return;
                     }
-                    resolve(applyLiveLocation(location));
+                    finish(applyLiveLocation(location));
                 },
-                () => resolve(null),
+                () => finish(null),
                 {
                     enableHighAccuracy: true,
                     timeout: 12000,
                     maximumAge: 10000,
+                    distanceFilter: 0,
                 },
             );
         });
+        const trackedRequest = request.finally(() => {
+            if (currentLocationRequestRef.current === trackedRequest) {
+                currentLocationRequestRef.current = null;
+            }
+        });
+        currentLocationRequestRef.current = trackedRequest;
+        return trackedRequest;
     }, [applyLiveLocation, hasLocationPermission, rejectMockLocation]);
 
     // Al montar: cargar la caché sólo para que el mapa no parta de DEFAULT_REGION.
@@ -372,22 +398,17 @@ export function useDriverLocation(
         setLocationPermissionDenied(true);
     };
 
-    const carIdRef = useRef(car?.id);
-    useEffect(() => {
-        carIdRef.current = car?.id;
-    }, [car?.id]);
-
     useEffect(() => {
         if (!hasLocationPermission) return;
 
         Geolocation.setRNConfiguration({
             skipPermissionRequests: false,
             authorizationLevel: 'always',
-            locationProvider: 'auto',
+            locationProvider: 'playServices',
         });
 
         const watchId = Geolocation.watchPosition(
-            async (position) => {
+            (position) => {
                 if (isMockLocation(position)) {
                     rejectMockLocation();
                     return;
@@ -397,14 +418,15 @@ export function useDriverLocation(
                     return;
                 }
 
-                applyLiveLocation(nextLocation);
+                const acceptedLocation = applyLiveLocation(nextLocation);
+                if (!acceptedLocation) return;
 
                 if (!hasCenteredOnGpsRef.current) {
                     hasCenteredOnGpsRef.current = true;
                     mapRef.current?.animateToRegion(
                         {
-                            latitude: nextLocation.latitude,
-                            longitude: nextLocation.longitude,
+                            latitude: acceptedLocation.latitude,
+                            longitude: acceptedLocation.longitude,
                             latitudeDelta: 0.03,
                             longitudeDelta: 0.03,
                         },
@@ -412,38 +434,15 @@ export function useDriverLocation(
                     );
                 }
 
-                const now = Date.now();
-                const currentCarId = carIdRef.current;
-                if (!currentCarId || now - lastSyncRef.current < APP_CONFIG.LOCATION.THROTTLE_MS) return;
-
-                const lastSynced = lastSyncedLocationRef.current;
-                if (lastSynced && !shouldSyncDriverLocation(lastSynced, nextLocation)) {
-                    return;
-                }
-
-                lastSyncRef.current = now;
-
-                try {
-                    const updatedCar = await updateDriverCar({
-                        id: currentCarId,
-                        latitude: nextLocation.latitude,
-                        longitude: nextLocation.longitude,
-                        heading: nextLocation.heading,
-                    });
-                    if (updatedCar) {
-                        setCar(updatedCar);
-                        lastSyncedLocationRef.current = nextLocation;
-                    }
-                } catch {
+                // Network reporting is orchestrated by useDriverLocationReporter.
                     // Mantener la última lectura local; el siguiente ciclo reintentará el reporte.
-                }
             },
             () => {
                 // La ubicación previa deja de ser fresca por el temporizador y la UI puede reflejarlo.
             },
             {
                 enableHighAccuracy: true,
-                distanceFilter: 5,
+                distanceFilter: 0,
                 interval: 5000,
                 fastestInterval: 2000,
             },
@@ -452,7 +451,36 @@ export function useDriverLocation(
         return () => {
             Geolocation.clearWatch(watchId);
         };
-    }, [applyLiveLocation, hasLocationPermission, mapRef, rejectMockLocation, setCar]);
+    }, [applyLiveLocation, hasLocationPermission, mapRef, rejectMockLocation]);
+
+    // Android's distance filter can suppress callbacks while the vehicle is
+    // stationary. During an active shift, request a current snapshot before
+    // the last accepted fix reaches the operational freshness limit.
+    useEffect(() => {
+        if (!keepLiveLocationFresh || !hasLocationPermission) return;
+
+        let refreshInFlight = false;
+        let disposed = false;
+        const refresh = async () => {
+            if (refreshInFlight || disposed) return;
+            refreshInFlight = true;
+            try {
+                await refreshCurrentLocation();
+            } finally {
+                refreshInFlight = false;
+            }
+        };
+
+        void refresh();
+        const intervalId = setInterval(
+            () => void refresh(),
+            APP_CONFIG.LOCATION.LIVE_LOCATION_REFRESH_INTERVAL_MS,
+        );
+        return () => {
+            disposed = true;
+            clearInterval(intervalId);
+        };
+    }, [hasLocationPermission, keepLiveLocationFresh, refreshCurrentLocation]);
 
     return {
         // Alias compatible: desde ahora sólo contiene GPS vivo, nunca cacheado.

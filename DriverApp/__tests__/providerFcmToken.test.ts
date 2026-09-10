@@ -3,6 +3,7 @@ describe('Provider FCM token persistence', () => {
   let mockAuthClientGraphql: jest.Mock;
   let mockHasProviderDocumentsNeedingUpload: jest.Mock;
   let mockUploadProviderDocumentsIfNeeded: jest.Mock;
+  let mockUpdateSessionFcmToken: jest.Mock;
   let fetchProviderFcmToken: (userId: string) => Promise<string | null>;
   let updateProviderFcmToken: (userId: string, fcmToken: string) => Promise<any>;
   let submitProviderOnboarding: (sessionUser: any, account: any) => Promise<any>;
@@ -38,12 +39,29 @@ describe('Provider FCM token persistence', () => {
       client: { graphql: mockClientGraphql },
       authClient: { graphql: mockAuthClientGraphql },
     }));
+    mockUpdateSessionFcmToken = jest.fn(async () => undefined);
+    jest.doMock('../src/services/driverSessionService', () => ({
+      updateActiveSessionFcmToken: mockUpdateSessionFcmToken,
+      clearDriverSessionFcmToken: jest.fn(async () => undefined),
+    }));
+    jest.doMock('../src/services/pushNotificationService', () => ({
+      getCachedFCMToken: jest.fn(async () => 'old-token'),
+    }));
     mockHasProviderDocumentsNeedingUpload = jest.fn(() => false);
     mockUploadProviderDocumentsIfNeeded = jest.fn(async (_sessionUser, account) => account);
 
     jest.doMock('../src/services/documentUploadService', () => ({
       hasProviderDocumentsNeedingUpload: mockHasProviderDocumentsNeedingUpload,
       uploadProviderDocumentsIfNeeded: mockUploadProviderDocumentsIfNeeded,
+    }));
+    jest.doMock('../src/services/driverApiService', () => ({
+      completeDriverOnboarding: jest.fn(async () => ({
+        providerId: 'driver-user-1',
+        userId: 'driver-user-1',
+        status: 'PENDING_APPROVAL',
+        updatedAt: '2026-07-06T00:00:01.000Z',
+      })),
+      getDriverPrivateProfile: jest.fn(async () => null),
     }));
 
     const service = require('../src/services/providerOnboardingService');
@@ -52,29 +70,16 @@ describe('Provider FCM token persistence', () => {
     submitProviderOnboarding = service.submitProviderOnboarding;
   });
 
-  it('updates Provider.fcmToken with the expected GraphQL input', async () => {
+  it('updates the internal driver session instead of Provider fields', async () => {
     const result = await updateProviderFcmToken('driver-user-1', 'new-token');
 
-    expect(mockClientGraphql).toHaveBeenCalledWith(
-      expect.objectContaining({
-        variables: { userId: 'driver-user-1' },
-      }),
-    );
-    expect(mockAuthClientGraphql).toHaveBeenCalledWith(
-      expect.objectContaining({
-        variables: {
-          input: {
-            id: 'provider-1',
-            fcmToken: 'new-token',
-          },
-        },
-      }),
-    );
+    expect(mockUpdateSessionFcmToken).toHaveBeenCalledWith('new-token');
+    expect(mockClientGraphql).not.toHaveBeenCalled();
+    expect(mockAuthClientGraphql).not.toHaveBeenCalled();
     expect(result).toEqual({
       success: true,
-      providerId: 'provider-1',
+      providerId: 'driver-user-1',
       confirmedToken: 'new-token',
-      error: undefined,
     });
   });
 
@@ -114,5 +119,6 @@ describe('Provider FCM token persistence', () => {
 
     expect(mockHasProviderDocumentsNeedingUpload).toHaveBeenCalled();
     expect(mockUploadProviderDocumentsIfNeeded).not.toHaveBeenCalled();
+    expect(mockAuthClientGraphql).not.toHaveBeenCalled();
   });
 });

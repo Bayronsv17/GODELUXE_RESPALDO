@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
@@ -8,28 +8,16 @@ import {
   Platform,
   ScrollView,
   TextInput,
-  Alert,
   Image,
-  Keyboard,
-  Linking,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Icon from 'react-native-vector-icons/Ionicons';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { useTranslation } from 'react-i18next';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
-import { useDriverStore } from '../store/useDriverStore';
-import { useAuthStore } from '../store/useAuthStore';
-import { DriverAccount, VehicleTier } from '../types';
-import { closeSession } from '../services/authService';
-import { releaseDriverSession } from '../services/driverSessionService';
-import { submitProviderOnboarding } from '../services/providerOnboardingService';
-import { uploadProviderDocumentsIfNeeded } from '../services/documentUploadService';
-import { CANONICAL_DRIVER_SERVICES, normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
-import { saveSecureData } from '../utils/secureStorage';
+import type { VehicleTier } from '../types';
+import { CANONICAL_DRIVER_SERVICES, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
+import { useDriverRegistration } from '../hooks/useDriverRegistration';
 
 const PHONE_LENGTH = 10;
-const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
 const VEHICLE_YEARS = Array.from({ length: 2027 - 1980 + 1 }, (_, index) => String(2027 - index));
 const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
   'Go Taxi': 'registration.serviceDescriptions.goTaxi',
@@ -51,15 +39,6 @@ type VehicleYearPickerProps = {
   isOpen: boolean;
   onToggle: () => void;
   onSelect: (value: string) => void;
-};
-
-const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
-  for (const candidate of candidates) {
-    const digits = candidate?.replace(/\D/g, '') ?? '';
-    const localNumber = digits.startsWith('52') ? digits.slice(2) : digits;
-    if (/^\d{10}$/.test(localNumber)) return `+52${localNumber}`;
-  }
-  return '';
 };
 
 const formatMexicanPhone = (phone: string) =>
@@ -159,287 +138,17 @@ function VehicleYearPicker({ value, placeholder, isOpen, onToggle, onSelect }: V
 
 export default function DriverRegistrationScreen() {
   const { t } = useTranslation();
-  
-  const { driverAccount, setDriverAccount } = useDriverStore();
-  const { authUser, setAuthUser } = useAuthStore();
-  // Email sign-in does not verify a phone number. Only prefill Cognito's
-  // explicit phone claim; never infer a phone from digits in a username/email.
-  const verifiedPhone = getVerifiedMexicanPhone(authUser?.phone);
-  const verifiedCellphone = verifiedPhone.replace(/^\+52/, '');
-
-  const [step, setStep] = useState(1);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitProgressLabel, setSubmitProgressLabel] = useState('');
-  const [isExiting, setIsExiting] = useState(false);
-  const [footerHeight, setFooterHeight] = useState(0);
-
-  // Validaciones con RegEx
-  const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
-  const regexPhone = /^\d{10}$/;
-  const regexCurp = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
-  const regexYear = /^(19|20)\d{2}$/;
-  const regexPlate = /^[A-Z0-9-]{6,10}$/;
-
-  // Step 1: Phone
-  const [cellphone, setCellphone] = useState(verifiedCellphone);
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
-  const isStep1Valid = regexPhone.test(cellphone) && acceptedTerms;
-
-  React.useEffect(() => {
-    if (verifiedCellphone) setCellphone(verifiedCellphone);
-  }, [verifiedCellphone]);
-
-  // Step 2: Datos de la persona
-  const [lastName, setLastName] = useState('');
-  const [firstName, setFirstName] = useState('');
-  const [city, setCity] = useState('');
-  const [curp, setCurp] = useState('');
-
-  const isStep2Valid =
-    regexName.test(lastName.trim()) &&
-    regexName.test(firstName.trim()) &&
-    city.trim().length > 2 &&
-    regexCurp.test(curp.trim().toUpperCase());
-
-  // Step 3: Datos del vehículo
-  const [vehicleBrand, setVehicleBrand] = useState('');
-  const [vehicleModel, setVehicleModel] = useState('');
-  const [vehicleYear, setVehicleYear] = useState('');
-  const [vehiclePlate, setVehiclePlate] = useState('');
-  const [licenseNumberText, setLicenseNumberText] = useState('');
-  const [autoColor, setAutoColor] = useState('');
-  const [selectedTier, setSelectedTier] = useState<VehicleTier>('Go Taxi');
-  const [isYearPickerOpen, setIsYearPickerOpen] = useState(false);
-  const canonicalSelectedTier = normalizeServiceType(selectedTier) ?? 'Go Taxi';
-
-  const isStep3Valid =
-    vehicleBrand.trim().length >= 2 &&
-    vehicleModel.trim().length >= 2 &&
-    regexYear.test(vehicleYear) &&
-    regexPlate.test(vehiclePlate.trim().toUpperCase()) &&
-    licenseNumberText.trim().length >= 5 &&
-    regexName.test(autoColor.trim()); // Validar color aquí
-
-  const [inePhotoUri, setInePhotoUri] = useState('');
-  const [licensePhotoUri, setLicensePhotoUri] = useState('');
-  const [profilePhotoUri, setProfilePhotoUri] = useState('');
-  const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
-
-  const uploadedDocsCount = [
-    inePhotoUri,
-    licensePhotoUri,
-    profilePhotoUri,
-    circulationCardPhotoUri,
-  ].filter(x => x.trim().length > 0).length;
-  
-  const isStep4Valid = !!selectedTier;
-  
-  const isStep5Valid = uploadedDocsCount === 4;
-
-  // Navigation
-  const handleNext = () => setStep(step + 1);
-  const handleBack = () => { if (step > 1) setStep(step - 1); };
-  const openCurpLookup = async () => {
-    try {
-      const supported = await Linking.canOpenURL(CURP_LOOKUP_URL);
-      if (!supported) {
-        throw new Error('Unsupported URL');
-      }
-      await Linking.openURL(CURP_LOOKUP_URL);
-    } catch {
-      Alert.alert(
-        t('registration.linkOpenErrorTitle', 'Could not open the link'),
-        t('registration.linkOpenErrorMessage', { url: CURP_LOOKUP_URL }),
-      );
-    }
-  };
-  const handleExit = async () => {
-    if (isSubmitting || isExiting) return;
-    setIsExiting(true);
-    Keyboard.dismiss();
-    try {
-      await AsyncStorage.removeItem('@registration_draft');
-      await releaseDriverSession().catch(() => undefined);
-      await closeSession();
-    } catch {
-      // A stale Cognito session should not keep the user trapped in onboarding.
-    } finally {
-      setDriverAccount(null);
-      setAuthUser(null);
-      setIsExiting(false);
-    }
-  };
-
-  // Autoguardado y Carga de datos
-  React.useEffect(() => {
-    const loadSavedData = async () => {
-      try {
-        const saved = await AsyncStorage.getItem('@registration_draft');
-        let localData = saved ? JSON.parse(saved) : null;
-        
-        void 0;
-
-        // Después de un rechazo se conservan los datos del perfil, pero nunca
-        // las rutas de documentos anteriores: deben seleccionarse cuatro fotos nuevas.
-        if (driverAccount?.status === 'REJECTED') {
-          await AsyncStorage.removeItem('@registration_draft');
-          setCellphone(verifiedCellphone || driverAccount.phone?.replace('+52', '') || '');
-          setLastName(driverAccount.lastName || '');
-          setFirstName(driverAccount.firstName || '');
-          setCity(driverAccount.city || '');
-          setCurp(driverAccount.curp || '');
-          
-          setVehicleBrand(driverAccount.vehicleBrand || '');
-          setVehicleModel(driverAccount.vehicleModel || '');
-          setVehicleYear(driverAccount.vehicleYear || '');
-          setAutoColor(driverAccount.autoColor || '');
-          setLicenseNumberText(driverAccount.licenseNumberText || '');
-          
-          setVehiclePlate(driverAccount.vehiclePlate || '');
-          
-          setInePhotoUri('');
-          setLicensePhotoUri('');
-          setProfilePhotoUri('');
-          setCirculationCardPhotoUri('');
-          
-          setSelectedTier(normalizeServiceType(driverAccount.vehicleTier) ?? 'Go Taxi');
-          
-          return;
-        }
-
-        // Si no estamos rechazados, usamos el borrador normal (flujo de registro inicial)
-        if (localData) {
-          setCellphone(verifiedCellphone || localData.cellphone || '');
-          setLastName(localData.lastName || '');
-          setFirstName(localData.firstName || '');
-          setCity(localData.city || '');
-          setCurp(localData.curp || '');
-          setVehicleBrand(localData.vehicleBrand || '');
-          setVehicleModel(localData.vehicleModel || '');
-          setVehicleYear(localData.vehicleYear || '');
-          setVehiclePlate(localData.vehiclePlate || '');
-          setLicenseNumberText(localData.licenseNumberText || '');
-          setAutoColor(localData.autoColor || '');
-          
-          if (localData.inePhotoUri) setInePhotoUri(localData.inePhotoUri);
-          if (localData.licensePhotoUri) setLicensePhotoUri(localData.licensePhotoUri);
-          if (localData.profilePhotoUri) setProfilePhotoUri(localData.profilePhotoUri);
-          if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
-          if (localData.selectedTier) {
-            setSelectedTier(normalizeServiceType(localData.selectedTier) ?? 'Go Taxi');
-          }
-          
-          if (localData.step) setStep(localData.step);
-        }
-      } catch {}
-    };
-    loadSavedData();
-  }, [driverAccount, verifiedCellphone]);
-
-  React.useEffect(() => {
-    const saveData = async () => {
-      const draft = {
-        cellphone, lastName, firstName, city, curp,
-        vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
-        licenseNumberText, autoColor, inePhotoUri,
-        licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
-        selectedTier: canonicalSelectedTier,
-        step
-      };
-      await AsyncStorage.setItem('@registration_draft', JSON.stringify(draft));
-    };
-    saveData();
-  }, [
-    cellphone, lastName, firstName, city, curp,
-    vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
-    licenseNumberText, autoColor, inePhotoUri,
-    licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
-    canonicalSelectedTier,
-    step
-  ]);
-
-  const pickDocumentImage = async (field: 'ine' | 'license' | 'profile' | 'circulation') => {
-    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
-    if (result.didCancel || !result.assets || result.assets.length === 0) return;
-    const uri = result.assets[0].uri || '';
-    if (!uri) return;
-
-    if (field === 'ine') {
-      setInePhotoUri(uri);
-    } else if (field === 'license') {
-      setLicensePhotoUri(uri);
-    } else if (field === 'profile') {
-      setProfilePhotoUri(uri);
-    } else if (field === 'circulation') {
-      setCirculationCardPhotoUri(uri);
-    }
-  };
-
-  const submitRegistration = async () => {
-    if (!authUser || !isStep5Valid) return;
-    setIsSubmitting(true);
-    setSubmitProgressLabel(t('registration.preparingDocuments', 'Preparing documents...'));
-    try {
-      const account: DriverAccount = {
-        userId: authUser.userId,
-        phone: authUser.phone || `+52${cellphone}`,
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        city: city.trim(),
-        curp: curp.trim(),
-        serviceType: 'AUTO',
-        vehicleBrand: vehicleBrand.trim(),
-        vehicleModel: vehicleModel.trim(),
-        vehicleYear: vehicleYear.trim(),
-        vehiclePlate: vehiclePlate.trim(),
-        vehicleTier: canonicalSelectedTier,
-        licenseNumberText: licenseNumberText.trim(),
-        autoColor: autoColor.trim(),
-        earningsMultiplier: SERVICE_TIER_CONFIG[canonicalSelectedTier].multiplier,
-        documents: {
-          profilePhotoUri,
-          licensePhotoUri,
-          inePhotoUri,
-          circulationCardPhotoUri,
-        },
-        createdAt: new Date().toISOString(),
-        status: 'PENDING_APPROVAL',
-      };
-
-      // 1. Subir archivos a S3 si es necesario
-      const accountWithS3Links = await uploadProviderDocumentsIfNeeded(authUser, account, {
-        onProgress: ({ completed, total }) => {
-          if (total > 0 && completed > 0) {
-            setSubmitProgressLabel(t('registration.uploadingDocumentsProgress', {
-              completed,
-              total,
-            }));
-          }
-        },
-      });
-
-      // 2. Registrar/Actualizar en AppSync
-      setSubmitProgressLabel(t('registration.savingRegistration', 'Saving registration...'));
-      await submitProviderOnboarding(authUser, accountWithS3Links);
-
-      // Limpiar borrador tras éxito
-      setSubmitProgressLabel(t('registration.finishingRegistration', 'Finishing...'));
-      await AsyncStorage.removeItem('@registration_draft');
-      
-      const finalPayload = { ...accountWithS3Links, status: 'PENDING_APPROVAL' } as DriverAccount;
-      setDriverAccount(finalPayload);
-      
-      await saveSecureData(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
-      
-    } catch (e: any) {
-      void 0;
-      const gqlError = e.errors?.[0]?.message || e.message || t('registration.connectionError', 'Connection error');
-      Alert.alert(t('registration.registrationErrorTitle', 'Registration error'), gqlError);
-    } finally {
-      setIsSubmitting(false);
-      setSubmitProgressLabel('');
-    }
-  };
+  const {
+    driverAccount, verifiedPhone, step, isSubmitting, submitProgressLabel, isExiting,
+    footerHeight, setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms,
+    lastName, setLastName, firstName, setFirstName, city, setCity, curp, setCurp,
+    vehicleBrand, setVehicleBrand, vehicleModel, setVehicleModel, vehicleYear, setVehicleYear,
+    vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor,
+    setSelectedTier, canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen,
+    inePhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount,
+    isStep1Valid, isStep2Valid, isStep3Valid, isStep4Valid, isStep5Valid,
+    handleNext, handleBack, openCurpLookup, handleExit, pickDocumentImage, submitRegistration,
+  } = useDriverRegistration();
 
   const TopHeader = () => (
     <View style={styles.headerRow}>
