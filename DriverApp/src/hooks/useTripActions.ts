@@ -120,8 +120,21 @@ export const useTripActions = ({
       store.setDriverStatus(nextAvailable ? 'ONLINE' : 'OFFLINE');
       if (nextAvailable) void refreshOffers();
     } catch (error) {
+      const failure = error as { code?: string; status?: number; requestId?: string } | null;
+      logOrderDiagnostic('driver_availability_failed', {
+        code: failure?.code ?? 'UNKNOWN',
+        status: failure?.status ?? 0,
+        requestId: failure?.requestId ?? null,
+      });
       if ((error as { code?: string })?.code === 'DRIVER_FINANCIAL_SETUP_REQUIRED') {
         setPaymentSetupRequired(true);
+        return;
+      }
+      if (failure?.code === 'ACTIVE_TRIP_EXISTS') {
+        Alert.alert(
+          t('orderAlerts.assignmentPendingTitle', 'Asignaci\u00f3n pendiente'),
+          t('orderAlerts.assignmentPendingMessage', 'El servidor detecta un viaje asignado pendiente de resolver. No puedes iniciar otro turno hasta revisar esa asignaci\u00f3n.'),
+        );
         return;
       }
       Alert.alert(

@@ -2,6 +2,8 @@ import { AppError, badRequest } from '../errors.js';
 import { isFinancialOrderEligible } from '../financial/cutover.js';
 import { isPendingOfferFresh, normalizeServiceType, pendingOfferTimestamp, readyPaymentChannel } from '../push/order-offer.js';
 
+import { withinPickupRadius } from '../pickup-radius.js';
+
 let sdkPromise;
 const loadSdk = () => sdkPromise ??= Promise.all([
   import('@aws-sdk/client-dynamodb'), import('@aws-sdk/lib-dynamodb'),
@@ -854,6 +856,81 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
     async getOrder(orderId) {
       return (await send(new GetCommand({ TableName: config.tables.order, Key: { id: orderId }, ConsistentRead: true }))).Item ?? null;
     },
+    async getDriverRatingSummary(driverSub) {
+      // Use the same backend-owned driver history that Conductor uses for its
+      // own rating. Each entry is then checked against the canonical Order;
+      // the client receives only an aggregate, never reviews or commenters.
+      const seenOrderIds = new Set();
+      let ratingTotal = 0;
+      let ratingCount = 0;
+      let exclusiveStartKey;
+
+      for (let page = 0; page < 100; page += 1) {
+        const history = await send(new QueryCommand({
+          TableName: config.tables.tripHistory,
+          KeyConditionExpression: '#driverSub = :driverSub',
+          ExpressionAttributeNames: {
+            '#driverSub': 'driverSub', '#orderId': 'orderId', '#carId': 'carId',
+          },
+          ExpressionAttributeValues: { ':driverSub': driverSub },
+          ProjectionExpression: '#orderId, #carId',
+          ConsistentRead: true,
+          ScanIndexForward: false,
+          Limit: 100,
+          ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {}),
+        }));
+        const historyByOrderId = new Map();
+        for (const item of history.Items ?? []) {
+          if (typeof item?.orderId === 'string' && typeof item?.carId === 'string' && !seenOrderIds.has(item.orderId)) {
+            seenOrderIds.add(item.orderId);
+            historyByOrderId.set(item.orderId, item);
+          }
+        }
+
+        let pendingKeys = Array.from(historyByOrderId, ([id]) => ({ id }));
+        const ordersById = new Map();
+        for (let attempt = 0; pendingKeys.length && attempt < 3; attempt += 1) {
+          const response = await send(new BatchGetCommand({
+            RequestItems: {
+              [config.tables.order]: {
+                Keys: pendingKeys,
+                ConsistentRead: true,
+                ProjectionExpression: '#id, #status, #carId, #providerRating',
+                ExpressionAttributeNames: {
+                  '#id': 'id', '#status': 'status', '#carId': 'carId', '#providerRating': 'providerRating',
+                },
+              },
+            },
+          }));
+          for (const order of response.Responses?.[config.tables.order] ?? []) {
+            if (typeof order?.id === 'string') ordersById.set(order.id, order);
+          }
+          pendingKeys = response.UnprocessedKeys?.[config.tables.order]?.Keys ?? [];
+        }
+        if (pendingKeys.length) {
+          throw new AppError(503, 'DRIVER_RATING_UNAVAILABLE', 'Driver rating is temporarily unavailable');
+        }
+
+        for (const [orderId, historyItem] of historyByOrderId) {
+          const order = ordersById.get(orderId);
+          const rating = order?.providerRating;
+          if (order?.status === 'COMPLETED'
+            && order.carId === historyItem.carId
+            && Number.isInteger(rating)
+            && rating >= 1
+            && rating <= 5) {
+            ratingTotal += rating;
+            ratingCount += 1;
+          }
+        }
+
+        exclusiveStartKey = history.LastEvaluatedKey;
+        if (!exclusiveStartKey) return { ratingTotal, ratingCount };
+      }
+      // Never return a partial average when a very large history cannot be
+      // read within the bounded Lambda work budget.
+      throw new AppError(503, 'DRIVER_RATING_UNAVAILABLE', 'Driver rating is temporarily unavailable');
+    },
     async getDriverProfile(driverSub) {
       return (await send(new GetCommand({
         TableName: config.tables.profile,
@@ -1069,6 +1146,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
           const paymentProvider = readyPaymentChannel(order);
           if (!paymentProvider) continue;
           if (query.cashTripsAllowed === false && paymentProvider === 'CASH') continue;
+          if (!withinPickupRadius(query.lat, query.lng, order.originLatitude, order.originLongitude)) continue;
           items.push(order);
           if (items.length >= query.limit) break;
         }

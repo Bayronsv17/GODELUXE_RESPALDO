@@ -10,8 +10,8 @@ class MemoryRepository {
       id: 'p-1', userId: 'driver-1', status: 'APPROVED', isBlocked: false,
       stripeAccountStatus: 'ACTIVE', stripePayoutsEnabled: true, stripeBackupMethodStatus: 'ACTIVE',
     };
-    this.car = { id: 'car-1', userId: 'driver-1', type: 'DELUXE', isActive: true, orderID: null };
-    this.order = { id: 'order-1', status: 'PENDING', type: 'DELUXE', paymentProvider: 'CARD', paymentStatus: 'AUTHORIZED', paymentIntentId: 'pi_test', carId: null, createdAt: '2026-02-03T04:05:06.000Z' };
+    this.car = { latitude: 21.5, longitude: -104.9, id: 'car-1', userId: 'driver-1', type: 'DELUXE', isActive: true, orderID: null };
+    this.order = { originLatitude: 21.5, originLongitude: -104.9, id: 'order-1', status: 'PENDING', type: 'DELUXE', paymentProvider: 'CARD', paymentStatus: 'AUTHORIZED', paymentIntentId: 'pi_test', carId: null, createdAt: '2026-02-03T04:05:06.000Z' };
     this.balance = null;
     this.messages = [];
     this.profile = null;
@@ -589,3 +589,62 @@ test('attachBankAccount creates account with provider.id and attaches CLABE', as
   });
 });
 
+
+test('claims reject pickups beyond 10 km or with missing coordinates without committing', async () => {
+  for (const latitude of [22, undefined, null, NaN]) {
+    const repository = new MemoryRepository();
+    repository.order.originLatitude = latitude;
+    await assert.rejects(serviceFor(repository).claimTrip('driver-1', 'order-1', {
+      carId: 'car-1', idempotencyKey: 'out-of-range',
+    }), error => error.code === 'PICKUP_OUTSIDE_SEARCH_RADIUS');
+    assert.equal(repository.transactions.length, 0);
+  }
+});
+test('discovery uses the owned car location instead of a client location override', async () => {
+  const result = await serviceFor(new MemoryRepository()).listOffers('driver-1', {
+    carId: 'car-1', lat: 0, lng: 0, limit: 25,
+  });
+  assert.equal(result.query.lat, 21.5);
+  assert.equal(result.query.lng, -104.9);
+});
+
+test('availability reconciles a cancelled assignment before starting a new shift', async () => {
+  const repository = new MemoryRepository();
+  repository.order.status = 'CANCELLED';
+  repository.order.carId = 'car-1';
+  repository.order.updatedAt = '2026-02-03T04:05:07.000Z';
+  repository.car.orderID = 'order-1';
+  repository.lock = { carId: 'car-1', orderId: 'order-1' };
+  const execute = repository.executeTransaction.bind(repository);
+  let reconciliations = 0;
+  repository.executeTransaction = async plan => {
+    if (plan.operation === 'RECONCILE_PASSENGER_CANCELLATION') {
+      assert.equal(plan.result.orderId, 'order-1');
+      assert.equal(plan.result.releasedCar, true);
+      assert.equal(plan.result.releasedLock, true);
+      repository.car.orderID = null;
+      repository.lock = null;
+      reconciliations += 1;
+      return;
+    }
+    return execute(plan);
+  };
+  const result = await serviceFor(repository).updateAvailability('driver-1', {
+    carId: 'car-1', isAvailable: true, latitude: 21.5, longitude: -104.9, idempotencyKey: 'after-cancel',
+  });
+  assert.equal(result.isAvailable, true);
+  assert.equal(reconciliations, 1);
+});
+test('availability never releases an active trip or an assignment to another car', async () => {
+  for (const status of ['ACCEPTED', 'CANCELLED']) {
+    const repository = new MemoryRepository();
+    repository.order.status = status;
+    repository.order.carId = status === 'CANCELLED' ? 'another-car' : 'car-1';
+    repository.car.orderID = 'order-1';
+    repository.lock = { carId: 'car-1', orderId: 'order-1' };
+    await assert.rejects(serviceFor(repository).updateAvailability('driver-1', {
+      carId: 'car-1', isAvailable: true, idempotencyKey: 'blocked',
+    }), error => error.code === 'ACTIVE_TRIP_EXISTS');
+    assert.equal(repository.transactions.length, 0);
+  }
+});

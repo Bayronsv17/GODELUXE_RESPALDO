@@ -12,15 +12,13 @@ interface Props {
   onDisconnect: () => void;
   loading?: boolean;
   onOpenSupportChat?: () => void;
-  onTriggerSOS?: () => void;
-  currentArea?: string;
   hasDiscoveryError?: boolean;
 }
 
 
 
 // JS driver here is safer under Fabric when these cards mount/unmount rapidly.
-const SPRING = { tension: 180, friction: 22, useNativeDriver: false };
+const SPRING = { tension: 180, friction: 27, overshootClamping: true, useNativeDriver: false };
 const COLLAPSED_VISIBLE_HEIGHT = 88;
 
 const SearchPulse: React.FC<{ reduceMotion: boolean }> = ({ reduceMotion }) => {
@@ -67,7 +65,7 @@ const SearchPulse: React.FC<{ reduceMotion: boolean }> = ({ reduceMotion }) => {
   );
 };
 
-export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, onTriggerSOS, currentArea, hasDiscoveryError = false }) => {
+export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, loading, onOpenSupportChat, hasDiscoveryError = false }) => {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
@@ -153,8 +151,9 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: (_, { dy }) => Math.abs(dy) > 4,
       onPanResponderGrant: () => {
-        (translateY as any).stopAnimation();
-        dragStartY.current = (translateY as any)._value ?? 0;
+        translateY.stopAnimation(value => {
+          dragStartY.current = value;
+        });
       },
       onPanResponderMove: (_, { dy }) => {
         const next = dragStartY.current + dy;
@@ -247,21 +246,32 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
           </View>
 
           <View style={styles.compactStatusRow}>
-            <View style={styles.onlineDotHalo}>
-              <View style={styles.onlineDot} />
-            </View>
             <View style={styles.compactStatusText}>
-              <Text style={styles.onlineStatusLabel}>{t('online.onlineStatus', 'ONLINE')}</Text>
+              <Animated.View
+                accessibilityElementsHidden={collapsed}
+                importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}
+                style={[styles.onlineBadgeLayer, { opacity: translateY.interpolate({
+                  inputRange: [0, Math.max(1, collapsedOffset * 0.35), Math.max(2, collapsedOffset)],
+                  outputRange: [1, 0, 0],
+                  extrapolate: 'clamp',
+                }) }]}
+              >
+                <View style={styles.onlineBadge}>
+                  <View style={styles.onlineDot} />
+                  <Text style={styles.onlineStatusLabel}>{t('online.onlineStatus', 'ONLINE')}</Text>
+                </View>
+              </Animated.View>
               <Animated.View
                 testID="online-compact-search"
                 accessibilityElementsHidden={!collapsed}
                 importantForAccessibility={collapsed ? 'auto' : 'no-hide-descendants'}
-                style={{ opacity: translateY.interpolate({
-                  inputRange: [0, Math.max(1, collapsedOffset * 0.7), Math.max(2, collapsedOffset)],
+                style={[styles.compactSearchRow, { opacity: translateY.interpolate({
+                  inputRange: [0, Math.max(1, collapsedOffset * 0.35), Math.max(2, collapsedOffset)],
                   outputRange: [0, 0, 1],
                   extrapolate: 'clamp',
-                }) }}
+                }) }]}
               >
+                <View style={styles.onlineDot} />
                 <Text style={styles.compactSearchLabel} numberOfLines={1}>
                   {hasDiscoveryError
                     ? t('online.searchUnavailableCompact', 'Retrying trip requests')
@@ -269,12 +279,14 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                 </Text>
               </Animated.View>
             </View>
-            <AppIcon
-              name={collapsed ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
-              size={24}
-              color="#6B7280"
-              testID={`online-icon-arrow-${collapsed ? 'up' : 'down'}`}
-            />
+            <View style={styles.sheetToggleIcon}>
+              <AppIcon
+                name={collapsed ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
+                size={22}
+                color="#444247"
+                testID={`online-icon-arrow-${collapsed ? 'up' : 'down'}`}
+              />
+            </View>
           </View>
         </View>
 
@@ -286,8 +298,8 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             styles.searchStatusCard,
             {
               opacity: translateY.interpolate({
-                inputRange: [0, Math.max(1, collapsedOffset * 0.55), Math.max(2, collapsedOffset)],
-                outputRange: [1, 0, 0],
+                inputRange: [0, Math.max(1, collapsedOffset)],
+                outputRange: [1, 0],
                 extrapolate: 'clamp',
               }),
             },
@@ -309,12 +321,6 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
                 ? t('online.searchRetrying', 'We will retry automatically. Requests cannot be received until the connection recovers.')
                 : t('online.notifyNextTrip', 'We will notify you when a request arrives.')}
             </Text>
-            {!!currentArea?.trim() && (
-              <View style={styles.areaRow} testID="online-current-area">
-                <AppIcon name="place" size={16} color="#D4AF37" testID="online-icon-place" />
-                <Text style={styles.areaText} numberOfLines={1}>{currentArea.trim()}</Text>
-              </View>
-            )}
           </View>
         </Animated.View>
 
@@ -326,8 +332,8 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             styles.collapsibleContent,
             {
               opacity: translateY.interpolate({
-                inputRange: [0, Math.max(1, collapsedOffset * 0.42), Math.max(2, collapsedOffset)],
-                outputRange: [1, 0.15, 0],
+                inputRange: [0, Math.max(1, collapsedOffset)],
+                outputRange: [1, 0],
                 extrapolate: 'clamp',
               }),
             },
@@ -362,7 +368,6 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
       <SafetyCenterSheet
         visible={showSafetyModal}
         onClose={() => setShowSafetyModal(false)}
-        onConfirmSOS={onTriggerSOS}
         onOpenSupport={onOpenSupportChat}
         unreadSupportCount={unreadSupportCount}
       />
@@ -380,24 +385,29 @@ const styles = StyleSheet.create({
   compactStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 60,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginHorizontal: 2,
-    marginBottom: 8,
-    borderRadius: 16,
-    backgroundColor: '#FAF9F6',
-    borderWidth: 1,
-    borderColor: '#E8E5DE',
+    minHeight: 48,
+    paddingVertical: 6,
+    marginBottom: 10,
+    gap: 12,
   },
-  onlineDotHalo: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+  onlineBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    flexShrink: 0,
+    borderRadius: 20,
     backgroundColor: '#EAF7EF',
     alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 6,
+  },
+  sheetToggleIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F4F3F0',
+    alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
   },
   onlineDot: {
     width: 8,
@@ -408,6 +418,21 @@ const styles = StyleSheet.create({
   compactStatusText: {
     flex: 1,
     minWidth: 0,
+    justifyContent: 'center',
+  },
+  onlineBadgeLayer: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  compactSearchRow: {
+    minHeight: 28,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingLeft: 10,
   },
   onlineStatusLabel: {
     color: '#2E7D32',
@@ -417,10 +442,11 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   compactSearchLabel: {
-    color: '#1C1B1F',
-    fontSize: 14,
-    fontWeight: '700',
-    lineHeight: 19,
+    flex: 1,
+    color: '#444247',
+    fontSize: 15,
+    fontWeight: '600',
+    lineHeight: 22,
   },
   searchPulse: {
     flexDirection: 'row',
@@ -439,7 +465,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#171717',
     borderRadius: 18,
     marginBottom: 12,
-    minHeight: 116,
+    minHeight: 94,
     overflow: 'hidden',
   },
   goldAccent: {
@@ -468,18 +494,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     marginTop: 5,
-  },
-  areaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 10,
-  },
-  areaText: {
-    flex: 1,
-    color: '#E8E5DE',
-    fontSize: 12,
-    fontWeight: '600',
   },
   floatingCircleBtn: {
     position: 'absolute',

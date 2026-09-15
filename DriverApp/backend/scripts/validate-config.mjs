@@ -18,8 +18,8 @@ if (envFileIndex >= 0) {
     env[trimmed.slice(0, separator).trim()] = trimmed.slice(separator + 1).trim().replace(/^['"]|['"]$/g, '');
   }
 }
-const config = loadConfig(env);
-for (const [name, value] of [['COGNITO_ISSUER', config.auth.issuer], ['APPSYNC_GRAPHQL_URL', config.appsyncGraphqlUrl]]) {
+const config = loadConfig(env, { requirePassengerAuth: true });
+for (const [name, value] of [['COGNITO_ISSUER', config.auth.issuer], ['COGNITO_PASSENGER_ISSUER', config.passengerAuth.issuer], ['APPSYNC_GRAPHQL_URL', config.appsyncGraphqlUrl]]) {
   const url = new URL(value);
   if (url.protocol !== 'https:') throw new Error(`${name} must use https`);
 }
@@ -31,6 +31,7 @@ for (const marker of ['DriverApi', 'DriverJwtAuthorizer', 'DriverApiFunction', '
 }
 console.log(JSON.stringify({
   valid: true, region: config.region, acceptedAppClients: config.auth.appClientIds.length,
+  acceptedPassengerAppClients: config.passengerAuth.appClientIds.length,
   configuredTables: tableNames.length, nearbySource: 'DynamoDB Car',
   note: 'Validation only; no AWS calls, deployment, or data mutations were performed.',
 }, null, 2));

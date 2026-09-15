@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { AccessibilityInfo, Animated, Modal, ScrollView } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Linking, Modal, ScrollView } from 'react-native';
 import { SafetyCenterSheet } from '../src/components/home/SafetyCenterSheet';
 
 jest.mock('react-i18next', () => ({
@@ -17,6 +17,9 @@ describe('SafetyCenterSheet', () => {
   let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
 
   beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockImplementation(() => new Promise(() => {}));
     jest.spyOn(AccessibilityInfo, 'addEventListener').mockReturnValue({ remove: jest.fn() } as any);
     jest.spyOn(Animated, 'timing').mockImplementation(() => ({
@@ -36,7 +39,6 @@ describe('SafetyCenterSheet', () => {
     const props = {
       visible: true,
       onClose: jest.fn(),
-      onConfirmSOS: jest.fn(),
       onOpenSupport: jest.fn(),
       unreadSupportCount: 0,
       ...overrides,
@@ -59,7 +61,6 @@ describe('SafetyCenterSheet', () => {
         <SafetyCenterSheet
           visible
           onClose={withoutBadge.props.onClose}
-          onConfirmSOS={withoutBadge.props.onConfirmSOS}
           onOpenSupport={withoutBadge.props.onOpenSupport}
           unreadSupportCount={3}
         />,
@@ -81,46 +82,53 @@ describe('SafetyCenterSheet', () => {
     expect(onOpenSupport).toHaveBeenCalledTimes(1);
   });
 
-  it('requires confirmation before triggering SOS and supports cancellation', () => {
-    const onClose = jest.fn();
-    const onConfirmSOS = jest.fn();
-    const result = renderSheet({ onClose, onConfirmSOS });
-
-    ReactTestRenderer.act(() => {
-      result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
+  it('opens the 911 dialer directly without a digital SOS confirmation', async () => {
+    const result = renderSheet();
+    expect(Linking.openURL).not.toHaveBeenCalled();
+    await ReactTestRenderer.act(async () => {
+      await result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
     });
-    expect(result.renderer.root.findByProps({ testID: 'sos-confirm-card' })).toBeTruthy();
-    expect(onConfirmSOS).not.toHaveBeenCalled();
-
-    ReactTestRenderer.act(() => {
-      result.renderer.root.findByProps({ testID: 'sos-confirm-cancel' }).props.onPress();
-    });
-    expect(onConfirmSOS).not.toHaveBeenCalled();
-
-    ReactTestRenderer.act(() => {
-      result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
-    });
-    ReactTestRenderer.act(() => {
-      result.renderer.root.findByProps({ testID: 'sos-confirm-activate' }).props.onPress();
-    });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onConfirmSOS).toHaveBeenCalledTimes(1);
+    expect(Linking.openURL).toHaveBeenCalledTimes(1);
+    expect(Linking.openURL).toHaveBeenCalledWith('tel:911');
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(result.renderer.root.findAllByType(Modal)).toHaveLength(1);
   });
 
-  it('handles the Android back action at both modal levels', () => {
+  it('gives manual dialing instructions if the phone app cannot open', async () => {
+    jest.mocked(Linking.openURL).mockRejectedValueOnce(new Error('No dialer'));
+    const result = renderSheet();
+    await ReactTestRenderer.act(async () => {
+      await result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
+    });
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Could not open the dialer',
+      'Open your phone app and dial 911.',
+    );
+    await ReactTestRenderer.act(async () => {
+      await result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
+    });
+    expect(Linking.openURL).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores repeated taps while the dialer is opening', async () => {
+    let resolveDialer!: () => void;
+    jest.mocked(Linking.openURL).mockImplementationOnce(() => new Promise<void>(resolve => { resolveDialer = resolve; }));
+    const result = renderSheet();
+    await ReactTestRenderer.act(async () => {
+      const press = result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress;
+      const first = press();
+      await press();
+      expect(Linking.openURL).toHaveBeenCalledTimes(1);
+      resolveDialer();
+      await first;
+    });
+  });
+
+  it('handles the Android back action', () => {
     const onClose = jest.fn();
     const result = renderSheet({ onClose });
-    const modals = result.renderer.root.findAllByType(Modal);
-
-    ReactTestRenderer.act(() => modals[0].props.onRequestClose());
+    ReactTestRenderer.act(() => result.renderer.root.findByType(Modal).props.onRequestClose());
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    ReactTestRenderer.act(() => {
-      result.renderer.update(<SafetyCenterSheet visible onClose={onClose} />);
-      result.renderer.root.findByProps({ testID: 'safety-center-sos' }).props.onPress();
-    });
-    const updatedModals = result.renderer.root.findAllByType(Modal);
-    ReactTestRenderer.act(() => updatedModals[1].props.onRequestClose());
-    expect(result.renderer.root.findAllByProps({ testID: 'sos-confirm-card' })).toHaveLength(0);
+    expect(Linking.openURL).not.toHaveBeenCalled();
   });
 });

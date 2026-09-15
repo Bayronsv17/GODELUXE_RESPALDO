@@ -9,8 +9,15 @@ const normalizeAudience = claims => {
   return new Set(values.filter(Boolean));
 };
 
+const normalizeGroups = claims => {
+  const raw = claims?.['cognito:groups'];
+  if (Array.isArray(raw)) return new Set(raw.filter(group => typeof group === 'string' && group.trim()));
+  if (typeof raw === 'string' && raw.trim()) return new Set(raw.split(',').map(group => group.trim()).filter(Boolean));
+  return new Set();
+};
+
 /** Extracts a stable Cognito identity only from an API Gateway JWT authorizer. */
-export function requireDriverIdentity(event, authConfig) {
+function requireCognitoIdentity(event, authConfig) {
   const claims = event?.requestContext?.authorizer?.jwt?.claims;
   if (!claims || typeof claims !== 'object') {
     throw unauthorized('AUTH_REQUIRED', 'A validated Cognito JWT is required');
@@ -28,11 +35,26 @@ export function requireDriverIdentity(event, authConfig) {
   if (claims.token_use && claims.token_use !== 'access' && claims.token_use !== 'id') {
     throw unauthorized('AUTH_TOKEN_USE_INVALID', 'The Cognito token type is not accepted');
   }
+  if (authConfig.requiredGroup && !normalizeGroups(claims).has(authConfig.requiredGroup)) {
+    throw unauthorized('AUTH_GROUP_REQUIRED', 'The token is not authorized for this role');
+  }
   return Object.freeze({
     sub: claims.sub,
-    username: typeof claims.username === 'string' ? claims.username : null,
+    username: typeof claims.username === 'string'
+      ? claims.username
+      : typeof claims['cognito:username'] === 'string'
+        ? claims['cognito:username']
+        : null,
     ...(typeof claims.email === 'string' && claims.email.trim()
       ? { email: claims.email.trim().toLowerCase() }
       : {}),
   });
+}
+
+export function requireDriverIdentity(event, authConfig) {
+  return requireCognitoIdentity(event, authConfig);
+}
+
+export function requirePassengerIdentity(event, authConfig) {
+  return requireCognitoIdentity(event, authConfig);
 }

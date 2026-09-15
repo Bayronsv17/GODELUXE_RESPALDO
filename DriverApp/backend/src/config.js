@@ -14,6 +14,11 @@ const REQUIRED = Object.freeze([
 
 export function loadConfig(env = process.env, options = {}) {
   const missing = REQUIRED.filter(name => typeof env[name] !== 'string' || env[name].trim() === '');
+  if (options.requirePassengerAuth) {
+    for (const name of ['COGNITO_PASSENGER_ISSUER', 'COGNITO_PASSENGER_APP_CLIENT_IDS']) {
+      if (typeof env[name] !== 'string' || env[name].trim() === '') missing.push(name);
+    }
+  }
   if (options.requireFcmConfig && (typeof env.FCM_SERVICE_ACCOUNT_SECRET_ARN !== 'string' || env.FCM_SERVICE_ACCOUNT_SECRET_ARN.trim() === '')) {
     missing.push('FCM_SERVICE_ACCOUNT_SECRET_ARN');
   }
@@ -23,8 +28,25 @@ export function loadConfig(env = process.env, options = {}) {
     }
   }
   if (missing.length) throw new AppError(500, 'CONFIG_INVALID', 'Required backend configuration is missing', { missing: [...new Set(missing)].sort() });
-  const appClientIds = env.COGNITO_DRIVER_APP_CLIENT_IDS.split(',').map(value => value.trim()).filter(Boolean);
-  if (!appClientIds.length) throw new AppError(500, 'CONFIG_INVALID', 'COGNITO_DRIVER_APP_CLIENT_IDS must contain at least one client id');
+  const parseClientIds = (value, name) => {
+    const clientIds = value.split(',').map(item => item.trim()).filter(Boolean);
+    if (!clientIds.length) throw new AppError(500, 'CONFIG_INVALID', `${name} must contain at least one client id`);
+    return clientIds;
+  };
+  const appClientIds = parseClientIds(env.COGNITO_DRIVER_APP_CLIENT_IDS, 'COGNITO_DRIVER_APP_CLIENT_IDS');
+  const passengerAuth = options.requirePassengerAuth
+    ? (() => {
+      const requiredGroup = env.COGNITO_PASSENGER_GROUP?.trim() || null;
+      if (requiredGroup && !/^[A-Za-z0-9_-]{1,128}$/.test(requiredGroup)) {
+        throw new AppError(500, 'CONFIG_INVALID', 'COGNITO_PASSENGER_GROUP must be a valid Cognito group name');
+      }
+      return {
+        issuer: env.COGNITO_PASSENGER_ISSUER.replace(/\/$/, ''),
+        appClientIds: parseClientIds(env.COGNITO_PASSENGER_APP_CLIENT_IDS, 'COGNITO_PASSENGER_APP_CLIENT_IDS'),
+        requiredGroup,
+      };
+    })()
+    : null;
   const declineTtlSeconds = Number(env.OFFER_DECLINE_TTL_SECONDS ?? 300);
   if (!Number.isInteger(declineTtlSeconds) || declineTtlSeconds < 30 || declineTtlSeconds > 86400) {
     throw new AppError(500, 'CONFIG_INVALID', 'OFFER_DECLINE_TTL_SECONDS must be an integer from 30 to 86400');
@@ -74,6 +96,7 @@ export function loadConfig(env = process.env, options = {}) {
   return Object.freeze({
     region: env.AWS_REGION,
     auth: { issuer: env.COGNITO_ISSUER.replace(/\/$/, ''), appClientIds },
+    passengerAuth,
     admin: {
       issuer: (env.COGNITO_ADMIN_ISSUER?.trim() || env.COGNITO_ISSUER).replace(/\/$/, ''),
       appClientIds: (env.COGNITO_ADMIN_APP_CLIENT_ID?.trim() || env.COGNITO_DRIVER_APP_CLIENT_IDS).split(',').map(value => value.trim()).filter(Boolean),

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   Easing,
+  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -19,7 +21,6 @@ import { DRIVER_UI as P } from '../ui/driverUiTheme';
 interface SafetyCenterSheetProps {
   visible: boolean;
   onClose: () => void;
-  onConfirmSOS?: () => void;
   onOpenSupport?: () => void;
   unreadSupportCount?: number;
 }
@@ -27,7 +28,6 @@ interface SafetyCenterSheetProps {
 export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
   visible,
   onClose,
-  onConfirmSOS,
   onOpenSupport,
   unreadSupportCount = 0,
 }: SafetyCenterSheetProps) {
@@ -35,8 +35,7 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const translateY = useRef(new Animated.Value(420)).current;
-  const confirmScale = useRef(new Animated.Value(0.96)).current;
-  const [confirmVisible, setConfirmVisible] = useState(false);
+  const dialingRef = useRef(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const reduceMotionRef = useRef(false);
   const closingRef = useRef(false);
@@ -51,9 +50,8 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
       mounted = false;
       subscription.remove();
       translateY.stopAnimation();
-      confirmScale.stopAnimation();
     };
-  }, [confirmScale, translateY]);
+  }, [translateY]);
 
   useEffect(() => {
     reduceMotionRef.current = reduceMotion;
@@ -61,7 +59,6 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
 
   useEffect(() => {
     if (!visible) {
-      setConfirmVisible(false);
       closingRef.current = false;
       translateY.setValue(420);
       return;
@@ -83,7 +80,6 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
     if (closingRef.current) return;
     closingRef.current = true;
     const finish = () => {
-      setConfirmVisible(false);
       onClose();
       afterClose?.();
     };
@@ -104,20 +100,21 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
     });
   };
 
-  const openSOSConfirmation = () => {
-    confirmScale.setValue(reduceMotionRef.current ? 1 : 0.96);
-    setConfirmVisible(true);
-    if (!reduceMotionRef.current) {
-      Animated.timing(confirmScale, {
-        toValue: 1,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
+  const callEmergency = async () => {
+    if (dialingRef.current) return;
+    dialingRef.current = true;
+    try {
+      await Linking.openURL('tel:911');
+    } catch {
+      Alert.alert(
+        t('safetyCenter.callErrorTitle', 'Could not open the dialer'),
+        t('safetyCenter.callErrorMessage', 'Open your phone app and dial 911.'),
+      );
+    } finally {
+      dialingRef.current = false;
     }
   };
 
-  const closeSOSConfirmation = () => setConfirmVisible(false);
   const supportTitle = t('safetyCenter.supportTitle', 'GO DELUXE Support 24/7');
 
   return (
@@ -136,7 +133,6 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
             ]}
             accessibilityViewIsModal
           >
-            <View style={styles.handle} />
             <ScrollView
               style={styles.scroll}
               contentContainerStyle={styles.scrollContent}
@@ -146,10 +142,6 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
 
             <View style={styles.header}>
               <View style={styles.headerCopy}>
-                <View style={styles.eyebrowRow}>
-                  <View style={styles.goldDot} />
-                  <Text style={styles.eyebrow}>{t('safetyCenter.eyebrow', 'GO DELUXE · PROTECTION 24/7')}</Text>
-                </View>
                 <Text style={styles.title}>{t('safetyCenter.title', 'Safety center')}</Text>
               </View>
               <TouchableOpacity
@@ -170,18 +162,18 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
               <TouchableOpacity
                 testID="safety-center-sos"
                 style={[styles.actionRow, styles.emergencyRow]}
-                onPress={openSOSConfirmation}
+                onPress={callEmergency}
                 activeOpacity={0.78}
                 accessibilityRole="button"
-                accessibilityLabel={t('safetyCenter.sosTitle', 'Activate SOS 911')}
-                accessibilityHint={t('safetyCenter.sosHint', 'Opens an emergency confirmation')}
+                accessibilityLabel={t('safetyCenter.sosTitle', 'Call 911')}
+                accessibilityHint={t('safetyCenter.sosHint', 'Opens the phone dialer with 911 ready to call')}
               >
                 <View style={[styles.actionIcon, styles.emergencyIcon]}>
                   <AppIcon name="call" size={23} color={P.error} testID="safety-icon-call" />
                 </View>
                 <View style={styles.actionCopy}>
-                  <Text style={[styles.actionTitle, styles.emergencyTitle]}>{t('safetyCenter.sosTitle', 'Activate SOS 911')}</Text>
-                  <Text style={styles.actionDescription}>{t('safetyCenter.sosDescription', 'Share your location and alert the emergency team.')}</Text>
+                  <Text style={[styles.actionTitle, styles.emergencyTitle]}>{t('safetyCenter.sosTitle', 'Call 911')}</Text>
+                  <Text style={styles.actionDescription}>{t('safetyCenter.sosDescription', 'Open the dialer to call emergency services.')}</Text>
                 </View>
                 <AppIcon name="chevron-right" size={24} color={P.error} testID="safety-icon-sos-chevron" />
               </TouchableOpacity>
@@ -216,42 +208,6 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
         </View>
       </Modal>
 
-      <Modal visible={visible && confirmVisible} transparent animationType="fade" onRequestClose={closeSOSConfirmation}>
-        <View style={styles.confirmOverlay} testID="sos-confirm-overlay">
-          <Animated.View
-            testID="sos-confirm-card"
-            style={[styles.confirmCard, { transform: [{ scale: confirmScale }] }]}
-            accessibilityViewIsModal
-          >
-            <View style={styles.confirmIcon}>
-              <AppIcon name="health-and-safety" size={30} color={P.error} testID="safety-icon-confirm" />
-            </View>
-            <Text style={styles.confirmTitle}>{t('safetyCenter.confirmTitle', 'Activate emergency SOS?')}</Text>
-            <Text style={styles.confirmMessage}>{t('safetyCenter.confirmMessage', 'Your live location and emergency details will be sent to the GO DELUXE safety team.')}</Text>
-            <View style={styles.confirmActions}>
-              <TouchableOpacity
-                testID="sos-confirm-cancel"
-                style={styles.cancelButton}
-                onPress={closeSOSConfirmation}
-                activeOpacity={0.78}
-                accessibilityRole="button"
-              >
-                <Text style={styles.cancelText}>{t('safetyCenter.cancel', 'Cancel')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="sos-confirm-activate"
-                style={styles.activateButton}
-                onPress={() => dismissSheet(onConfirmSOS)}
-                activeOpacity={0.82}
-                accessibilityRole="button"
-              >
-                <AppIcon name="call" size={19} color="#FFFFFF" testID="safety-icon-activate" />
-                <Text style={styles.activateText}>{t('safetyCenter.activate', 'Activate SOS')}</Text>
-              </TouchableOpacity>
-            </View>
-          </Animated.View>
-        </View>
-      </Modal>
     </>
   );
 });
@@ -267,20 +223,12 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 24,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
     shadowRadius: 18,
     elevation: 24,
-  },
-  handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: P.outline,
-    alignSelf: 'center',
-    marginBottom: 18,
   },
   scroll: {
     flexShrink: 1,
@@ -290,30 +238,11 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
   },
   headerCopy: {
     flex: 1,
     paddingRight: 12,
-  },
-  eyebrowRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 5,
-  },
-  goldDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#D4AF37',
-    marginRight: 7,
-  },
-  eyebrow: {
-    color: P.textSecondary,
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: '800',
-    letterSpacing: 0.85,
   },
   title: {
     color: P.text,
@@ -414,82 +343,6 @@ const styles = StyleSheet.create({
   unreadBadgeText: {
     color: '#FFFFFF',
     fontSize: 9,
-    fontWeight: '800',
-  },
-  confirmOverlay: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 22,
-    backgroundColor: 'rgba(17, 17, 17, 0.7)',
-  },
-  confirmCard: {
-    width: '100%',
-    maxWidth: 420,
-    borderRadius: 24,
-    backgroundColor: P.surface,
-    padding: 22,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.22,
-    shadowRadius: 24,
-    elevation: 28,
-  },
-  confirmIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: P.errorContainer,
-    marginBottom: 18,
-  },
-  confirmTitle: {
-    color: P.text,
-    fontSize: 21,
-    lineHeight: 27,
-    fontWeight: '800',
-    letterSpacing: -0.35,
-  },
-  confirmMessage: {
-    color: P.textSecondary,
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 8,
-    marginBottom: 22,
-  },
-  confirmActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  cancelButton: {
-    minHeight: 50,
-    flex: 1,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: P.outline,
-    backgroundColor: P.surface,
-  },
-  cancelText: {
-    color: P.text,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  activateButton: {
-    minHeight: 50,
-    flex: 1.35,
-    borderRadius: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: P.error,
-  },
-  activateText: {
-    color: '#FFFFFF',
-    fontSize: 14,
     fontWeight: '800',
   },
 });

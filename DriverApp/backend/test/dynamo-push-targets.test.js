@@ -23,7 +23,7 @@ test('selects only available compatible cars with approved provider and active i
     ] };
   } };
   const cars = {
-    eligible: { id: 'car-eligible', userId: 'eligible', isActive: true, orderID: null, type: 'Select' },
+    eligible: { latitude: 21.5, longitude: -104.9, id: 'car-eligible', userId: 'eligible', isActive: true, orderID: null, type: 'Select' },
     busy: { id: 'car-busy', userId: 'busy', isActive: true, orderID: 'order-active', type: 'Go Select' },
     'wrong-tier': { id: 'car-wrong-tier', userId: 'wrong-tier', isActive: true, orderID: null, type: 'Go Deluxe' },
     blocked: { id: 'car-blocked', userId: 'blocked', isActive: true, orderID: null, type: 'Go Select' },
@@ -51,7 +51,7 @@ test('selects only available compatible cars with approved provider and active i
     region: 'us-east-1', tables: { runtime: 'driver-runtime' },
   }, repository, client, sdk)).listEligiblePushTargets('Go Select', 'CARD');
 
-  assert.deepEqual(targets, [{ driverSub: 'eligible', carId: 'car-eligible', fcmToken: 'internal-session-token' }]);
+  assert.deepEqual(targets, [{ latitude: 21.5, longitude: -104.9, driverSub: 'eligible', carId: 'car-eligible', fcmToken: 'internal-session-token' }]);
   assert.match(scanInput.FilterExpression, /#available = :true/);
   assert.equal(JSON.stringify(targets).includes('legacy-provider-token'), false);
 });

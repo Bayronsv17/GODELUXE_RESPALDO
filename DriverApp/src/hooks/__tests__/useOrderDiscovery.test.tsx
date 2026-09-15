@@ -62,6 +62,14 @@ describe('driver offer discovery', () => {
     jest.useRealTimers();
   });
 
+  it('filters far pickups and removes offers immediately when GPS moves away', async () => {
+    mockListOffers.mockResolvedValueOnce({ items: [order, { ...order, id: 'far', originLatitude: 22 }], nextToken: null });
+    await act(async () => { tree = renderer.create(<Harness />); });
+    expect(useOrderStore.getState().ordersQueue).toEqual([order]);
+    act(() => { tree!.update(<Harness location={{ latitude: 22, longitude: -104.9 }} />); });
+    expect(useOrderStore.getState().ordersQueue).toEqual([]);
+  });
+
   it('exposes server failures, clears stale offers, and recovers on the next poll', async () => {
     useOrderStore.getState().setOrdersQueue([order]);
     mockListOffers.mockRejectedValueOnce(new DriverApiError('Unexpected server error', { status: 500 }));

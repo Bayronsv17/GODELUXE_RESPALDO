@@ -81,7 +81,7 @@ export async function createDynamoPushTargetRepository(config, repository, injec
             && Boolean(fcmToken);
           if (!eligible || seenTokens.has(fcmToken)) continue;
           seenTokens.add(fcmToken);
-          targets.push({ driverSub: runtime.driverSub, carId: car.id, fcmToken });
+          targets.push({ driverSub: runtime.driverSub, carId: car.id, fcmToken, latitude: car.latitude, longitude: car.longitude });
         }
       }
       return targets;

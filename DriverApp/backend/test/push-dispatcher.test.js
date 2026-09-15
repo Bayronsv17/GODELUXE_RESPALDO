@@ -7,6 +7,7 @@ const orderRecord = (eventID = 'event-1') => ({
   eventID,
   eventName: 'INSERT',
   dynamodb: { NewImage: {
+    originLatitude: { N: '21.5' }, originLongitude: { N: '-104.9' },
     id: { S: 'order-1' }, status: { S: 'PENDING' }, type: { S: 'Go Select' }, paymentProvider: { S: 'CARD' },
     paymentStatus: { S: 'AUTHORIZED' }, paymentIntentId: { S: 'pi_test' },
     createdAt: { S: '2026-01-02T03:04:05.000Z' },
@@ -17,7 +18,7 @@ test('dispatches one compatible NEW_ORDER payload per unique session token', asy
   const sent = [];
   const dispatcher = createOrderPushDispatcher({
     targetRepository: { async listEligiblePushTargets() {
-      return [{ fcmToken: 'session-token-a' }, { fcmToken: 'session-token-a' }, { fcmToken: '' }];
+      return [{ latitude: 21.5, longitude: -104.9, fcmToken: 'session-token-a' }, { latitude: 21.5, longitude: -104.9, fcmToken: 'session-token-a' }, { latitude: 21.5, longitude: -104.9, fcmToken: '' }];
     } },
     fcm: { async send(message) { sent.push(message); return { messageId: 'message-1' }; } },
     ttlSeconds: 60,
@@ -40,7 +41,7 @@ test('dispatches one compatible NEW_ORDER payload per unique session token', asy
 
 test('reports a record failure without returning session tokens', async () => {
   const dispatcher = createOrderPushDispatcher({
-    targetRepository: { async listEligiblePushTargets() { return [{ fcmToken: 'secret-session-token' }]; } },
+    targetRepository: { async listEligiblePushTargets() { return [{ latitude: 21.5, longitude: -104.9, fcmToken: 'secret-session-token' }]; } },
     fcm: { async send() { throw Object.assign(new Error('delivery failed'), { code: 'FCM_SEND_FAILED' }); } },
     clock: () => Date.parse('2026-01-02T03:04:30.000Z'),
   });
@@ -96,4 +97,19 @@ test('dispatcher never sends a pre-cutover order', async () => {
   });
   assert.deepEqual(await dispatcher.dispatchRecord(orderRecord()), { ignored: true, sent: 0, failed: 0 });
   assert.equal(targetReads, 0);
+});
+
+test('does not notify distant drivers or drivers with missing GPS', async () => {
+  const sent = [];
+  const dispatcher = createOrderPushDispatcher({
+    targetRepository: { async listEligiblePushTargets() { return [
+      { latitude: 21.5, longitude: -104.9, fcmToken: 'near' },
+      { latitude: 22, longitude: -104.9, fcmToken: 'far' },
+      { fcmToken: 'missing' },
+    ]; } },
+    fcm: { async send(message) { sent.push(message.token); } },
+    clock: () => Date.parse('2026-01-02T03:04:30.000Z'),
+  });
+  await dispatcher.dispatchRecord(orderRecord());
+  assert.deepEqual(sent, ['near']);
 });

@@ -48,28 +48,21 @@ describe('HomeStateOnline', () => {
   const render = (props: Partial<React.ComponentProps<typeof HomeStateOnline>> = {}) => {
     ReactTestRenderer.act(() => {
       renderer = ReactTestRenderer.create(
-        <HomeStateOnline onDisconnect={jest.fn()} currentArea="Tepic" {...props} />,
+        <HomeStateOnline onDisconnect={jest.fn()} {...props} />,
       );
     });
     return renderer!;
   };
 
-  it('shows trustworthy online context, current area and shift metrics', () => {
+  it('shows online context and shift metrics without a location label', () => {
     const tree = render();
 
-    const area = tree.root.findByProps({ testID: 'online-current-area' });
-    expect(area.findAllByType(Text).some(node => node.props.children === 'Tepic')).toBe(true);
     const textValues = tree.root.findAllByType(Text).map(node => (
       Array.isArray(node.props.children) ? node.props.children.join('') : String(node.props.children)
     ));
     expect(textValues).toEqual(expect.arrayContaining(['$120.34', 'Total balance']));
-    expect(tree.root.findAllByProps({ testID: 'online-icon-place' }).length).toBeGreaterThan(0);
+    expect(tree.root.findAllByProps({ testID: 'online-icon-place' })).toHaveLength(0);
     expect(tree.root.findAllByProps({ testID: 'online-icon-power' }).length).toBeGreaterThan(0);
-  });
-
-  it('omits the location row when no area is available', () => {
-    const tree = render({ currentArea: '  ' });
-    expect(tree.root.findAllByProps({ testID: 'online-current-area' })).toHaveLength(0);
   });
 
   it('exposes expand and collapse as accessible actions', () => {
@@ -96,6 +89,12 @@ describe('HomeStateOnline', () => {
     expect(tree.root.findByProps({ testID: 'online-expanded-search' }).props.accessibilityElementsHidden).toBe(true);
     // 96 px header + 20 px system navigation + 16 px breathing room remain visible.
     expect(Animated.spring).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ toValue: 268 }));
+
+    ReactTestRenderer.act(() => {
+      collapsedHeader.props.onAccessibilityAction({ nativeEvent: { actionName: 'expand' } });
+    });
+    expect(tree.root.findByProps({ testID: 'online-sheet-header' }).props.accessibilityState).toEqual({ expanded: true });
+    expect(Animated.spring).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ toValue: 0 }));
   });
 
   it('calls end shift once and exposes its loading state', () => {
@@ -108,7 +107,7 @@ describe('HomeStateOnline', () => {
     expect(button.props.accessibilityState).toEqual({ disabled: false, busy: false });
 
     ReactTestRenderer.act(() => {
-      tree.update(<HomeStateOnline onDisconnect={onDisconnect} currentArea="Tepic" loading />);
+      tree.update(<HomeStateOnline onDisconnect={onDisconnect} loading />);
     });
     const loadingButton = tree.root.findByProps({ testID: 'end-shift-button' });
     expect(loadingButton.props.accessibilityState).toEqual({ disabled: true, busy: true });

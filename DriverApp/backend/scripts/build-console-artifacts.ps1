@@ -5,11 +5,15 @@ param(
   [string]$ArtifactBucket,
   [ValidatePattern('^s3://[a-z0-9][a-z0-9.-]+/[^\s]+$')]
   [string]$ExistingBackendCodeUri,
+  [string]$RatingBaseTemplate,
   [string]$OutputDirectory = 'dist'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($RatingBaseTemplate -and -not $ExistingBackendCodeUri) {
+  throw 'Rating-only packaging requires the existing code URI.'
+}
 
 $backendRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $distRoot = [IO.Path]::GetFullPath((Join-Path $backendRoot $OutputDirectory))
@@ -35,6 +39,10 @@ Copy-Item -LiteralPath (Join-Path $backendRoot 'package-lock.json') -Destination
 
 Push-Location $stagingRoot
 try {
+  if ($RatingBaseTemplate) {
+    & node --input-type=module -e "await import('./src/passenger-rating-handler.js')"
+    if ($LASTEXITCODE -ne 0) { throw 'Passenger rating handler could not be imported.' }
+  }
   & node --input-type=module -e "await import('./src/handler.js'); await import('./src/projectors/realtime.js'); await import('./src/projectors/location.js'); await import('./src/projectors/order-push.js'); await import('./src/projectors/passenger-cancellation.js'); await import('./src/projectors/financial.js'); await import('./src/projectors/financial-reconciliation.js'); await import('./src/projectors/weekly-payouts.js'); await import('./src/projectors/stripe-connect-webhook.js'); console.log('LAMBDA_IMPORTS_OK')"
   if ($LASTEXITCODE -ne 0) { throw 'Packaged Lambda modules could not be imported.' }
 } finally {
@@ -76,6 +84,21 @@ if ($ExistingBackendCodeUri) {
   if (-not $consoleTemplate.Contains($handlerLine)) { throw 'DriverApiFunction handler was not found.' }
   $consoleTemplate = $consoleTemplate.Replace($handlerLine, "$handlerLine`n      CodeUri: s3://$ArtifactBucket/$s3Key")
 }
+if ($RatingBaseTemplate) {
+  # Preserve the supplied deployed template, including routes and code of all
+  # existing functions. Add only the passenger rating resources.
+  $baseline = Get-Content -Raw -Encoding UTF8 -LiteralPath $RatingBaseTemplate
+  if (-not $baseline.Contains("CodeUri: $ExistingBackendCodeUri")) { throw 'Baseline code URI mismatch.' }
+  $parameterBlock = [regex]::Match($sourceTemplate, '(?ms)^  PassengerCognitoIssuer:.*?(?=^  AdminCognitoIssuer:)').Value
+  $authBlock = [regex]::Match($sourceTemplate, '(?ms)^          PassengerJwtAuthorizer:.*?(?=^          AdminJwtAuthorizer:)').Value
+  $functionBlock = [regex]::Match($sourceTemplate, '(?ms)^  PassengerDriverRatingFunction:.*?(?=^  DriverStripeConnectWebhookFunction:)').Value
+  if (-not $parameterBlock -or -not $authBlock -or -not $functionBlock) { throw 'Rating template sections missing.' }
+  if ($baseline.Contains('PassengerDriverRatingFunction:')) { throw 'Baseline already contains rating resources.' }
+  $functionBlock = $functionBlock.Replace('      Handler: src/passenger-rating-handler.handler', "      Handler: src/passenger-rating-handler.handler`n      CodeUri: s3://$ArtifactBucket/$s3Key")
+  $consoleTemplate = $baseline.Replace('  AdminCognitoIssuer:', ($parameterBlock + '  AdminCognitoIssuer:'))
+  $consoleTemplate = $consoleTemplate.Replace('          AdminJwtAuthorizer:', ($authBlock + '          AdminJwtAuthorizer:'))
+  $consoleTemplate = $consoleTemplate.Replace('  DriverStripeConnectWebhookFunction:', ($functionBlock + '  DriverStripeConnectWebhookFunction:'))
+}
 $templateName = "godeluxe-driver-backend-console-$shortHash.yaml"
 $templatePath = Join-Path $distRoot $templateName
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -109,7 +132,7 @@ $manifest = [ordered]@{
   artifactBucket = $ArtifactBucket
   artifactKey = $s3Key
   previousBackendCodeUri = $ExistingBackendCodeUri
-  updatedFunctions = $(if ($ExistingBackendCodeUri) { @('DriverApiFunction') } else { @('All shared-code functions') })
+  updatedFunctions = $(if ($RatingBaseTemplate) { @('PassengerDriverRatingFunction (new)') } elseif ($ExistingBackendCodeUri) { @('DriverApiFunction') } else { @('All shared-code functions') })
   zip = [ordered]@{
     file = $zipName
     sha256 = $zipHash

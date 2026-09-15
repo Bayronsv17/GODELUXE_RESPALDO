@@ -6,7 +6,7 @@ import {
   parseBankAccountBody,
   parseSessionBody, parseSOSBody, parseTransitionBody,
 } from './contracts.js';
-import { requireDriverIdentity } from './auth.js';
+import { requireDriverIdentity, requirePassengerIdentity } from './auth.js';
 import { AppError, toHttpError } from './errors.js';
 import { routeAdmin } from './admin/router.js';
 
@@ -24,6 +24,7 @@ const routePatterns = [
   /^\/drivers\/nearby$/,
   /^\/driver\/wallet\/redirect$/,
   /^\/driver\/wallet\/backup-redirect$/,
+  /^\/passenger\/trips\/[^/]+\/driver-rating$/,
   /^\/driver\/offers$/, /^\/driver\/offers\/[^/]+\/decline$/, /^\/driver\/trips\/active$/,
   /^\/driver\/trips\/[^/]+\/claim$/, /^\/driver\/trips\/[^/]+\/transition$/,
   /^\/driver\/trips\/[^/]+\/messages$/, /^\/driver\/trips\/[^/]+\/passenger-feedback$/,
@@ -49,7 +50,7 @@ const sessionCommand = (service, identity, event, parser, execute) => {
   return service.executeWithDriverSession(identity.sub, envelope, execute);
 };
 
-export function createRouter({ service, authConfig, adminService, adminConfig }) {
+export function createRouter({ service, authConfig, passengerAuthConfig, adminService, adminConfig }) {
   return async event => {
     const requestId = event?.requestContext?.requestId ?? 'unknown';
     try {
@@ -85,9 +86,15 @@ export function createRouter({ service, authConfig, adminService, adminConfig })
       if (method === 'GET' && path === '/drivers/nearby') {
         return json(200, await service.listNearbyDrivers(parseNearbyQuery(query)));
       }
+      let match;
+      if ((match = path.match(/^\/passenger\/trips\/([^/]+)\/driver-rating$/))) {
+        const passenger = requirePassengerIdentity(event, passengerAuthConfig);
+        const orderId = decodeId(match[1]);
+        if (method === 'GET') return json(200, await service.getPassengerDriverRating(passenger, orderId));
+        throw new AppError(405, 'METHOD_NOT_ALLOWED', 'HTTP method is not allowed for this route');
+      }
       const identity = requireDriverIdentity(event, authConfig);
       const bearerToken = authorizationHeader(event.headers);
-      let match;
       if (method === 'GET' && path === '/driver/offers') return json(200, await service.listOffers(identity.sub, parseOffersQuery(query)));
       if (method === 'GET' && path === '/driver/trips/active') return json(200, await service.getActiveTrip(identity.sub, parseActiveTripQuery(query).carId));
       if (method === 'GET' && path === '/driver/trips/history') return json(200, await service.getTripHistory(identity.sub, parseHistoryQuery(query)));

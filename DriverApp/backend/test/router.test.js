@@ -3,15 +3,22 @@ import test from 'node:test';
 import { createRouter } from '../src/router.js';
 
 const authConfig = { issuer: 'https://issuer', appClientIds: ['driver'] };
+const passengerAuthConfig = { issuer: 'https://passenger-issuer', appClientIds: ['passenger'], requiredGroup: 'Passenger' };
 const base = (method, rawPath, body, queryStringParameters) => ({
   rawPath, body: body === undefined ? undefined : JSON.stringify(body), queryStringParameters,
   requestContext: { requestId: 'req-1', http: { method }, authorizer: { jwt: { claims: { sub: 'sub-1', iss: 'https://issuer', client_id: 'driver', token_use: 'access' } } } },
 });
 const command = body => ({ sessionId: 'device-a', sessionToken: 'secret-a', command: body });
+const passengerBase = (method, rawPath, body) => ({
+  rawPath, body: body === undefined ? undefined : JSON.stringify(body),
+  requestContext: { requestId: 'req-passenger', http: { method }, authorizer: { jwt: { claims: {
+    sub: 'passenger-sub', iss: 'https://passenger-issuer', client_id: 'passenger', token_use: 'access', 'cognito:groups': ['Passenger'],
+  } } } },
+});
 const service = new Proxy({}, { get: (_, property) => property === 'executeWithDriverSession'
   ? async (_sub, envelope, execute) => execute(envelope.command)
   : async (...args) => ({ operation: String(property), args }) });
-const router = createRouter({ service, authConfig });
+const router = createRouter({ service, authConfig, passengerAuthConfig });
 
 test('dispatches strict driver routes with the authenticated sub', async () => {
   const response = await router(base('POST', '/driver/trips/order-1/claim', command({ carId: 'car-1', idempotencyKey: 'key-1' })));
@@ -32,6 +39,23 @@ test('serves nearby drivers publicly without requiring JWT claims', async () => 
   assert.equal(response.statusCode, 200);
   assert.equal(payload.operation, 'listNearbyDrivers');
   assert.deepEqual(payload.args, [{ latitude: 21.5, longitude: -104.9, radiusKm: 8, limit: 25 }]);
+});
+
+test('serves the passenger driver-rating GET only with the passenger JWT and without a driver session envelope', async () => {
+  const read = await router(passengerBase('GET', '/passenger/trips/order-1/driver-rating'));
+  const readPayload = JSON.parse(read.body);
+  assert.equal(read.statusCode, 200);
+  assert.equal(readPayload.operation, 'getPassengerDriverRating');
+  assert.equal(readPayload.args[0].sub, 'passenger-sub');
+  assert.equal(readPayload.args[1], 'order-1');
+
+  const wrongClient = base('GET', '/passenger/trips/order-1/driver-rating');
+  const rejected = await router(wrongClient);
+  assert.equal(rejected.statusCode, 401);
+  assert.equal(JSON.parse(rejected.body).error.code, 'AUTH_ISSUER_MISMATCH');
+
+  const wrongMethod = await router(passengerBase('POST', '/passenger/trips/order-1/driver-rating'));
+  assert.equal(wrongMethod.statusCode, 405);
 });
 
 test('returns from hosted Stripe onboarding through an exact app deep link', async () => {

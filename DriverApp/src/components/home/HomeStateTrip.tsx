@@ -1,5 +1,24 @@
-﻿import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, useWindowDimensions } from 'react-native';
+﻿import React, { useState, useMemo, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  Pressable,
+  ActivityIndicator,
+  ScrollView,
+  useWindowDimensions,
+} from 'react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withTiming,
+  cancelAnimation,
+  Easing,
+  runOnJS,
+  ReduceMotion,
+} from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '../../theme/typography';
 import { C } from '../../theme/colors';
@@ -29,391 +48,570 @@ interface Props {
   onCenterMap: () => void;
   status: string;
   onOpenSupportChat?: () => void;
-  onTriggerSOS?: () => void;
 }
 
-export const HomeStateTrip: React.FC<Props> = React.memo(({
-  order,
-  instructionTitle,
-  remainingDistance,
-  nextManeuverDistance,
-  isRouteUpdating = false,
-  instructionIcon,
-  onComplete,
-  onArrived,
-  onStart,
-  onContact,
-  onCancel,
-  onNavigate,
-  onOpenMenu,
-  onCenterMap,
-  status,
-  onOpenSupportChat,
-  onTriggerSOS,
-}) => {
-  const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
-  const { width, fontScale } = useWindowDimensions();
-  const [showSafetyModal, setShowSafetyModal] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [bottomCardHeight, setBottomCardHeight] = useState(0);
-  const isNarrowScreen = width < 360;
-  const shouldStackNavigationMeta = width < 440 || fontScale > 1.1;
+export const HomeStateTrip: React.FC<Props> = React.memo(
+  ({
+    order,
+    instructionTitle,
+    remainingDistance,
+    nextManeuverDistance,
+    isRouteUpdating = false,
+    instructionIcon,
+    onComplete,
+    onArrived,
+    onStart,
+    onContact,
+    onCancel,
+    onNavigate,
+    onCenterMap,
+    status,
+    onOpenSupportChat,
+  }) => {
+    const { t } = useTranslation();
+    const insets = useSafeAreaInsets();
+    const { width, height, fontScale } = useWindowDimensions();
+    const [showSafetyModal, setShowSafetyModal] = useState(false);
+    const [isProcessing, setIsProcessing] = useState(false);
+    const [detailsExpanded, setDetailsExpanded] = useState(true);
+    const detailsHeight = useSharedValue(0);
+    const measuredDetails = useSharedValue(0);
+    const dragStart = useSharedValue(0);
+    const expanded = useSharedValue(true);
+    const dragging = useSharedValue(false);
+    const detailsStyle = useAnimatedStyle(() => ({
+      height: detailsHeight.value,
+      overflow: 'hidden',
+    }));
+    const snapDetails = useCallback(
+      (open: boolean) => {
+        expanded.value = open;
+        setDetailsExpanded(open);
+        detailsHeight.value = withTiming(open ? measuredDetails.value : 0, {
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          reduceMotion: ReduceMotion.System,
+        });
+      },
+      [detailsHeight, measuredDetails, expanded],
+    );
+    const detailsGesture = useMemo(() => {
+      const pan = Gesture.Pan().withTestId('trip-panel-pan')
+        .minDistance(4)
+        .onStart(() => {
+          cancelAnimation(detailsHeight);
+          dragging.value = true;
+          dragStart.value = detailsHeight.value;
+        })
+        .onUpdate(event => {
+          detailsHeight.value = Math.max(
+            0,
+            Math.min(
+              measuredDetails.value,
+              dragStart.value - event.translationY,
+            ),
+          );
+        })
+        .onEnd(event => {
+          const open =
+            Math.abs(event.velocityY) > 300
+              ? event.velocityY < 0
+              : detailsHeight.value > measuredDetails.value / 2;
+          expanded.value = open;
+          detailsHeight.value = withTiming(open ? measuredDetails.value : 0, {
+            duration: 180,
+            easing: Easing.out(Easing.cubic),
+            reduceMotion: ReduceMotion.System,
+          });
+          runOnJS(setDetailsExpanded)(open);
+        })
+        .onFinalize(() => {
+          dragging.value = false;
+          detailsHeight.value = withTiming(
+            expanded.value ? measuredDetails.value : 0,
+            {
+              duration: 180,
+              easing: Easing.out(Easing.cubic),
+              reduceMotion: ReduceMotion.System,
+            },
+          );
+        });
+      const tap = Gesture.Tap().onEnd((_, success) => {
+        if (success) runOnJS(snapDetails)(!expanded.value);
+      });
+      return Gesture.Race(pan, tap);
+    }, [
+      detailsHeight,
+      measuredDetails,
+      dragStart,
+      expanded,
+      dragging,
+      snapDetails,
+    ]);
+    const isNarrowScreen = width < 360 || fontScale > 1.3;
+    const shouldStackNavigationMeta =
+      width < 360 || fontScale > 1.1 || status === 'ARRIVED';
 
-  const handleAction = async (actionFn: () => Promise<void> | void) => {
-    if (isProcessing) return;
-    setIsProcessing(true);
-    try {
-      await actionFn();
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+    const handleAction = async (actionFn: () => Promise<void> | void) => {
+      if (isProcessing) return;
+      setIsProcessing(true);
+      try {
+        await actionFn();
+      } finally {
+        setIsProcessing(false);
+      }
+    };
 
-  const unreadCount = useChatStore(state => state.unreadByOrder[order.id] ?? 0);
-  const markRead = useChatStore(state => state.markRead);
-  const authUser = useAuthStore(state => state.authUser);
-  const supportChannelId = authUser?.userId ? `support-${authUser.userId}` : '';
-  const unreadSupportCount = useChatStore(state => supportChannelId ? (state.unreadByOrder[supportChannelId] ?? 0) : 0);
-  const isPickupPhase = status === 'PICKING_UP_CLIENT' || status === 'ACCEPTED';
-  const canCancelTrip = status !== 'STARTED';
-  const floatingBaseBottom = (bottomCardHeight || (canCancelTrip ? 390 : 330)) + 24;
-  const phaseLabel = isPickupPhase ? t('trip.pickupPassenger', 'Pick up passenger') : status === 'ARRIVED' ? t('trip.passengerBoarding', 'Passenger boarding') : t('trip.onTrip', 'On trip');
-  const destinationLabel = isPickupPhase
-    ? (order.originAddress || t('trip.pickupPoint', 'Pickup point'))
-    : (order.destAddress || t('trip.destination', 'Destination'));
-  const nextActionLabel = isPickupPhase
-    ? t('trip.goToPickup', 'Head to the pickup point')
-    : status === 'ARRIVED'
+    const unreadCount = useChatStore(
+      state => state.unreadByOrder[order.id] ?? 0,
+    );
+    const markRead = useChatStore(state => state.markRead);
+    const authUser = useAuthStore(state => state.authUser);
+    const supportChannelId = authUser?.userId
+      ? `support-${authUser.userId}`
+      : '';
+    const unreadSupportCount = useChatStore(state =>
+      supportChannelId ? state.unreadByOrder[supportChannelId] ?? 0 : 0,
+    );
+    const isPickupPhase =
+      status === 'PICKING_UP_CLIENT' || status === 'ACCEPTED';
+    const canCancelTrip = status !== 'STARTED';
+    const phaseLabel = isPickupPhase
+      ? t('trip.pickupPassenger', 'Pick up passenger')
+      : status === 'ARRIVED'
+      ? t('trip.passengerBoarding', 'Passenger boarding')
+      : t('trip.onTrip', 'On trip');
+    const nextActionLabel = isPickupPhase
+      ? t('trip.goToPickup', 'Head to the pickup point')
+      : status === 'ARRIVED'
       ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
       : t('trip.takeToDestination', 'Take the passenger to destination');
-  const navigationTitle = status === 'ARRIVED'
-    ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
-    : isRouteUpdating
-      ? t('trip.routeUpdating', 'Route updating...')
-      : instructionTitle || nextActionLabel;
-  const nextManeuverLabel = status !== 'ARRIVED' && nextManeuverDistance
-    ? `${t('trip.nextManeuver', 'Next maneuver')}: ${nextManeuverDistance}`
-    : null;
+    const navigationTitle =
+      status === 'ARRIVED'
+        ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
+        : isRouteUpdating
+        ? t('trip.routeUpdating', 'Route updating...')
+        : instructionTitle || nextActionLabel;
+    const nextManeuverLabel =
+      status !== 'ARRIVED' && nextManeuverDistance
+        ? `${t('trip.nextManeuver', 'Next maneuver')}: ${nextManeuverDistance}`
+        : null;
 
-  const handleContact = () => {
-    markRead(order.id); // limpiar badge al abrir el chat
-    onContact();
-  };
+    const handleContact = () => {
+      markRead(order.id); // limpiar badge al abrir el chat
+      onContact();
+    };
 
-  const renderMainButton = () => {
-    switch (status) {
-      case 'PICKING_UP_CLIENT':
-      case 'ACCEPTED':
-        return (
-          <TouchableOpacity
-            style={[styles.mainButton, styles.arrivedButton, isNarrowScreen && styles.fullWidthActionButton, isProcessing && styles.mainButtonDisabled]}
-            onPress={() => handleAction(onArrived)}
-            disabled={isProcessing}
-            accessibilityRole="button"
-            accessibilityLabel={t('trip.markArrived', 'Mark arrival')}
-          >
-            {isProcessing ? (
-              <ActivityIndicator color="white" />
-            ) : (
-              <Text
-                style={[T.h3, styles.buttonText]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-              >
-                {t('trip.arrived', 'I ARRIVED')}
-              </Text>
-            )}
-          </TouchableOpacity>
-        );
-      case 'ARRIVED':
-        return (
-          <TouchableOpacity
-            style={[styles.mainButton, styles.startButton, isNarrowScreen && styles.fullWidthActionButton, isProcessing && styles.mainButtonDisabled]}
-            onPress={() => handleAction(onStart)}
-            disabled={isProcessing}
-            accessibilityRole="button"
-            accessibilityLabel={t('trip.startTripLabel', 'Start trip')}
-          >
-            {isProcessing ? (
-              <ActivityIndicator color="white" />
-            ) : (
-              <Text
-                style={[T.h3, styles.buttonText]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-              >
-                {t('trip.startTrip', 'START TRIP')}
-              </Text>
-            )}
-          </TouchableOpacity>
-        );
-      case 'STARTED':
-      default:
-        return (
-          <TouchableOpacity
-            style={[styles.mainButton, styles.completeButton, isNarrowScreen && styles.fullWidthActionButton, isProcessing && styles.mainButtonDisabled]}
-            onPress={() => handleAction(onComplete)}
-            disabled={isProcessing}
-            accessibilityRole="button"
-            accessibilityLabel={t('trip.finishTripLabel', 'Finish trip')}
-          >
-            {isProcessing ? (
-              <ActivityIndicator color="white" />
-            ) : (
-              <Text
-                style={[T.h3, styles.buttonText]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-              >
-                {t('trip.finish', 'FINISH')}
-              </Text>
-            )}
-          </TouchableOpacity>
-        );
-    }
-  };
+    const mainAction = isPickupPhase
+      ? {
+          onPress: onArrived,
+          icon: 'location-outline',
+          label: t('trip.arrived', 'I ARRIVED'),
+          accessibilityLabel: t('trip.markArrived', 'Mark arrival'),
+        }
+      : status === 'ARRIVED'
+      ? {
+          onPress: onStart,
+          icon: 'arrow-forward-outline',
+          label: t('trip.startTrip', 'START TRIP'),
+          accessibilityLabel: t('trip.startTripLabel', 'Start trip'),
+        }
+      : {
+          onPress: onComplete,
+          icon: 'flag-outline',
+          label: t('trip.finish', 'FINISH'),
+          accessibilityLabel: t('trip.finishTripLabel', 'Finish trip'),
+        };
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.navCard, shouldStackNavigationMeta && styles.navCardCompact, { top: insets.top + 12 }]}>
-        <TouchableOpacity
-          style={styles.menuButton}
-          onPress={onOpenMenu}
-          accessibilityRole="button"
-          accessibilityLabel={t('trip.openMenu', 'Open menu')}
-        >
-          <Text style={styles.menuIcon}>☰</Text>
-        </TouchableOpacity>
+    const renderMainButton = () => (
+      <Pressable
+        style={({ pressed }) => [
+          styles.mainButton,
+          isNarrowScreen && styles.fullWidthActionButton,
+          pressed && styles.mainButtonPressed,
+          isProcessing && styles.mainButtonDisabled,
+        ]}
+        onPress={() => handleAction(mainAction.onPress)}
+        disabled={isProcessing}
+        accessibilityRole="button"
+        accessibilityLabel={mainAction.accessibilityLabel}
+        accessibilityState={{ disabled: isProcessing, busy: isProcessing }}
+      >
+        {isProcessing ? (
+          <ActivityIndicator color="#17191C" />
+        ) : (
+          <Icon
+            name={mainAction.icon}
+            size={22}
+            color="#17191C"
+            accessible={false}
+          />
+        )}
+        <Text style={styles.buttonText} numberOfLines={2}>
+          {mainAction.label}
+        </Text>
+      </Pressable>
+    );
 
+    return (
+      <View style={styles.container}>
         <View
           style={[
-            styles.iconContainer,
-            shouldStackNavigationMeta && styles.iconContainerCompact,
-            !isPickupPhase && styles.iconContainerTrip,
+            styles.navCard,
+            shouldStackNavigationMeta && styles.navCardCompact,
+            { top: insets.top + 4 },
           ]}
-          accessible={false}
         >
-          <Icon name={instructionIcon} size={30} color="white" accessible={false} />
-        </View>
-
-        <View style={styles.navTextContainer} accessible={false}>
-          <View
-            testID="trip-navigation-meta"
-            style={[styles.navMetaRow, shouldStackNavigationMeta && styles.navMetaRowStacked]}
-          >
-            <Text
-              style={styles.phasePill}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              accessible={false}
-            >
-              {phaseLabel}
-            </Text>
-            <Text
-              testID="trip-navigation-distance"
-              style={styles.navDistance}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              accessible={false}
-            >
-              {remainingDistance}
-            </Text>
-          </View>
-          <Text style={styles.navTitle} numberOfLines={1} accessible={false}>{navigationTitle}</Text>
-          {nextManeuverLabel && (
-            <Text style={styles.navManeuver} numberOfLines={1} accessible={false}>{nextManeuverLabel}</Text>
-          )}
-          <Text style={styles.navDestination} numberOfLines={1} accessible={false}>{destinationLabel}</Text>
-        </View>
-      </View>
-
-      {/* BOTÓN RECENTRAR GPS ("Mi ubicación" - Solo ícono en viaje) */}
-      <TouchableOpacity
-        style={[styles.floatingCircleBtnGPS, { bottom: floatingBaseBottom + 58 }]}
-        onPress={onCenterMap}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={t('trip.myLocation', 'My location')}
-      >
-        <Icon name="navigate" size={20} color="#111111" style={{ transform: [{ rotate: '45deg' }] }} />
-      </TouchableOpacity>
-
-      {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
-      <TouchableOpacity
-        style={[styles.floatingCircleBtn, { bottom: floatingBaseBottom }]}
-        onPress={() => setShowSafetyModal(true)}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={t('safetyCenter.title', 'Safety center')}
-      >
-        <AppIcon name="health-and-safety" size={22} color="#111111" testID="trip-safety-icon" />
-        {unreadSupportCount > 0 && (
-          <View style={styles.badgeContainer}>
-            <Text style={styles.supportBadgeText}>{unreadSupportCount}</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-
-      <SafetyCenterSheet
-        visible={showSafetyModal}
-        onClose={() => setShowSafetyModal(false)}
-        onConfirmSOS={onTriggerSOS}
-        onOpenSupport={onOpenSupportChat}
-        unreadSupportCount={unreadSupportCount}
-      />
-
-      {/* Trip Info Card (Bottom) */}
-      <View
-        style={[styles.bottomCard, { paddingBottom: insets.bottom + 20 }]}
-        onLayout={(event) => setBottomCardHeight(event.nativeEvent.layout.height)}
-      >
-        <View style={styles.riderRow}>
-          <View style={styles.riderInfo}>
-            <View style={styles.avatar}>
-              <Icon name="person" size={20} color={C.textSecond} />
+          <View style={styles.navigationBody}>
+            <View style={styles.iconContainer}>
+              <Icon
+                name={status === 'ARRIVED' ? 'person-outline' : instructionIcon}
+                size={28}
+                color="#F5C542"
+              />
             </View>
-            <View style={styles.riderTextWrap}>
-              <Text style={[T.label, styles.riderLabel]}>{t('trip.passenger', 'Passenger')}</Text>
-              <Text
-                style={[T.h3, styles.riderName]}
-                numberOfLines={1}
-                ellipsizeMode="tail"
+            <View style={styles.navTextContainer} accessible={false}>
+              <View
+                testID="trip-navigation-meta"
+                style={[
+                  styles.navMetaRow,
+                  shouldStackNavigationMeta && styles.navMetaRowStacked,
+                ]}
               >
-                {order.passengerUsername || t('trip.userFallback', 'User')}
+                <Text
+                  style={styles.phasePill}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  accessible={false}
+                >
+                  {phaseLabel}
+                </Text>
+                <Text
+                  testID="trip-navigation-distance"
+                  style={styles.navDistance}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  accessible={false}
+                >
+                  {remainingDistance}
+                </Text>
+              </View>
+              <Text
+                style={styles.navTitle}
+                numberOfLines={2}
+                accessible={false}
+              >
+                {navigationTitle}
               </Text>
+              {nextManeuverLabel && (
+                <Text
+                  style={styles.navManeuver}
+                  numberOfLines={1}
+                  accessible={false}
+                >
+                  {nextManeuverLabel}
+                </Text>
+              )}
             </View>
           </View>
-          <View style={styles.contactButtonWrap}>
-            <TouchableOpacity
-              style={styles.contactButton}
-              onPress={handleContact}
-              accessibilityRole="button"
-              accessibilityLabel={t('trip.contactPassenger', 'Contact passenger')}
-              accessibilityHint={t('trip.contactPassengerHint', 'Open chat with the passenger')}
-            >
-              <Icon name="chatbubble-ellipses" size={24} color={C.gold} accessible={false} />
-            </TouchableOpacity>
-            {unreadCount > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  {unreadCount > 9 ? '9+' : unreadCount}
+        </View>
+
+        {/* BOTÓN RECENTRAR GPS ("Mi ubicación" - Solo ícono en viaje) */}
+        <SafetyCenterSheet
+          visible={showSafetyModal}
+          onClose={() => setShowSafetyModal(false)}
+          onOpenSupport={onOpenSupportChat}
+          unreadSupportCount={unreadSupportCount}
+        />
+
+        <Animated.View
+          testID="trip-panel-group"
+          pointerEvents="box-none"
+          style={styles.panelGroup}
+        >
+          <TouchableOpacity
+            style={[styles.floatingCircleBtnGPS, { top: -116 }]}
+            onPress={onCenterMap}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={t('trip.myLocation', 'My location')}
+          >
+            <Icon
+              name="navigate"
+              size={20}
+              color="#111111"
+              style={{ transform: [{ rotate: '45deg' }] }}
+            />
+          </TouchableOpacity>
+
+          {/* BOTÓN ESCUDO DE SEGURIDAD (Solo ícono) */}
+          <TouchableOpacity
+            style={[styles.floatingCircleBtn, { top: -58 }]}
+            onPress={() => setShowSafetyModal(true)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={t('safetyCenter.title', 'Safety center')}
+          >
+            <AppIcon
+              name="health-and-safety"
+              size={22}
+              color="#111111"
+              testID="trip-safety-icon"
+            />
+            {unreadSupportCount > 0 && (
+              <View style={styles.badgeContainer}>
+                <Text style={styles.supportBadgeText}>
+                  {unreadSupportCount}
                 </Text>
               </View>
             )}
-          </View>
-        </View>
+          </TouchableOpacity>
 
-        <View style={styles.tripPlanCard}>
-          <View style={styles.tripPlanRow}>
-            <View style={[styles.tripDot, styles.pickupDot]} />
-            <View style={styles.tripPlanTextWrap}>
-              <Text style={styles.tripPlanLabel}>{t('trip.pickup', 'Pickup')}</Text>
-              <Text style={styles.tripPlanText} numberOfLines={1}>{order.originAddress || t('trip.pickupPoint', 'Pickup point')}</Text>
-            </View>
-          </View>
-          <View style={styles.tripConnector} />
-          <View style={styles.tripPlanRow}>
-            <View style={[styles.tripDot, styles.destinationDot]} />
-            <View style={styles.tripPlanTextWrap}>
-              <Text style={styles.tripPlanLabel}>{t('trip.destination', 'Destination')}</Text>
-              <Text style={styles.tripPlanText} numberOfLines={1}>{order.destAddress || t('trip.destination', 'Destination')}</Text>
-            </View>
-          </View>
-        </View>
-
-        <View
-          testID="trip-actions"
-          style={[styles.actions, isNarrowScreen && styles.actionsNarrow]}
-        >
-          <TouchableOpacity
-            style={[styles.navActionButton, isNarrowScreen && styles.fullWidthActionButton]}
-            onPress={onNavigate}
-            accessibilityRole="button"
-            accessibilityLabel={t('trip.navigateLabel', 'Navigate')}
-            accessibilityHint={t('trip.navigateHint', 'Open Google Maps navigation to the destination')}
-          >
-            <Icon name="navigate-circle-outline" size={24} color="white" accessible={false} />
-            <Text
-              style={styles.navActionText}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              accessible={false}
+          {/* Trip Info Card (Bottom) */}
+          <View style={[styles.bottomCard, { maxHeight: height * 0.53 }]}>
+            <GestureDetector gesture={detailsGesture}>
+              <View
+                collapsable={false}
+                testID="trip-details-toggle"
+                style={styles.detailsToggle}
+                onAccessibilityTap={() => snapDetails(!expanded.value)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  detailsExpanded
+                    ? t('trip.collapseDetails', 'Ocultar detalles')
+                    : t('trip.expandDetails', 'Ver detalles del viaje')
+                }
+                accessibilityState={{ expanded: detailsExpanded }}
+              >
+                <View style={styles.dragHandle} />
+              </View>
+            </GestureDetector>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.cardContent,
+                { paddingBottom: insets.bottom },
+              ]}
             >
-              {t('trip.navigate', 'NAVIGATE')}
-            </Text>
-          </TouchableOpacity>
+              <View style={styles.riderRow}>
+                <View style={styles.riderInfo}>
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarInitial}>
+                      {(
+                        order.passengerUsername ||
+                        t('trip.userFallback', 'User')
+                      )
+                        .trim()
+                        .charAt(0)
+                        .toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={styles.riderTextWrap}>
+                    <Text style={[T.label, styles.riderLabel]}>
+                      {t('trip.passenger', 'Passenger')}
+                    </Text>
+                    <Text
+                      style={[T.h3, styles.riderName]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      {order.passengerUsername ||
+                        t('trip.userFallback', 'User')}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.contactButtonWrap}>
+                  <TouchableOpacity
+                    activeOpacity={0.65}
+                    style={styles.contactButton}
+                    onPress={handleContact}
+                    accessibilityRole="button"
+                    accessibilityLabel={t(
+                      'trip.contactPassenger',
+                      'Contact passenger',
+                    )}
+                    accessibilityHint={t(
+                      'trip.contactPassengerHint',
+                      'Open chat with the passenger',
+                    )}
+                  >
+                    <Icon
+                      name="chatbubble-ellipses"
+                      size={24}
+                      color={C.gold}
+                      accessible={false}
+                    />
+                  </TouchableOpacity>
+                  {unreadCount > 0 && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>
+                        {unreadCount > 9 ? '9+' : unreadCount}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
 
-          {renderMainButton()}
-        </View>
+              <Animated.View
+                testID="trip-details-viewport"
+                style={detailsStyle}
+                pointerEvents={detailsExpanded ? 'auto' : 'none'}
+                accessibilityElementsHidden={!detailsExpanded}
+                importantForAccessibility={
+                  detailsExpanded ? 'auto' : 'no-hide-descendants'
+                }
+              >
+                <View
+                  style={{ position: 'absolute', left: 0, right: 0 }}
+                  onLayout={event => {
+                    const nextHeight = event.nativeEvent.layout.height;
+                    if (Math.abs(nextHeight - measuredDetails.value) < 1)
+                      return;
+                    measuredDetails.value = nextHeight;
+                    if (expanded.value && !dragging.value)
+                      detailsHeight.value = nextHeight;
+                  }}
+                >
+                  <View testID="trip-details" style={styles.tripPlanCard}>
+                    <View style={styles.tripPlanRow}>
+                      <View style={[styles.tripDot, styles.pickupDot]} />
+                      <View style={styles.tripPlanTextWrap}>
+                        <Text style={styles.tripPlanLabel}>
+                          {t('trip.pickup', 'Pickup')}
+                        </Text>
+                        <Text style={styles.tripPlanText} numberOfLines={2}>
+                          {order.originAddress ||
+                            t('trip.pickupPoint', 'Pickup point')}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.tripConnector} />
+                    <View style={styles.tripPlanRow}>
+                      <View style={[styles.tripDot, styles.destinationDot]} />
+                      <View style={styles.tripPlanTextWrap}>
+                        <Text style={styles.tripPlanLabel}>
+                          {t('trip.destination', 'Destination')}
+                        </Text>
+                        <Text style={styles.tripPlanText} numberOfLines={2}>
+                          {order.destAddress ||
+                            t('trip.destination', 'Destination')}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </Animated.View>
 
-        {canCancelTrip && (
-          <TouchableOpacity
-            style={styles.cancelTripButton}
-            onPress={onCancel}
-            accessibilityRole="button"
-            accessibilityLabel={t('trip.cancelTrip', 'Cancel trip')}
-          >
-            <Icon name="close-circle-outline" size={18} color="#DC2626" />
-            <Text style={styles.cancelTripText}>{t('trip.cancelTrip', 'Cancel trip')}</Text>
-          </TouchableOpacity>
-        )}
+              <View
+                testID="trip-actions"
+                style={[styles.actions, isNarrowScreen && styles.actionsNarrow]}
+              >
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.navActionButton,
+                    isNarrowScreen && styles.fullWidthActionButton,
+                    pressed && styles.secondaryButtonPressed,
+                  ]}
+                  onPress={onNavigate}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('trip.navigateLabel', 'Navigate')}
+                  accessibilityHint={t(
+                    'trip.navigateHint',
+                    'Choose a GPS app to open the destination',
+                  )}
+                >
+                  <Icon
+                    name="navigate-outline"
+                    size={21}
+                    color="#17191C"
+                    accessible={false}
+                  />
+                  <Text
+                    style={styles.navActionText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                    accessible={false}
+                  >
+                    {t('trip.navigate', 'NAVIGATE')}
+                  </Text>
+                </Pressable>
+
+                {renderMainButton()}
+              </View>
+
+              {canCancelTrip && (
+                <TouchableOpacity
+                  activeOpacity={0.6}
+                  style={[
+                    styles.cancelTripButton,
+                    isProcessing && styles.mainButtonDisabled,
+                  ]}
+                  disabled={isProcessing}
+                  accessibilityState={{ disabled: isProcessing }}
+                  onPress={onCancel}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('trip.cancelTrip', 'Cancel trip')}
+                >
+                  <Icon name="close-circle-outline" size={18} color="#DC2626" />
+                  <Text style={styles.cancelTripText}>
+                    {t('trip.cancelTrip', 'Cancel trip')}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </ScrollView>
+          </View>
+        </Animated.View>
       </View>
-    </View>
-  );
-});
+    );
+  },
+);
 
 const styles = StyleSheet.create({
+  navigationBody: { flexDirection: 'row', alignItems: 'center' },
+  cardContent: { paddingHorizontal: 16, paddingTop: 0 },
+  detailsToggle: {
+    minHeight: 32,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  dragHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D4D5D1',
+  },
+  avatarInitial: { color: '#F5C542', fontSize: 22, fontWeight: '800' },
   container: {
     flex: 1,
   },
   navCard: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#1C1C1E',
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomLeftRadius: 20,
-    borderBottomRightRadius: 20,
+    left: 12,
+    right: 12,
+    backgroundColor: '#17191C',
+    borderRadius: 22,
+    padding: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    shadowOpacity: 0.24,
+    shadowRadius: 10,
     elevation: 10,
     zIndex: 100,
   },
   navCardCompact: {
     paddingHorizontal: 14,
   },
-  menuButton: {
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 4,
-    marginLeft: -4,
-  },
-  menuIcon: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    fontWeight: '300',
-  },
   iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: '#34C759', // Green for action/go
+    width: 44,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#292B2D',
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 10,
@@ -442,13 +640,10 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   phasePill: {
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    color: '#FFFFFF',
-    fontSize: 11,
+    color: '#F5C542',
+    fontSize: 10,
     fontWeight: '800',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    letterSpacing: 1,
     textTransform: 'uppercase',
     maxWidth: '100%',
   },
@@ -456,18 +651,20 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 20,
     fontWeight: '900',
+    letterSpacing: -0.7,
     maxWidth: '100%',
   },
   navTitle: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '700',
   },
   navManeuver: {
-    color: '#E4E4E7',
+    color: '#BFC1C5',
     fontSize: 12,
-    fontWeight: '700',
-    marginTop: 2,
+    fontWeight: '500',
+    marginTop: 5,
   },
   navDestination: {
     color: '#A1A1AA',
@@ -475,26 +672,21 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 2,
   },
+  panelGroup: { position: 'absolute', bottom: 0, left: 0, right: 0 },
   bottomCard: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'white',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: L.spacing.lg,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    overflow: 'hidden',
+    borderTopWidth: 3,
+    borderColor: '#F5C542',
     elevation: 10,
   },
   riderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: L.spacing.md,
+    marginBottom: 8,
   },
   riderInfo: {
     flexDirection: 'row',
@@ -504,21 +696,24 @@ const styles = StyleSheet.create({
     marginRight: L.spacing.md,
   },
   avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: C.bgSecondary,
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: '#17191C',
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: L.spacing.md,
+    marginRight: 12,
   },
   riderLabel: {
-    color: C.textSecond,
+    color: '#696C72',
     textTransform: 'uppercase',
     fontSize: 10,
+    letterSpacing: 1.2,
   },
   riderName: {
-    color: C.textPrimary,
+    color: '#17191C',
+    fontSize: 20,
+    letterSpacing: -0.4,
   },
   riderTextWrap: {
     flex: 1,
@@ -529,10 +724,12 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   contactButton: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: C.goldMuted,
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: '#F5F4F0',
+    borderWidth: 1,
+    borderColor: '#E7E5DE',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -566,12 +763,10 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
   },
   tripPlanCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    padding: 12,
-    marginBottom: 14,
+    backgroundColor: '#F7F7F4',
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 16,
   },
   tripPlanRow: {
     flexDirection: 'row',
@@ -584,15 +779,18 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   pickupDot: {
-    backgroundColor: '#22C55E',
+    backgroundColor: '#F5C542',
+    borderWidth: 2,
+    borderColor: '#8A6914',
   },
   destinationDot: {
-    backgroundColor: '#111827',
+    backgroundColor: '#17191C',
+    borderRadius: 2,
   },
   tripConnector: {
-    width: 1.5,
-    height: 14,
-    backgroundColor: '#CBD5E1',
+    width: 1,
+    height: 10,
+    backgroundColor: '#C9CBC7',
     marginLeft: 4,
     marginVertical: 3,
   },
@@ -600,16 +798,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   tripPlanLabel: {
-    color: '#94A3B8',
+    color: '#686B70',
     fontSize: 10,
     fontWeight: '800',
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
   tripPlanText: {
-    color: '#0F172A',
+    color: '#202226',
     fontSize: 14,
-    fontWeight: '700',
-    marginTop: 1,
+    lineHeight: 19,
+    fontWeight: '600',
+    marginTop: 3,
   },
   cancelButton: {
     width: 56,
@@ -621,9 +821,14 @@ const styles = StyleSheet.create({
   },
   navActionButton: {
     flex: 1,
-    height: 56,
+    minWidth: 0,
+    minHeight: 48,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 16,
-    backgroundColor: '#2563eb', // Blue navigation color
+    backgroundColor: '#F5F5F2',
+    borderWidth: 1,
+    borderColor: '#DADBD6',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -634,59 +839,68 @@ const styles = StyleSheet.create({
     flex: 0,
   },
   navActionText: {
-    color: 'white',
+    color: '#17191C',
     fontWeight: '800',
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
     flexShrink: 1,
   },
   mainButton: {
     flex: 1.2,
     minWidth: 0,
-    height: 56,
+    minHeight: 48,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
     borderRadius: 16,
+    backgroundColor: '#F5C542',
+    flexDirection: 'row',
+    gap: 8,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 4,
   },
+  mainButtonPressed: {
+    backgroundColor: '#DFB02E',
+    transform: [{ scale: 0.98 }],
+  },
+  secondaryButtonPressed: { backgroundColor: '#E5E6E0' },
   mainButtonDisabled: {
-    opacity: 0.6,
+    opacity: 0.5,
   },
   arrivedButton: {
-    backgroundColor: C.gold,
-    shadowColor: C.gold,
+    backgroundColor: '#F5C542',
+    shadowColor: '#A07B18',
   },
   startButton: {
-    backgroundColor: '#111111',
-    shadowColor: '#111111',
+    backgroundColor: '#F5C542',
+    shadowColor: '#A07B18',
   },
   completeButton: {
-    backgroundColor: '#111111',
-    shadowColor: '#111111',
+    backgroundColor: '#F5C542',
+    shadowColor: '#A07B18',
   },
   buttonText: {
-    color: 'white',
+    color: '#17191C',
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '800',
     textAlign: 'center',
-    paddingHorizontal: 8,
+    flexShrink: 1,
   },
   cancelTripButton: {
-    height: 40,
-    marginTop: 12,
-    borderRadius: 16,
-    backgroundColor: '#FEF2F2',
+    minHeight: 44,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    marginTop: 0,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
   cancelTripText: {
-    color: '#DC2626',
-    fontSize: 13,
-    fontWeight: '800',
+    color: '#B42332',
+    fontSize: 12,
+    fontWeight: '600',
   },
 
   floatingCircleBtnGPS: {

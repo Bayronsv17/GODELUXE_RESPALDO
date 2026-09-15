@@ -1,3 +1,7 @@
+jest.mock('react-native-worklets', () => require('react-native-worklets/src/mock'));
+import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
+import { State } from 'react-native-gesture-handler';
+jest.mock('react-native-reanimated', () => require('react-native-reanimated/mock'));
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { Animated, StyleSheet, Text, useWindowDimensions } from 'react-native';
@@ -141,6 +145,36 @@ describe('HomeStateTrip responsive layout', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('opens expanded and keeps actions available when collapsed', () => {
+    const renderer = renderTrip();
+    const toggle = () => renderer.root.findByProps({ testID: 'trip-details-toggle' });
+    expect(toggle().props.accessibilityState.expanded).toBe(true);
+    expect(renderer.root.findByProps({ testID: 'trip-details' })).toBeTruthy();
+    ReactTestRenderer.act(() => toggle().props.onAccessibilityTap());
+    expect(toggle().props.accessibilityState.expanded).toBe(false);
+    expect(renderer.root.findByProps({ testID: 'trip-details-viewport' }).props.accessibilityElementsHidden).toBe(true);
+    expect(renderer.root.findByProps({ accessibilityLabel: 'Contact passenger' })).toBeTruthy();
+    expect(renderer.root.findByProps({ accessibilityLabel: 'Mark arrival' })).toBeTruthy();
+    ReactTestRenderer.act(() => toggle().props.onAccessibilityTap());
+    expect(renderer.root.findByProps({ testID: 'trip-details' })).toBeTruthy();
+  });
+
+  it('accepts upward and downward drags on the handle', () => {
+    const renderer = renderTrip();
+    ReactTestRenderer.act(() => fireGestureHandler(getByGestureTestId('trip-panel-pan'), [
+      { state: State.BEGAN, translationY: 0 },
+      { state: State.ACTIVE, translationY: 70 },
+      { state: State.END, translationY: 70, velocityY: 600 },
+    ]));
+    expect(renderer.root.findByProps({ testID: 'trip-details-toggle' }).props.accessibilityState.expanded).toBe(false);
+    ReactTestRenderer.act(() => fireGestureHandler(getByGestureTestId('trip-panel-pan'), [
+      { state: State.BEGAN, translationY: 0 },
+      { state: State.ACTIVE, translationY: -70 },
+      { state: State.END, translationY: -70, velocityY: -600 },
+    ]));
+    expect(renderer.root.findByProps({ testID: 'trip-details-toggle' }).props.accessibilityState.expanded).toBe(true);
   });
 
   it('truncates long passenger names without removing the chat button', () => {

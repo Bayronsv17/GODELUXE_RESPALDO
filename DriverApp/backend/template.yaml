@@ -7,6 +7,17 @@ Parameters:
     Type: String
   DriverAppClientId:
     Type: String
+  PassengerCognitoIssuer:
+    Type: String
+    Description: Cognito issuer used by the Passenger app; it may differ from the Driver app issuer
+  PassengerAppClientId:
+    Type: String
+    Description: Cognito app client ID accepted exclusively by passenger rating routes
+  PassengerGroupName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9_-]{1,128})?$'
+    Description: Optional passenger Cognito group; leave empty for user pools without groups
   AdminCognitoIssuer:
     Type: String
     Default: ''
@@ -289,6 +300,12 @@ Resources:
               issuer: !Ref CognitoIssuer
               audience:
                 - !Ref DriverAppClientId
+          PassengerJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Ref PassengerCognitoIssuer
+              audience:
+                - !Ref PassengerAppClientId
           AdminJwtAuthorizer:
             IdentitySource: $request.header.Authorization
             JwtConfiguration:
@@ -502,6 +519,30 @@ Resources:
         DriverProfileWrite: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/profile, Method: PUT } }
         DriverCarProvision: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/car, Method: PUT } }
         DriverOnboarding: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/onboarding, Method: POST } }
+
+  PassengerDriverRatingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/passenger-rating-handler.handler
+      Environment:
+        Variables:
+          COGNITO_PASSENGER_ISSUER: !Ref PassengerCognitoIssuer
+          COGNITO_PASSENGER_APP_CLIENT_IDS: !Ref PassengerAppClientId
+          COGNITO_PASSENGER_GROUP: !Ref PassengerGroupName
+      # This function is intentionally narrower than DriverApiFunction. It can
+      # only read the assigned trip and the existing completed-trip ratings.
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref OrderTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref CarTableName }
+        - DynamoDBReadPolicy: { TableName: !Ref DriverTripHistoryTable }
+      Events:
+        PassengerDriverRatingRead:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DriverApi
+            Path: '/passenger/trips/{id}/driver-rating'
+            Method: GET
+            Auth: { Authorizer: PassengerJwtAuthorizer }
 
   DriverStripeConnectWebhookFunction:
     Type: AWS::Serverless::Function

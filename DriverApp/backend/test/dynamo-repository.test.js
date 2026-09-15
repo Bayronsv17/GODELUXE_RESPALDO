@@ -30,7 +30,7 @@ const config = (indexes = {}) => ({
   tables: {
     order: 'orders', car: 'cars', provider: 'providers', lock: 'locks',
     session: 'sessions', idempotency: 'idempotency', offerDecline: '',
-    balance: 'balances', balanceMovement: 'balance-movements', tripHistory: '',
+    balance: 'balances', balanceMovement: 'balance-movements', tripHistory: 'trip-history',
     payout: 'payouts', audit: 'audits', message: 'messages',
   },
   indexes,
@@ -39,13 +39,13 @@ const config = (indexes = {}) => ({
 test('offers wait for card payment readiness on scans and status indexes', async () => {
   const now = '2026-09-05T06:00:00.000Z';
   for (const indexes of [{}, { orderStatus: 'byStatus' }]) {
-    let order = { id: 'payment-race', status: 'PENDING', createdAt: now };
+    let order = { id: 'payment-race', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', createdAt: now };
     const client = { async send(command) {
       if (command instanceof GetCommand) return { Item: { ...order } };
       return { Items: [{ ...order }] };
     } };
     const repository = await createDynamoRepository(config(indexes), client, sdk);
-    const query = { limit: 25, now, offerTtlSeconds: 60 };
+    const query = { lat: 21.5, lng: -104.9, limit: 25, now, offerTtlSeconds: 60 };
     assert.deepEqual((await repository.listOffers('driver', query)).items, []);
     order = { ...order, paymentProvider: 'STRIPE', paymentIntentId: 'pi_test', paymentStatus: 'REQUIRES_PAYMENT_METHOD' };
     assert.deepEqual((await repository.listOffers('driver', query)).items, []);
@@ -54,6 +54,47 @@ test('offers wait for card payment readiness on scans and status indexes', async
     order.paymentStatus = 'CANCELLED';
     assert.deepEqual((await repository.listOffers('driver', query)).items, []);
   }
+});
+
+test('averages only valid completed passenger ratings linked through backend-owned driver history', async () => {
+  const calls = [];
+  const client = {
+    async send(command) {
+      calls.push(command);
+      if (command instanceof QueryCommand) {
+        return { Items: [
+          { orderId: 'order-1', carId: 'car-1' },
+          { orderId: 'order-2', carId: 'car-1' },
+          { orderId: 'order-3', carId: 'car-1' },
+          { orderId: 'order-4', carId: 'car-1' },
+        ] };
+      }
+      if (command instanceof BatchGetCommand) {
+        return { Responses: { orders: [
+          { id: 'order-1', status: 'COMPLETED', carId: 'car-1', providerRating: 5 },
+          { id: 'order-2', status: 'COMPLETED', carId: 'car-1', providerRating: 4 },
+          { id: 'order-3', status: 'COMPLETED', carId: 'car-2', providerRating: 1 },
+          { id: 'order-4', status: 'COMPLETED', carId: 'car-1', providerRating: 5.5 },
+        ] } };
+      }
+      throw new Error(`Unexpected ${command.constructor.name}`);
+    },
+  };
+  const repository = await createDynamoRepository(config(), client, sdk);
+
+  const summary = await repository.getDriverRatingSummary('driver-1');
+
+  assert.deepEqual(summary, { ratingTotal: 9, ratingCount: 2 });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].input.TableName, 'trip-history');
+  assert.equal(calls[0].input.KeyConditionExpression, '#driverSub = :driverSub');
+  assert.equal(calls[0].input.ExpressionAttributeValues[':driverSub'], 'driver-1');
+  assert.equal(calls[0].input.ConsistentRead, true);
+  assert.deepEqual(calls[1].input.RequestItems.orders.Keys, [
+    { id: 'order-1' }, { id: 'order-2' }, { id: 'order-3' }, { id: 'order-4' },
+  ]);
+  assert.equal(calls[1].input.RequestItems.orders.ConsistentRead, true);
+  assert.match(calls[1].input.RequestItems.orders.ProjectionExpression, /#providerRating/);
 });
 
 test('falls back to a bounded Provider scan when no userId GSI exists', async () => {
@@ -107,13 +148,13 @@ test('paginates the bounded Order scan when no status GSI exists', async () => {
       scans.push(command.input);
       if (scans.length === 1) return { Items: [], LastEvaluatedKey: { id: 'cursor-1' } };
       return {
-        Items: [{ id: 'order-1', status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' }],
+        Items: [{ id: 'order-1', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' }],
       };
     },
   };
   const repository = await createDynamoRepository(config(), client, sdk);
 
-  const result = await repository.listOffers('driver-sub', { limit: 1 });
+  const result = await repository.listOffers('driver-sub', { lat: 21.5, lng: -104.9, limit: 1 });
 
   assert.deepEqual(result.items.map(item => item.id), ['order-1']);
   assert.equal(result.nextToken, null);
@@ -131,15 +172,15 @@ test('falls back to the Order scan when a configured legacy GSI is unavailable',
         throw Object.assign(new Error('The table does not have the specified index'), { name: 'ValidationException' });
       }
       if (command instanceof ScanCommand) {
-        return { Items: [{ id: 'order-2', status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' }] };
+        return { Items: [{ id: 'order-2', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' }] };
       }
-      if (command instanceof GetCommand) return { Item: { id: 'order-2', status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' } };
+      if (command instanceof GetCommand) return { Item: { id: 'order-2', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH', carId: null, type: 'Go Select', createdAt: '2026-09-04T18:00:00.000Z' } };
       throw new Error(`Unexpected command ${command.constructor.name}`);
     },
   };
   const repository = await createDynamoRepository(config({ orderStatus: 'legacy-status-index' }), client, sdk);
 
-  const result = await repository.listOffers('driver-sub', { limit: 10 });
+  const result = await repository.listOffers('driver-sub', { lat: 21.5, lng: -104.9, limit: 10 });
 
   assert.deepEqual(result.items.map(item => item.id), ['order-2']);
   assert.equal(calls.filter(command => command instanceof QueryCommand).length, 1);
@@ -152,26 +193,26 @@ test('filters old offers even when their metadata was refreshed and returns a fi
     assert.ok(command instanceof ScanCommand);
     assert.equal(command.input.ConsistentRead, true);
     return { Items: [
-      { id: 'old', status: 'PENDING', paymentProvider: 'CASH', createdAt: '2026-09-04T06:00:00.000Z', updatedAt: now },
-      { id: 'current', status: 'PENDING', paymentProvider: 'CASH', createdAt: now },
-      { id: 'undated', status: 'PENDING', paymentProvider: 'CASH' },
+      { id: 'old', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH', createdAt: '2026-09-04T06:00:00.000Z', updatedAt: now },
+      { id: 'current', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH', createdAt: now },
+      { id: 'undated', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', paymentProvider: 'CASH' },
     ] };
   } };
   const repository = await createDynamoRepository(config(), client, sdk);
-  const page = await repository.listOffers('driver', { limit: 25, now, offerTtlSeconds: 60 });
+  const page = await repository.listOffers('driver', { lat: 21.5, lng: -104.9, limit: 25, now, offerTtlSeconds: 60 });
   assert.deepEqual(page.items.map(order => order.id), ['current']);
   assert.equal(page.items[0].offerExpiresAt, '2026-09-05T06:01:00.000Z');
 });
 
 test('does not expose an index ghost after the canonical Order was cancelled', async () => {
   const client = { async send(command) {
-    if (command instanceof QueryCommand) return { Items: [{ id: 'cancelled', status: 'PENDING' }] };
+    if (command instanceof QueryCommand) return { Items: [{ id: 'cancelled', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING' }] };
     assert.ok(command instanceof GetCommand);
     assert.equal(command.input.ConsistentRead, true);
     return { Item: { id: 'cancelled', status: 'CANCELLED' } };
   } };
   const repository = await createDynamoRepository(config({ orderStatus: 'byStatus' }), client, sdk);
-  assert.deepEqual((await repository.listOffers('driver', { limit: 25 })).items, []);
+  assert.deepEqual((await repository.listOffers('driver', { lat: 21.5, lng: -104.9, limit: 25 })).items, []);
 });
 
 test('offer discovery reads configured declines without using the reserved TTL word directly', async () => {
@@ -190,14 +231,14 @@ test('offer discovery reads configured declines without using the reserved TTL w
       }
       assert.ok(command instanceof ScanCommand);
       return { Items: ['declined-order', 'available-order'].map(id => ({
-        id, status: 'PENDING', carId: null, type: 'Go Select', paymentProvider: 'CASH',
+        id, originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING', carId: null, type: 'Go Select', paymentProvider: 'CASH',
         createdAt: '2026-09-04T18:00:00.000Z',
       })) };
     },
   };
   const repository = await createDynamoRepository(backendConfig, client, sdk);
 
-  const result = await repository.listOffers('driver-sub', { limit: 25, vehicleTier: 'Go Select' });
+  const result = await repository.listOffers('driver-sub', { lat: 21.5, lng: -104.9, limit: 25, vehicleTier: 'Go Select' });
 
   assert.deepEqual(result.items.map(item => item.id), ['available-order']);
 });
@@ -326,7 +367,7 @@ test('financial reconciliation scans captures, refunds, and disputes with their 
   const repository = await createDynamoRepository(config(), client, sdk);
 
   const cutoverAt = '2026-09-04T18:00:00.000Z';
-  const result = await repository.listFinancialProjectionCandidates({ limit: 25, cutoverAt });
+  const result = await repository.listFinancialProjectionCandidates({ lat: 21.5, lng: -104.9, limit: 25, cutoverAt });
 
   assert.match(scanInput.FilterExpression, /#createdAt >= :cutoverAt/);
   assert.equal(scanInput.ExpressionAttributeValues[':cutoverAt'], cutoverAt);
@@ -380,7 +421,7 @@ test('a later credit cannot change an already reserved weekly Stripe amount', as
     assert.ok(command instanceof GetCommand);
     return { Item: {
       id: 'WEEKLY#2026-09-07#driver-sub', providerUserId: 'driver-sub',
-      destinationAccountId: 'acct_driver', amountCents: 8800, currency: 'MXN', status: 'PENDING',
+      destinationAccountId: 'acct_driver', amountCents: 8800, currency: 'MXN', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING',
     } };
   } };
   const repository = await createDynamoRepository(config(), client, sdk);
@@ -427,7 +468,7 @@ test('weekly payout transfer marking accepts only the matching pending reservati
     if (command instanceof GetCommand) {
       return { Item: {
         id: 'payout-1', providerUserId: 'driver-sub', destinationAccountId: 'acct_driver',
-        amountCents: 8800, currency: 'MXN', status: 'PENDING',
+        amountCents: 8800, currency: 'MXN', originLatitude: 21.5, originLongitude: -104.9, status: 'PENDING',
       } };
     }
     assert.ok(command instanceof TransactWriteCommand);
@@ -492,7 +533,7 @@ test('message history scan filters and projects before returning data', async ()
     };
   } };
   const repository = await createDynamoRepository(config(), client, sdk);
-  const page = await repository.listMessages('order-1', { limit: 20 });
+  const page = await repository.listMessages('order-1', { lat: 21.5, lng: -104.9, limit: 20 });
 
   assert.deepEqual(page.items.map(item => item.id), ['m-1']);
   assert.equal(scanInput.FilterExpression, '#orderId = :orderId');
@@ -517,4 +558,18 @@ test('cancellation sweep cursor is stored only in the internal idempotency table
   assert.equal(get.input.TableName, 'idempotency');
   assert.equal(put.input.TableName, 'idempotency');
   assert.equal(put.input.Item.nextToken, 'cursor-after');
+});
+
+test('radius filtering scans past distant pickups and fails closed on missing GPS', async () => {
+  let reads = 0;
+  const repository = await createDynamoRepository(config(), { async send() {
+    reads += 1;
+    return reads === 1
+      ? { Items: [{ id: 'far', createdAt: '2026-09-05T06:00:00.000Z', status: 'PENDING', paymentProvider: 'CASH', originLatitude: 22, originLongitude: -104.9 }], LastEvaluatedKey: { id: 'far' } }
+      : { Items: [{ id: 'near', createdAt: '2026-09-05T06:00:00.000Z', status: 'PENDING', paymentProvider: 'CASH', originLatitude: 21.5, originLongitude: -104.9 }] };
+  } }, sdk);
+  const result = await repository.listOffers('driver', { lat: 21.5, lng: -104.9, limit: 1 });
+  assert.deepEqual(result.items.map(item => item.id), ['near']);
+  assert.equal(reads, 2);
+  assert.deepEqual((await repository.listOffers('driver', { limit: 1 })).items, []);
 });

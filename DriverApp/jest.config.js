@@ -1,5 +1,6 @@
 module.exports = {
   preset: 'react-native',
+  transformIgnorePatterns: ['node_modules/(?!((jest-)?react-native|@react-native(-community)?)/|react-native-reanimated/|react-native-worklets/|react-native-gesture-handler/)'],
   setupFiles: ['<rootDir>/jest.setup.js'],
   // Lambda helpers use Node's built-in test runner and are validated
   // separately with `node --test`.

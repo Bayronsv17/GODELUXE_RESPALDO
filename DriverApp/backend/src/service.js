@@ -1,3 +1,5 @@
+import { cancellationFromOrder, PassengerCancellationReconciler } from './reconciliation/passenger-cancellation.js';
+import { withinPickupRadius } from './pickup-radius.js';
 import { badRequest, conflict, forbidden, notFound, unavailable } from './errors.js';
 import { assertTransitionAllowed } from './state-machine.js';
 import { hashSessionToken, sessionResponse } from './session.js';
@@ -45,6 +47,21 @@ const nextTimestamp = (clock, ...observedTimestamps) => {
     if (Number.isFinite(observedMs) && nextMs <= observedMs) nextMs = observedMs + 1;
   }
   return new Date(nextMs).toISOString();
+};
+const passengerOwnsOrder = (passenger, order) => {
+  if (!order || typeof order.userId !== 'string') return false;
+  return order.userId === passenger?.sub
+    || Boolean(passenger?.username) && order.userId === passenger.username;
+};
+const normalizedRatingSummary = summary => {
+  const ratingCount = Number.isSafeInteger(summary?.ratingCount) && summary.ratingCount >= 0
+    ? summary.ratingCount
+    : 0;
+  const ratingTotal = Number.isSafeInteger(summary?.ratingTotal) && summary.ratingTotal >= ratingCount
+    ? summary.ratingTotal
+    : 0;
+  if (!ratingCount || ratingTotal > ratingCount * 5) return { rating: null, ratingCount: 0 };
+  return { rating: Math.round((ratingTotal / ratingCount + Number.EPSILON) * 100) / 100, ratingCount };
 };
 
 export class DriverService {
@@ -145,6 +162,8 @@ export class DriverService {
     }
     return this.repository.listOffers(driverSub, {
       ...query,
+      lat: car.latitude,
+      lng: car.longitude,
       vehicleTier: carTier,
       cutoverAt: this.financialLedgerCutoverAt,
       now: this.clock().toISOString(),
@@ -153,7 +172,23 @@ export class DriverService {
     });
   }
 
+  async reconcileCancelledAssignment(driverSub, carId) {
+    const car = await this.repository.getCar(carId);
+    assertCarOwned(car, driverSub);
+    const lock = await this.repository.getDriverLock(driverSub);
+    const orderId = car.orderID ?? lock?.orderId;
+    if (!orderId || (lock && (lock.carId !== car.id || lock.orderId !== orderId))) return;
+    const order = await this.repository.getOrder(orderId);
+    if (order?.carId !== car.id) return;
+    const cancellation = cancellationFromOrder(order);
+    if (!cancellation) return;
+    await new PassengerCancellationReconciler({
+      repository: this.repository, tables: this.tables, clock: this.clock,
+    }).reconcile(cancellation);
+  }
+
   async getActiveTrip(driverSub, carId) {
+    await this.reconcileCancelledAssignment(driverSub, carId);
     const car = await this.repository.getCar(carId);
     assertCarOwned(car, driverSub);
     const lock = await this.repository.getDriverLock(driverSub);
@@ -259,6 +294,9 @@ export class DriverService {
       if (!normalizeServiceType(order.type) || normalizeServiceType(order.type) !== normalizeServiceType(car.type)) {
         throw conflict('SERVICE_TIER_MISMATCH', 'Vehicle is not compatible with this trip');
       }
+      if (!withinPickupRadius(car.latitude, car.longitude, order.originLatitude, order.originLongitude)) {
+        throw conflict('PICKUP_OUTSIDE_SEARCH_RADIUS', 'El punto de recogida debe estar a un máximo de 10 km de tu ubicación');
+      }
       return buildClaimPlan({
         tables: this.tables, driverSub, provider, car, order,
         balanceSnapshot: channel === 'CASH' ? balance : undefined,
@@ -303,6 +341,7 @@ export class DriverService {
   }
 
   async updateAvailability(driverSub, input) {
+    await this.reconcileCancelledAssignment(driverSub, input.carId);
     const result = await this.executeIdempotent(driverSub, input.idempotencyKey, 'UPDATE_AVAILABILITY', async () => {
       const [provider, car, lock] = await Promise.all([this.repository.getProvider(driverSub), this.repository.getCar(input.carId), this.repository.getDriverLock(driverSub)]);
       assertCarOwned(car, driverSub);
@@ -442,6 +481,30 @@ export class DriverService {
       if (order.status !== 'COMPLETED') throw conflict('TRIP_NOT_COMPLETED', 'Passenger feedback requires a completed trip');
       return buildPassengerFeedbackPlan({ tables: this.tables, driverSub, car, order, input, now: this.clock().toISOString() });
     });
+  }
+
+  async passengerTripAssignment(passenger, orderId) {
+    const order = await this.repository.getOrder(orderId);
+    // Return the same response for a missing order and a trip belonging to a
+    // different user. A passenger must never be able to enumerate trip IDs.
+    if (!passengerOwnsOrder(passenger, order)) throw notFound('ORDER_NOT_FOUND', 'Trip was not found');
+    if (!order.carId) throw conflict('DRIVER_NOT_ASSIGNED', 'A driver has not been assigned to this trip');
+    const car = await this.repository.getCar(order.carId);
+    if (!car?.userId) throw conflict('DRIVER_ASSIGNMENT_INVALID', 'Trip driver assignment is not available');
+    return { order, car, driverSub: car.userId };
+  }
+
+  async passengerDriverRatingResponse(driverSub) {
+    const summary = await this.repository.getDriverRatingSummary(driverSub);
+    // The client already knows the assigned Order and driver. Return only the
+    // average and the number of ratings used, without review details.
+    return normalizedRatingSummary(summary);
+  }
+
+  /** Read-only, passenger-scoped aggregate for the driver assigned to a trip. */
+  async getPassengerDriverRating(passenger, orderId) {
+    const { driverSub } = await this.passengerTripAssignment(passenger, orderId);
+    return this.passengerDriverRatingResponse(driverSub);
   }
 
   async getWallet(driverSub, { refreshStripe = false } = {}) {

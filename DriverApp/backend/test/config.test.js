@@ -27,6 +27,7 @@ test('loads a valid backend configuration when canonical tables have no GSIs', (
   });
   assert.deepEqual(config.auth.appClientIds, ['driver-client']);
   assert.equal(config.auth.issuer, 'https://cognito-idp.us-east-1.amazonaws.com/pool');
+  assert.equal(config.passengerAuth, null);
   assert.equal(config.financialLedgerCutoverAt, '2026-09-04T18:00:00.000Z');
 });
 
@@ -45,6 +46,32 @@ test('financial ledger cutover is required and accepts only canonical UTC timest
   for (const invalid of ['2026-09-04', '2026-09-04T18:00:00Z', '2026-09-04T11:00:00.000-07:00', 'not-a-date']) {
     assert.throws(() => loadConfig({ ...env, FINANCIAL_LEDGER_CUTOVER_AT: invalid }), error => error.code === 'CONFIG_INVALID');
   }
+});
+
+test('passenger rating routes require their own Cognito issuer and client configuration', () => {
+  const env = {
+    ...completeEnv(),
+    AWS_REGION: 'us-east-1',
+    COGNITO_ISSUER: 'https://issuer.example',
+    COGNITO_DRIVER_APP_CLIENT_IDS: 'driver-client',
+    COGNITO_PASSENGER_ISSUER: 'https://passenger.example',
+    COGNITO_PASSENGER_APP_CLIENT_IDS: 'passenger-client',
+    APPSYNC_GRAPHQL_URL: 'https://example.appsync-api.us-east-1.amazonaws.com/graphql',
+  };
+  const config = loadConfig(env, { requirePassengerAuth: true });
+  assert.deepEqual(config.passengerAuth.appClientIds, ['passenger-client']);
+  assert.equal(config.passengerAuth.issuer, 'https://passenger.example');
+  assert.equal(config.passengerAuth.requiredGroup, null);
+  assert.equal(loadConfig({ ...env, COGNITO_PASSENGER_GROUP: '' }, { requirePassengerAuth: true }).passengerAuth.requiredGroup, null);
+  assert.equal(loadConfig({ ...env, COGNITO_PASSENGER_GROUP: 'Passenger' }, { requirePassengerAuth: true }).passengerAuth.requiredGroup, 'Passenger');
+  assert.throws(
+    () => loadConfig({ ...env, COGNITO_PASSENGER_APP_CLIENT_IDS: '' }, { requirePassengerAuth: true }),
+    error => error.code === 'CONFIG_INVALID' && error.details.missing.includes('COGNITO_PASSENGER_APP_CLIENT_IDS'),
+  );
+  assert.throws(
+    () => loadConfig({ ...env, COGNITO_PASSENGER_GROUP: 'bad group name' }, { requirePassengerAuth: true }),
+    error => error.code === 'CONFIG_INVALID',
+  );
 });
 
 test('location and nearby configuration require only canonical DynamoDB and AppSync', () => {

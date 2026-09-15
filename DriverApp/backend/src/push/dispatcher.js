@@ -1,3 +1,4 @@
+import { withinPickupRadius } from '../pickup-radius.js';
 import { buildOrderPushData, parsePendingOrderRecord } from './order-offer.js';
 
 export class OrderPushDispatchError extends Error {
@@ -19,6 +20,10 @@ export function createOrderPushDispatcher({ targetRepository, fcm, ttlSeconds = 
       const seenTokens = new Set();
       const uniqueTargets = (targets ?? []).filter(target => {
         const token = typeof target?.fcmToken === 'string' ? target.fcmToken.trim() : '';
+        const pickup = record.dynamodb.NewImage;
+        if (!withinPickupRadius(target.latitude, target.longitude,
+          pickup.originLatitude?.N === undefined ? undefined : Number(pickup.originLatitude.N),
+          pickup.originLongitude?.N === undefined ? undefined : Number(pickup.originLongitude.N))) return false;
         if (!token || seenTokens.has(token)) return false;
         seenTokens.add(token);
         return true;

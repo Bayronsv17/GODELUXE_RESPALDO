@@ -12,6 +12,8 @@ import { useOrderStore } from '../store/useOrderStore';
 import { logOrderDiagnostic } from '../utils/secureDiagnostics';
 import { isPendingOfferFresh, pendingOfferExpiresAt } from '../utils/orderDiscovery';
 
+import { withinPickupRadius } from '../utils/pickupRadius';
+
 const OFFER_POLL_MS = 5_000;
 
 interface DriverPosition {
@@ -77,7 +79,9 @@ export const useOrderDiscovery = ({
       });
       if (controller.signal.aborted || generation !== generationRef.current || useOrderStore.getState().activeOrder) return;
       setHasDiscoveryError(false);
-      const freshOffers = page.items.filter(order => isPendingOfferFresh(order));
+      const freshOffers = page.items.filter(order => isPendingOfferFresh(order) && withinPickupRadius(
+        locationRef.current?.latitude, locationRef.current?.longitude, order.originLatitude, order.originLongitude,
+      ));
       setOrdersQueue(freshOffers);
       logOrderDiagnostic('driver_offers_refreshed', { count: freshOffers.length, discarded: page.items.length - freshOffers.length });
     } catch (error) {
@@ -105,6 +109,14 @@ export const useOrderDiscovery = ({
       if (controllerRef.current === controller) controllerRef.current = null;
     }
   }, [activeOrder, car?.id, enabled, isConnected, setOrdersQueue, vehicleTier]);
+
+  useEffect(() => {
+    const queue = useOrderStore.getState().ordersQueue;
+    const nearby = queue.filter(order => withinPickupRadius(
+      driverLocation?.latitude, driverLocation?.longitude, order.originLatitude, order.originLongitude,
+    ));
+    if (nearby.length !== queue.length) setOrdersQueue(nearby);
+  }, [driverLocation?.latitude, driverLocation?.longitude, setOrdersQueue]);
 
   // Expire visible cards even if a network request hangs or no push arrives.
   useEffect(() => {

@@ -37,6 +37,22 @@ test('SAM applies the driver Cognito JWT authorizer by default with only four ex
   assert.match(template, /StripeConnectAccountUpdated:[\s\S]{0,220}Authorizer: NONE/);
 });
 
+test('SAM exposes only the passenger driver-rating GET behind its own JWT authorizer and a read-only role', async () => {
+  const template = await readFile(new URL('../template.yaml', import.meta.url), 'utf8');
+  const ratingFunction = template.match(/PassengerDriverRatingFunction:[\s\S]*?\n  DriverStripeConnectWebhookFunction:/)?.[0] ?? '';
+
+  assert.match(template, /PassengerCognitoIssuer:\s*\n\s+Type: String/);
+  assert.match(template, /PassengerAppClientId:\s*\n\s+Type: String/);
+  assert.match(template, /PassengerGroupName:[\s\S]{0,180}Default: ''/);
+  assert.match(template, /PassengerJwtAuthorizer:[\s\S]{0,180}issuer: !Ref PassengerCognitoIssuer[\s\S]{0,100}audience:[\s\S]{0,60}- !Ref PassengerAppClientId/);
+  assert.match(ratingFunction, /Handler: src\/passenger-rating-handler\.handler/);
+  assert.match(ratingFunction, /Path: '\/passenger\/trips\/\{id\}\/driver-rating'[\s\S]{0,100}Authorizer: PassengerJwtAuthorizer/);
+  assert.match(ratingFunction, /Method: GET/);
+  assert.match(ratingFunction, /DynamoDBReadPolicy: \{ TableName: !Ref DriverTripHistoryTable \}/);
+  assert.doesNotMatch(ratingFunction, /Method: POST|Authorizer: NONE|TransactWriteItems|DynamoDBCrudPolicy|DriverRatingTable|DriverAuditTable/);
+  assert.doesNotMatch(template, /DRIVER_RATING_TABLE_NAME|DriverRatingTable:/);
+});
+
 test('SAM isolates DriverApp storage credentials in an authenticated-only identity pool', async () => {
   const template = await readFile(new URL('../template.yaml', import.meta.url), 'utf8');
 

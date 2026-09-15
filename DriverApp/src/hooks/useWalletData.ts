@@ -193,7 +193,7 @@ export function useWalletData({
     setBalanceError(null);
     setStripeError(null);
     try {
-      const summary = await getDriverWallet();
+      const summary = await getDriverWallet({ refreshStripe: force });
       if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
       const balance = toWalletBalance(summary);
       const account = summary.account as StripeConnectAccount | null;

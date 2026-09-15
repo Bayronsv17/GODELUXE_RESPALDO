@@ -36,7 +36,6 @@ import { useOrderDiscovery } from '../hooks/useOrderDiscovery';
 import { useTripActions } from '../hooks/useTripActions';
 import { useTripRecovery } from '../hooks/useTripRecovery';
 import { RouteMode, RoutePlan, useHomeRoutePlan } from '../hooks/useHomeRoutePlan';
-import { useSOSAlert } from '../hooks/useSOSAlert';
 import { APP_CONFIG } from '../config/appConfig';
 import {
   formatDistanceMeters,
@@ -221,11 +220,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet
     }
   }, [activeOrder]);
 
-  const { triggerSOS: handleTriggerSOS } = useSOSAlert({
-    carId: car?.id ?? null,
-    orderId: activeOrder?.id ?? null,
-    location: currentLocation,
-  });
 
   const showPopup = isOnline && !activeOrder && ordersQueue.length > 0;
   const nextOrder = ordersQueue[0];
@@ -786,10 +780,8 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet
           <HomeStateOnline
             onDisconnect={toggleAvailability}
             loading={isTogglingAvailability}
-            currentArea={user?.city}
             hasDiscoveryError={discovery.hasDiscoveryError}
             onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
-            onTriggerSOS={handleTriggerSOS}
           />
         )}
 
@@ -826,7 +818,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet
             onNavigate={handleNavigate}
             onCenterMap={handleCenterMap}
             onOpenSupportChat={() => setChatOrderId(`support-${user?.userId}`)}
-            onTriggerSOS={handleTriggerSOS}
           />
         )}
       </View>
