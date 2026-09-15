@@ -5,6 +5,7 @@ import {
   fetchPerformanceSummary,
   fetchPerformanceTripsPage,
 } from '../services/performanceService';
+import { submitDriverPassengerFeedback } from '../services/driverApiService';
 
 export type PerformanceLoadStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error';
 
@@ -368,6 +369,15 @@ export function usePerformanceData({ ownerId, fromDate, toDate }: UsePerformance
     }
   }, [fromDate, hasMore, nextToken, normalizedOwnerId, toDate]);
 
+  const submitPassengerFeedback = useCallback(async (params: {
+    orderId: string;
+    rating: number;
+    comment?: string;
+    idempotencyKey: string;
+  }) => {
+    return submitDriverPassengerFeedback(params);
+  }, []);
+
   return {
     summary,
     trips,
@@ -382,5 +392,6 @@ export function usePerformanceData({ ownerId, fromDate, toDate }: UsePerformance
     retrySummary,
     retryHistory,
     loadMore,
+    submitPassengerFeedback,
   };
 }

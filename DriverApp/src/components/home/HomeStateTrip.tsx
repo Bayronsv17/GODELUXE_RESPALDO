@@ -88,7 +88,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
       ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
       : t('trip.takeToDestination', 'Take the passenger to destination');
   const navigationTitle = status === 'ARRIVED'
-    ? t('trip.passengerBoarding', 'Passenger boarding')
+    ? t('trip.confirmBoarded', 'Confirm when the passenger boards')
     : isRouteUpdating
       ? t('trip.routeUpdating', 'Route updating...')
       : instructionTitle || nextActionLabel;
@@ -270,7 +270,7 @@ export const HomeStateTrip: React.FC<Props> = React.memo(({
 
       {/* Trip Info Card (Bottom) */}
       <View
-        style={[styles.bottomCard, { paddingBottom: Math.max(insets.bottom, 20) }]}
+        style={[styles.bottomCard, { paddingBottom: insets.bottom + 20 }]}
         onLayout={(event) => setBottomCardHeight(event.nativeEvent.layout.height)}
       >
         <View style={styles.riderRow}>
@@ -379,9 +379,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: '#1C1C1E',
-    paddingTop: 12, // Minimal padding now that it's not translucent
-    paddingBottom: 14,
-    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 8,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomLeftRadius: 20,
@@ -401,8 +401,8 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 10,
-    marginLeft: -10,
+    marginRight: 4,
+    marginLeft: -4,
   },
   menuIcon: {
     color: '#FFFFFF',
@@ -410,21 +410,21 @@ const styles = StyleSheet.create({
     fontWeight: '300',
   },
   iconContainer: {
-    width: 52,
-    height: 52,
+    width: 40,
+    height: 40,
     borderRadius: 12,
     backgroundColor: '#34C759', // Green for action/go
     justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 16,
+    marginRight: 10,
   },
   iconContainerTrip: {
     backgroundColor: '#2563eb',
   },
   iconContainerCompact: {
-    width: 48,
-    height: 48,
-    marginRight: 12,
+    width: 36,
+    height: 36,
+    marginRight: 8,
   },
   navTextContainer: {
     flex: 1,

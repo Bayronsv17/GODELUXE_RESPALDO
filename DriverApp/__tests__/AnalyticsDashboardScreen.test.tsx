@@ -109,6 +109,7 @@ const basePerformance = () => ({
   retrySummary: jest.fn(),
   retryHistory: jest.fn(),
   loadMore: jest.fn(),
+  submitPassengerFeedback: jest.fn((params) => submitDriverPassengerFeedback(params)),
 });
 
 const renderScreen = (overrides: Record<string, unknown> = {}) => {

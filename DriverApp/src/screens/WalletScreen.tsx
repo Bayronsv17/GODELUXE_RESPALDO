@@ -12,6 +12,7 @@ import {
   StyleProp,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
   ViewStyle,
@@ -19,7 +20,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { APP_CONFIG } from '../config/appConfig';
-import EmbeddedStripeOnboarding from '../components/stripe/EmbeddedStripeOnboarding';
 import BackupCardSetup from '../components/stripe/BackupCardSetup';
 import { AppIcon } from '../components/ui/AppIcon';
 import { DRIVER_UI as P } from '../components/ui/driverUiTheme';
@@ -28,6 +28,7 @@ import type { StripeConnectAccount, WalletTransaction } from '../types';
 import { useDriverStore } from '../store/useDriverStore';
 import { WalletDateFilter, WalletTabType } from '../store/useWalletStore';
 import { getAppLocale } from '../i18n';
+import { formatClabeWithSpaces, isValidClabe, normalizeClabe } from '../utils/clabe';
 
 const DATE_FILTERS: Array<{ key: WalletDateFilter; translation: string }> = [
   { key: 'TODAY', translation: 'wallet.today' },
@@ -217,69 +218,300 @@ const DateFilters = React.memo(function DateFilters({
   );
 });
 
-const ConnectBankCard = React.memo(function ConnectBankCard({ loading, onPress }: { loading: boolean; onPress: () => void }) {
+const ConnectBankCard = React.memo(function ConnectBankCard({
+  loading,
+  clabe,
+  onClabeChange,
+  onPress,
+  onCancel,
+  compact,
+}: {
+  loading: boolean;
+  clabe: string;
+  onClabeChange: (value: string) => void;
+  onPress: () => void;
+  onCancel?: () => void;
+  compact?: boolean;
+}) {
   const { t } = useTranslation();
+  const valid = isValidClabe(clabe);
+
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t('wallet.linkBank', 'Link bank account')}
-      accessibilityHint={t('wallet.linkBankDesc', 'Enable direct withdrawals to your bank')}
-      accessibilityState={{ busy: loading, disabled: loading }}
-      disabled={loading}
-      onPress={onPress}
-      style={({ pressed }) => [styles.connectCard, pressed && styles.pressedCard, loading && styles.disabled]}
-      testID="wallet-link-bank"
-    >
-      <View style={styles.connectIcon}>
-        {loading ? <ActivityIndicator color={P.surface} /> : <WalletIcon name="account-balance" size={24} color={P.surface} />}
+    <View style={[styles.connectCardCol, compact && styles.connectCardColCompact]}>
+      <View style={styles.connectCardHeader}>
+        <View style={styles.connectIconSmall}>
+          <WalletIcon name="account-balance" size={22} color={P.surface} />
+        </View>
+        <View style={styles.flex}>
+          <Text style={styles.connectTitle}>{t('wallet.bankAccountTitle', 'Cuenta bancaria para depósitos')}</Text>
+          <Text style={styles.connectDescription}>
+            {t('wallet.clabeHint', 'Escribe tu CLABE de 18 dígitos para recibir tus ganancias automáticamente cada semana.')}
+          </Text>
+        </View>
       </View>
-      <View style={styles.connectCopy}>
-        <Text style={styles.connectTitle}>{t('wallet.linkBank', 'Link bank account')}</Text>
-        <Text style={styles.connectDescription}>{t('wallet.linkBankDesc', 'Enable direct withdrawals to your bank')}</Text>
+
+      {/* Field header with counter & validation badge */}
+      <View style={styles.clabeFieldHeader}>
+        <Text style={styles.clabeFieldLabel}>
+          {t('wallet.clabeFieldLabel', 'CLABE interbancaria (18 dígitos)')}
+        </Text>
+        {valid ? (
+          <View style={styles.validBadge}>
+            <WalletIcon name="check-circle" size={13} color="#00C853" />
+            <Text style={styles.validBadgeText}>{t('wallet.validClabeBadge', 'VÁLIDA')}</Text>
+          </View>
+        ) : (
+          <Text style={styles.counterText}>{clabe.length} / 18</Text>
+        )}
       </View>
-      <WalletIcon name="chevron-right" size={24} color={P.textSecondary} />
-    </Pressable>
+
+      {/* Designed input field with bank icon, grouped spacing, and clear button */}
+      <View style={[styles.clabeInputBox, valid && styles.clabeInputBoxValid]}>
+        <View style={[styles.clabeBankIconCircle, valid && styles.clabeBankIconCircleValid]}>
+          <WalletIcon name="account-balance" size={18} color={valid ? '#00C853' : P.textSecondary} />
+        </View>
+        <TextInput
+          testID="wallet-clabe-input"
+          value={formatClabeWithSpaces(clabe)}
+          onChangeText={onClabeChange}
+          keyboardType="number-pad"
+          maxLength={22}
+          style={styles.clabeInputFormatted}
+          placeholder="0000 0000 0000 0000 00"
+          placeholderTextColor={P.textSecondary}
+          editable={!loading}
+        />
+        {clabe.length > 0 && !loading ? (
+          <Pressable
+            onPress={() => onClabeChange('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t('wallet.clearClabe', 'Borrar CLABE')}
+            style={styles.clearInputButton}
+          >
+            <WalletIcon name="cancel" size={18} color={P.textSecondary} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Dynamic helper feedback */}
+      {clabe.length > 0 && clabe.length < 18 ? (
+        <View style={styles.feedbackRow}>
+          <WalletIcon name="info-outline" size={13} color={P.textSecondary} />
+          <Text style={styles.feedbackText}>
+            {t('wallet.clabeRemainingDigits', 'Faltan {{count}} dígitos para completar tu CLABE.', { count: 18 - clabe.length })}
+          </Text>
+        </View>
+      ) : clabe.length === 18 && !valid ? (
+        <View style={styles.feedbackRow}>
+          <WalletIcon name="error-outline" size={13} color={P.error} />
+          <Text style={[styles.feedbackText, { color: P.error }]}>
+            {t('wallet.clabeChecksumError', 'El dígito de control no coincide. Revisa los 18 dígitos.')}
+          </Text>
+        </View>
+      ) : valid ? (
+        <View style={styles.feedbackRow}>
+          <WalletIcon name="check-circle" size={13} color="#00C853" />
+          <Text style={[styles.feedbackText, { color: '#00C853', fontWeight: '700' }]}>
+            {t('wallet.clabeVerifiedOk', 'CLABE con estructura bancaria válida para transferencias SPEI.')}
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.feedbackRow}>
+          <WalletIcon name="lock" size={12} color={P.textSecondary} />
+          <Text style={styles.feedbackText}>
+            {t('wallet.clabeEncryptedNote', 'Tus datos están protegidos con cifrado bancario de 256 bits.')}
+          </Text>
+        </View>
+      )}
+
+      {/* Action button */}
+      <Pressable
+        testID="wallet-link-bank"
+        accessibilityRole="button"
+        accessibilityLabel={t('wallet.continueBankSetup', 'Vincular cuenta bancaria')}
+        disabled={loading || !valid}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.connectAction,
+          valid && styles.connectActionActive,
+          pressed && styles.pressedCard,
+          (loading || !valid) && styles.disabled,
+        ]}
+      >
+        {loading ? (
+          <ActivityIndicator color={P.surface} />
+        ) : (
+          <View style={styles.actionButtonRow}>
+            <WalletIcon
+              name={valid ? 'verified-user' : 'lock'}
+              size={18}
+              color={valid ? '#00E676' : P.surface}
+            />
+            <Text style={styles.connectActionText}>
+              {t('wallet.continueBankSetup', 'Vincular cuenta bancaria')}
+            </Text>
+          </View>
+        )}
+      </Pressable>
+      {onCancel ? (
+        <Pressable
+          testID="wallet-cancel-change-bank"
+          accessibilityRole="button"
+          accessibilityLabel={t('common.cancel', 'Cancelar')}
+          disabled={loading}
+          onPress={onCancel}
+          style={styles.cancelEditBankBtn}
+        >
+          <Text style={styles.cancelEditBankText}>{t('common.cancel', 'Cancelar')}</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 });
 
-const BackupMethodCard = React.memo(function BackupMethodCard({
-  method,
-  loading,
-  onPress,
-}: {
-  method: ReturnType<typeof useWalletData>['backupMethod'];
-  loading: boolean;
-  onPress: () => void;
-}) {
+interface PaymentMethodsCardProps {
+  stripeAccount: StripeConnectAccount | null;
+  backupMethod: ReturnType<typeof useWalletData>['backupMethod'];
+  showConnect: boolean;
+  editingClabe: boolean;
+  onEditClabe: () => void;
+  onCancelEditClabe: () => void;
+  connectLoading: boolean;
+  onConnect: () => void;
+  clabe: string;
+  onClabeChange: (value: string) => void;
+  onBackupMethod: () => void;
+  narrow?: boolean;
+}
+
+const PaymentMethodsCard = React.memo(function PaymentMethodsCard({
+  stripeAccount,
+  backupMethod,
+  showConnect,
+  editingClabe,
+  onEditClabe,
+  onCancelEditClabe,
+  connectLoading,
+  onConnect,
+  clabe,
+  onClabeChange,
+  onBackupMethod,
+  narrow,
+}: PaymentMethodsCardProps) {
   const { t } = useTranslation();
-  const active = method?.status === 'ACTIVE';
+  const hasLinkedBank = Boolean(stripeAccount?.bankLast4);
+  const backupActive = backupMethod?.status === 'ACTIVE';
+
   return (
-    <Pressable
-      accessibilityRole={active ? 'text' : 'button'}
-      accessibilityLabel={active
-        ? t('wallet.backupActive', 'Backup card ending in {{last4}}', { last4: method?.last4 ?? '••••' })
-        : t('wallet.setupBackup', 'Add backup card')}
-      accessibilityState={{ busy: loading, disabled: loading || active }}
-      disabled={loading || active}
-      onPress={onPress}
-      style={({ pressed }) => [styles.backupCard, pressed && styles.pressedCard, loading && styles.disabled]}
-      testID="wallet-backup-method"
-    >
-      <View style={[styles.backupIcon, active && styles.backupIconActive]}>
-        {loading ? <ActivityIndicator color={P.surface} /> : <WalletIcon name={active ? 'verified-user' : 'credit-card'} size={22} color={P.surface} />}
-      </View>
-      <View style={styles.connectCopy}>
-        <Text style={styles.connectTitle}>
-          {active ? t('wallet.backupConfigured', 'Backup card configured') : t('wallet.setupBackup', 'Add backup card')}
-        </Text>
-        <Text style={styles.connectDescription}>
-          {active
-            ? t('wallet.backupConfiguredDesc', '{{brand}} •••• {{last4}} · Used only to recover an unpaid balance.', { brand: method?.brand ?? 'Card', last4: method?.last4 ?? '••••' })
-            : t('wallet.backupDesc', 'Required before accepting trips. No charge is made during setup.')}
-        </Text>
-      </View>
-      {!active ? <WalletIcon name="chevron-right" size={24} color={P.textSecondary} /> : null}
-    </Pressable>
+    <View style={[styles.paymentMethodsCard, narrow && styles.cardNarrow]} testID="wallet-payment-methods">
+      <Text style={styles.paymentMethodsSectionLabel}>
+        {t('wallet.paymentMethodsTitle', 'MÉTODOS DE COBRO Y PAGO')}
+      </Text>
+
+      {/* 1. Depósitos bancarios (CLABE vinculada o campo de entrada) */}
+      {hasLinkedBank && !editingClabe ? (
+        <View style={styles.methodRow}>
+          <View style={[styles.methodIconBox, { backgroundColor: 'rgba(0, 200, 83, 0.12)' }]}>
+            <WalletIcon name="account-balance" size={20} color="#00C853" />
+          </View>
+          <View style={styles.methodDetails}>
+            <Text style={styles.methodTitle}>{t('wallet.payoutMethod', 'Depósitos semanales')}</Text>
+            <View style={styles.methodValueRow}>
+              {stripeAccount?.bankName ? (
+                <Text style={[styles.methodValue, styles.methodBankName]} numberOfLines={1} ellipsizeMode="tail">
+                  {stripeAccount.bankName} ·{' '}
+                </Text>
+              ) : null}
+              <Text style={[styles.methodValue, styles.methodDigits]}>
+                •••• {stripeAccount?.bankLast4}
+              </Text>
+            </View>
+            <Text style={styles.methodSubtext} numberOfLines={1}>
+              {t('wallet.weeklyDepositSubtitle', 'Transferencias automáticas cada lunes')}
+            </Text>
+          </View>
+          <Pressable
+            testID="wallet-change-bank"
+            accessibilityRole="button"
+            accessibilityLabel={t('wallet.changeBank', 'Cambiar')}
+            onPress={onEditClabe}
+            style={({ pressed }) => [styles.methodActionBtn, pressed && styles.pressed]}
+          >
+            <Text style={styles.methodActionBtnText}>{t('wallet.changeBank', 'Cambiar')}</Text>
+          </Pressable>
+        </View>
+      ) : showConnect ? (
+        <ConnectBankCard
+          onPress={onConnect}
+          loading={connectLoading}
+          clabe={clabe}
+          onClabeChange={onClabeChange}
+          onCancel={hasLinkedBank ? onCancelEditClabe : undefined}
+          compact
+        />
+      ) : null}
+
+      {/* Divisor sutil */}
+      <View style={styles.methodDivider} />
+
+      {/* 2. Tarjeta de respaldo para cobro de comisiones en efectivo */}
+      <Pressable
+        testID="wallet-backup-method"
+        accessibilityRole={backupActive ? 'text' : 'button'}
+        accessibilityLabel={backupActive
+          ? t('wallet.backupActive', 'Backup card ending in {{last4}}', { last4: backupMethod?.last4 ?? '••••' })
+          : t('wallet.setupBackup', 'Add backup card')}
+        accessibilityState={{ busy: connectLoading, disabled: connectLoading || backupActive }}
+        disabled={connectLoading || backupActive}
+        onPress={onBackupMethod}
+        style={({ pressed }) => [
+          styles.methodRow,
+          !backupActive && pressed && styles.pressed,
+        ]}
+      >
+        <View style={[styles.methodIconBox, { backgroundColor: backupActive ? 'rgba(0, 200, 83, 0.12)' : P.surfaceVariant }]}>
+          {connectLoading ? (
+            <ActivityIndicator size="small" color={P.text} />
+          ) : (
+            <WalletIcon
+              name={backupActive ? 'credit-card' : 'add-card'}
+              size={20}
+              color={backupActive ? '#00C853' : P.textSecondary}
+            />
+          )}
+        </View>
+        <View style={styles.methodDetails}>
+          <Text style={styles.methodTitle}>{t('wallet.backupMethodTitle', 'Tarjeta de respaldo')}</Text>
+          <View style={styles.methodValueRow}>
+            {backupActive && backupMethod?.brand ? (
+              <Text style={[styles.methodValue, styles.methodBankName]} numberOfLines={1}>
+                {backupMethod.brand.toUpperCase()} ·{' '}
+              </Text>
+            ) : null}
+            <Text style={[styles.methodValue, styles.methodDigits]}>
+              {backupActive
+                ? `•••• ${backupMethod?.last4}`
+                : t('wallet.setupBackup', 'Agregar tarjeta de respaldo')}
+            </Text>
+          </View>
+          <Text style={styles.methodSubtext}>
+            {backupActive
+              ? t('wallet.backupSubtextConfigured', 'Respaldo para viajes en efectivo')
+              : t('wallet.backupSubtextPending', 'Requerida para recibir viajes en efectivo')}
+          </Text>
+        </View>
+        {!backupActive ? (
+          <View style={styles.methodSetupBtn}>
+            <Text style={styles.methodSetupBtnText}>{t('wallet.setupAction', 'Configurar')}</Text>
+          </View>
+        ) : (
+          <View style={styles.verifiedCheckPill}>
+            <WalletIcon name="check" size={14} color="#00C853" />
+          </View>
+        )}
+      </Pressable>
+    </View>
   );
 });
 
@@ -409,25 +641,33 @@ const LoadedSummary = React.memo(function LoadedSummary({
 });
 
 function stripeStatusPresentation(account: StripeConnectAccount | null, t: any) {
+  if (account?.bankLast4) {
+    return {
+      icon: 'verified-user',
+      color: P.success,
+      text: t('wallet.stripeActiveWithBank', 'Depósitos bancarios · Activos (••{{last4}} · {{bank}})', {
+        last4: account.bankLast4,
+        bank: account.bankName || t('wallet.bankFallback', 'Banco'),
+      }),
+    };
+  }
   switch (account?.status) {
     case 'ACTIVE':
       return {
-        icon: 'verified-user', color: P.success,
-        text: t('wallet.stripeActiveWithBank', 'Stripe Connect · Active (••{{last4}} · {{bank}})', {
-          last4: account.bankLast4 || t('wallet.bankFallback', 'Bank'),
-          bank: account.bankName || t('wallet.linkFallback', 'Linked'),
-        }),
+        icon: 'verified-user',
+        color: P.success,
+        text: t('wallet.stripeActive', 'Depósitos bancarios · Activos'),
       };
     case 'PENDING_VERIFICATION':
-      return { icon: 'hourglass-top', color: P.warning, text: t('wallet.stripePendingVerification', 'Stripe Connect · Verification pending') };
+      return { icon: 'hourglass-top', color: P.warning, text: t('wallet.stripePendingVerification', 'Depósitos bancarios · Verificación pendiente') };
     case 'VERIFIED':
-      return { icon: 'verified', color: P.warning, text: t('wallet.stripeVerified', 'Stripe Connect · Waiting for approval') };
+      return { icon: 'verified', color: P.warning, text: t('wallet.stripeVerified', 'Depósitos bancarios · En espera de aprobación') };
     case 'RESTRICTED':
-      return { icon: 'error-outline', color: P.error, text: t('wallet.stripeRestricted', 'Stripe Connect · Restricted') };
+      return { icon: 'error-outline', color: P.error, text: t('wallet.stripeRestricted', 'Depósitos bancarios · Restringidos') };
     case 'NOT_CONNECTED':
-      return { icon: 'link-off', color: P.textSecondary, text: t('wallet.stripeNotConnected', 'Stripe Connect · Not connected') };
+      return { icon: 'link-off', color: P.textSecondary, text: t('wallet.stripeNotConnected', 'Cuenta bancaria sin vincular') };
     default:
-      return { icon: 'shield', color: P.textSecondary, text: t('wallet.stripeLoading', 'Stripe Connect · Loading...') };
+      return { icon: 'shield', color: P.textSecondary, text: t('wallet.stripeLoading', 'Depósitos bancarios · Cargando...') };
   }
 }
 
@@ -445,8 +685,13 @@ interface WalletHeaderContentProps {
   onRetryBalance: () => void;
   onRetryStripe: () => void;
   showConnect: boolean;
+  editingClabe: boolean;
+  onEditClabe: () => void;
+  onCancelEditClabe: () => void;
   connectLoading: boolean;
   onConnect: () => void;
+  clabe: string;
+  onClabeChange: (value: string) => void;
   backupMethod: ReturnType<typeof useWalletData>['backupMethod'];
   onBackupMethod: () => void;
   summaryItems: StatItem[];
@@ -488,14 +733,14 @@ const WalletHeaderContent = React.memo(function WalletHeaderContent(props: Walle
                 </View>
                 {props.stripeStatus === 'loading' && !props.stripeAccount ? (
                   <SkeletonBlock opacity={skeletonOpacity} style={styles.skeletonStatus} />
-                ) : (
+                ) : !props.stripeAccount?.bankLast4 && accountPresentation ? (
                   <View style={styles.stripeStatusRow}>
                     <WalletIcon name={accountPresentation.icon} size={15} color={accountPresentation.color} />
                     <Text style={[styles.stripeStatusText, { color: accountPresentation.color }]} numberOfLines={2}>
                       {accountPresentation.text}
                     </Text>
                   </View>
-                )}
+                ) : null}
                 {props.lastUpdatedAt ? (
                   <Text style={styles.lastUpdatedText}>
                     {formatLastUpdated(props.lastUpdatedAt, t)}
@@ -522,18 +767,22 @@ const WalletHeaderContent = React.memo(function WalletHeaderContent(props: Walle
             })}
           />
         ) : null}
-
-        <View style={styles.payoutInfo}>
-          <WalletIcon name="event-repeat" size={20} />
-          <View style={styles.flex}>
-            <Text style={styles.payoutInfoTitle}>{t('wallet.weeklyDeposit', 'Automatic weekly deposit')}</Text>
-            <Text style={styles.payoutInfoDescription}>{t('wallet.weeklyDepositDesc', 'Positive balances are deposited every Monday.')}</Text>
-          </View>
-        </View>
       </View>
 
-      {props.showConnect ? <ConnectBankCard onPress={props.onConnect} loading={props.connectLoading} /> : null}
-      <BackupMethodCard method={props.backupMethod} onPress={props.onBackupMethod} loading={props.connectLoading} />
+      <PaymentMethodsCard
+        stripeAccount={props.stripeAccount}
+        backupMethod={props.backupMethod}
+        showConnect={props.showConnect}
+        editingClabe={props.editingClabe}
+        onEditClabe={props.onEditClabe}
+        onCancelEditClabe={props.onCancelEditClabe}
+        connectLoading={props.connectLoading}
+        onConnect={props.onConnect}
+        clabe={props.clabe}
+        onClabeChange={props.onClabeChange}
+        onBackupMethod={props.onBackupMethod}
+        narrow={props.narrow}
+      />
 
       <View style={[styles.navCard, props.narrow && styles.cardNarrow]}>
         <WalletTabs active={props.activeTab} onChange={props.onTabChange} />
@@ -743,14 +992,15 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
   const narrow = width < 360;
   const carId = useDriverStore(state => state.carId);
   const car = useDriverStore(state => state.car);
+  const driverAccount = useDriverStore(state => state.driverAccount);
   const resolvedCarId = carId ?? car?.id ?? null;
+  const driverName = driverAccount ? `${driverAccount.firstName} ${driverAccount.lastName}`.trim() : '';
   const [actionLoading, setActionLoading] = useState(false);
-  const [stripeOnboardingVisible, setStripeOnboardingVisible] = useState(false);
   const [backupConsentVisible, setBackupConsentVisible] = useState(false);
   const [backupSetupVisible, setBackupSetupVisible] = useState(false);
   const [alertConfig, setAlertConfig] = useState<WalletModalConfig | null>(null);
-  const connectFetchErrorRef = useRef<Error | null>(null);
-  const connectLoadErrorHandledRef = useRef(false);
+  const [clabe, setClabe] = useState('');
+  const [editingClabe, setEditingClabe] = useState(false);
 
   const handlePayoutEvent = useCallback((payout: any) => {
     if (!['PAID', 'FAILED', 'CANCELED'].includes(payout.status)) return;
@@ -792,6 +1042,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     stripeError,
     historyError,
     lastUpdatedAt,
+    attachBankAccount,
   } = wallet;
 
   const summaryItems = useMemo<StatItem[]>(() => {
@@ -849,94 +1100,45 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     loadHistory(activeTab, dateFilter, true);
   }, [activeTab, dateFilter, loadHistory]);
 
-  const fetchStripeConnectClientSecret = useCallback(async () => {
-    try {
-      connectFetchErrorRef.current = null;
-      const session = await startStripeOnboarding();
-      return session.clientSecret;
-    } catch (error) {
-      const normalized = error instanceof Error
-        ? error
-        : new Error(t('wallet.paymentServerError', 'Could not connect to the payment server.'));
-      connectFetchErrorRef.current = normalized;
-      throw normalized;
-    }
-  }, [startStripeOnboarding, t]);
-
-  const handleStripeOnboard = useCallback(() => {
-    if (!APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY) {
+  const handleStripeOnboard = useCallback(async () => {
+    if (!isValidClabe(clabe)) {
       setAlertConfig({
         icon: 'error-outline',
         tone: 'error',
-        title: t('wallet.linkErrorTitle', 'Linking error'),
-        message: t('wallet.paymentSetupUnavailable', 'Bank deposits are temporarily unavailable. Please try again later.'),
-        primaryLabel: t('auth.understood', 'Got it'),
+        title: t('wallet.clabeInvalidTitle', 'CLABE inválida'),
+        message: t('wallet.clabeInvalidMessage', 'Escribe una CLABE válida de 18 dígitos.'),
+        primaryLabel: t('auth.understood', 'Entendido'),
       });
       return;
     }
-    connectFetchErrorRef.current = null;
-    connectLoadErrorHandledRef.current = false;
-    setStripeOnboardingVisible(true);
-  }, [t]);
-
-  const finishStripeOnboarding = useCallback(async () => {
     setActionLoading(true);
     try {
-      const account = await refreshStripe(true);
-      const active = account?.status === 'ACTIVE' && account.payoutsEnabled;
+      const result = await attachBankAccount(normalizeClabe(clabe));
+      await refreshStripe(true);
+      await refreshBalance(true);
       setAlertConfig({
-        icon: active ? 'check-circle' : 'info-outline',
-        tone: active ? 'success' : 'warning',
-        title: active
-          ? t('wallet.accountLinkedTitle', 'Account linked')
-          : t('wallet.accountReviewTitle', 'Stripe status updated'),
-        message: active
-          ? t('wallet.accountLinkedMessage', 'Your bank account is connected and ready for deposits.')
-          : t('wallet.accountReviewMessage', 'Stripe still needs information or is reviewing it. You can continue from this screen.'),
-        primaryLabel: t('wallet.done', 'Done'),
+        icon: 'check-circle',
+        tone: 'success',
+        title: t('wallet.accountLinkedTitle', 'Cuenta bancaria vinculada'),
+        message: t('wallet.accountLinkedSuccess', 'Tu cuenta bancaria (••{{last4}}) ha sido vinculada con éxito. Recibirás tus depósitos semanales directamente en esta cuenta.', {
+          last4: result?.clabeLast4 || clabe.slice(-4),
+        }),
+        primaryLabel: t('wallet.done', 'Listo'),
       });
+      setClabe('');
+      setEditingClabe(false);
     } catch (error) {
       setAlertConfig({
         icon: 'error-outline',
         tone: 'error',
-        title: t('wallet.statusRefreshErrorTitle', 'Status update pending'),
-        message: error instanceof Error
-          ? error.message
-          : t('wallet.statusRefreshErrorMessage', 'The latest Stripe status could not be loaded.'),
-        primaryLabel: t('wallet.done', 'Done'),
+        title: t('wallet.linkErrorTitle', 'Error al vincular cuenta'),
+        message: error instanceof Error ? error.message : t('wallet.paymentServerError', 'No se pudo conectar con el servidor de pagos.'),
+        primaryLabel: t('auth.understood', 'Entendido'),
       });
     } finally {
       setActionLoading(false);
     }
-  }, [refreshStripe, t]);
-
-  const handleEmbeddedOnboardingExit = useCallback(() => {
-    setStripeOnboardingVisible(false);
-    if (connectLoadErrorHandledRef.current) return;
-    void finishStripeOnboarding();
-  }, [finishStripeOnboarding]);
-
-  const handleEmbeddedOnboardingLoadError = useCallback(({
-    error,
-  }: {
-    error: { type: string; message?: string };
-  }) => {
-    if (connectLoadErrorHandledRef.current) return;
-    connectLoadErrorHandledRef.current = true;
-    setStripeOnboardingVisible(false);
-    const sessionError = connectFetchErrorRef.current;
-    setAlertConfig({
-      icon: 'error-outline',
-      tone: 'error',
-      title: t('wallet.linkErrorTitle', 'Linking error'),
-      message: sessionError?.message ?? t(
-        'wallet.embeddedOnboardingLoadError',
-        'The secure Stripe form could not be loaded. Try again. Reference: {{code}}.',
-        { code: error.type },
-      ),
-      primaryLabel: t('auth.understood', 'Got it'),
-    });
-  }, [t]);
+  }, [attachBankAccount, clabe, refreshBalance, refreshStripe, t]);
 
   const handleBackupMethod = useCallback(() => {
     setBackupConsentVisible(true);
@@ -974,13 +1176,11 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
   }, [t]);
 
   const handleOnboardingReturn = useCallback((url: string | null) => {
-    if (url === 'godeluxe://wallet/refresh') {
-      handleStripeOnboard();
-      return;
+    if (url === 'godeluxe://wallet/refresh' || url === 'godeluxe://wallet/success') {
+      void refreshStripe(true);
+      void refreshBalance(true);
     }
-    if (url !== 'godeluxe://wallet/success') return;
-    void finishStripeOnboarding();
-  }, [finishStripeOnboarding, handleStripeOnboard]);
+  }, [refreshBalance, refreshStripe]);
 
   const handleBackupReturn = useCallback((url: string | null) => {
     if (!url?.startsWith('godeluxe://wallet/backup/success')) return false;
@@ -1012,9 +1212,10 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     return () => subscription.remove();
   }, [handleBackupReturn, handleOnboardingReturn]);
 
+  const hasLinkedBank = Boolean(stripeAccount?.bankLast4);
   const showConnect = Boolean(
-    stripeAccount &&
-    stripeAccount.status !== 'ACTIVE' &&
+    stripeStatus !== 'loading' &&
+    (!hasLinkedBank || editingClabe) &&
     !stripeError,
   );
   const historyLoading = (wallet.historyStatus === 'idle' || wallet.historyStatus === 'loading') && wallet.transactions.length === 0;
@@ -1035,8 +1236,16 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
       onRetryBalance={() => { refreshBalance(true); }}
       onRetryStripe={() => { refreshStripe(true); }}
       showConnect={showConnect}
+      editingClabe={editingClabe}
+      onEditClabe={() => setEditingClabe(true)}
+      onCancelEditClabe={() => {
+        setEditingClabe(false);
+        setClabe('');
+      }}
       connectLoading={actionLoading}
       onConnect={handleStripeOnboard}
+      clabe={clabe}
+      onClabeChange={value => setClabe(value.replace(/\D/g, '').slice(0, 18))}
       backupMethod={backupMethod}
       onBackupMethod={handleBackupMethod}
       summaryItems={summaryItems}
@@ -1050,6 +1259,8 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
   ), [
     actionLoading,
     backupMethod,
+    clabe,
+    editingClabe,
     handleBackupMethod,
     handleStripeOnboard,
     narrow,
@@ -1189,15 +1400,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
         />
       )}
 
-      <EmbeddedStripeOnboarding
-        visible={stripeOnboardingVisible}
-        publishableKey={APP_CONFIG.REST_API.STRIPE_PUBLISHABLE_KEY}
-        locale={getAppLocale()}
-        title={t('wallet.linkAccountTitle', 'Link bank account')}
-        fetchClientSecret={fetchStripeConnectClientSecret}
-        onExit={handleEmbeddedOnboardingExit}
-        onLoadError={handleEmbeddedOnboardingLoadError}
-      />
+
 
       <BackupCardSetup
         visible={backupSetupVisible}
@@ -1293,10 +1496,280 @@ const styles = StyleSheet.create({
   noticeWarningText: { color: P.warning },
   noticeRetry: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 6 },
   noticeRetryText: { color: P.primary, fontSize: 11, fontWeight: '800' },
+  connectBankCardWrapper: {
+    marginHorizontal: 20,
+    marginBottom: 18,
+    padding: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+    gap: 14,
+  },
+  clabeFieldHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  clabeFieldLabel: {
+    color: P.text,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  counterText: {
+    color: P.textSecondary,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  validBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(0, 200, 83, 0.12)',
+  },
+  validBadgeText: {
+    color: '#00C853',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  clabeInputBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surfaceVariant,
+    paddingHorizontal: 12,
+    gap: 10,
+  },
+  clabeInputBoxValid: {
+    borderColor: '#00C853',
+    backgroundColor: 'rgba(0, 200, 83, 0.04)',
+  },
+  clabeBankIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.05)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clabeBankIconCircleValid: {
+    backgroundColor: 'rgba(0, 200, 83, 0.12)',
+  },
+  clabeInputFormatted: {
+    flex: 1,
+    color: P.text,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 1.5,
+    fontVariant: ['tabular-nums'],
+    paddingVertical: 10,
+  },
+  clearInputButton: {
+    padding: 6,
+  },
+  feedbackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 2,
+  },
+  feedbackText: {
+    color: P.textSecondary,
+    fontSize: 11,
+    fontWeight: '500',
+    lineHeight: 15,
+  },
+  actionButtonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  connectActionActive: {
+    backgroundColor: '#111215',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 5,
+    elevation: 3,
+  },
+  trustBadgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingTop: 4,
+  },
+  trustBadgeItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  trustBadgeDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: P.outlineVariant,
+  },
+  trustBadgeText: {
+    color: P.textSecondary,
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  paymentMethodsCard: {
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    backgroundColor: P.surface,
+  },
+  paymentMethodsSectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: P.textSecondary,
+    letterSpacing: 0.8,
+    marginBottom: 12,
+  },
+  methodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 4,
+  },
+  methodIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  methodDetails: {
+    flex: 1,
+    minWidth: 0,
+  },
+  methodTitle: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: P.textSecondary,
+  },
+  methodValue: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: P.text,
+    marginTop: 1,
+  },
+  methodValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 1,
+  },
+  methodBankName: {
+    flexShrink: 1,
+    marginTop: 0,
+  },
+  methodDigits: {
+    flexShrink: 0,
+    marginTop: 0,
+  },
+  methodSubtext: {
+    fontSize: 11,
+    color: P.textSecondary,
+    marginTop: 2,
+  },
+  methodActionBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: P.surfaceVariant,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+  },
+  methodActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: P.text,
+  },
+  methodSetupBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: P.primary,
+  },
+  methodSetupBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: P.surface,
+  },
+  verifiedCheckPill: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(0, 200, 83, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  methodDivider: {
+    height: 1,
+    backgroundColor: P.outlineVariant,
+    marginVertical: 12,
+  },
+  connectCardColCompact: {
+    marginHorizontal: 0,
+    marginBottom: 0,
+    padding: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+  },
   connectCard: {
     marginHorizontal: 20, marginBottom: 16, minHeight: 84, padding: 16, borderRadius: 20,
     borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
     flexDirection: 'row', alignItems: 'center', gap: 14,
+  },
+  connectCardCol: {
+    marginHorizontal: 20, marginBottom: 16, padding: 16, borderRadius: 20,
+    borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,
+    gap: 12,
+  },
+  connectCardHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: 14,
+  },
+  connectIconSmall: {
+    width: 44, height: 44, borderRadius: 14, backgroundColor: P.primary,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  changeBankBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: P.surfaceVariant,
+    borderWidth: 1,
+    borderColor: P.outlineVariant,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  changeBankBtnText: {
+    color: P.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  cancelEditBankBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+  cancelEditBankText: {
+    color: P.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
   },
   backupCard: {
     marginHorizontal: 20, marginBottom: 16, minHeight: 84, padding: 16, borderRadius: 20,
@@ -1309,6 +1782,9 @@ const styles = StyleSheet.create({
   connectCopy: { flex: 1, minWidth: 0 },
   connectTitle: { color: P.text, fontSize: 14, fontWeight: '800', marginBottom: 3 },
   connectDescription: { color: P.textSecondary, fontSize: 12, lineHeight: 17, fontWeight: '500' },
+  clabeInput: { marginTop: 12, minHeight: 46, borderWidth: 1, borderColor: P.outlineVariant, borderRadius: 12, paddingHorizontal: 12, color: P.text, fontSize: 15, letterSpacing: 1 },
+  connectAction: { marginTop: 10, minHeight: 44, borderRadius: 12, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18 },
+  connectActionText: { color: P.surface, fontSize: 14, fontWeight: '800' },
   navCard: {
     marginHorizontal: 20, marginBottom: 20, padding: 10, borderRadius: 18,
     borderWidth: 1, borderColor: P.outlineVariant, backgroundColor: P.surface,

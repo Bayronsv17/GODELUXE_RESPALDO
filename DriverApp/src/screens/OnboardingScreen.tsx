@@ -147,7 +147,7 @@ export default function OnboardingScreen({ mode, driverFirstName, onExit }: Prop
       description: t('onboarding.safety.description'),
       cta: mode === 'replay'
         ? t('onboarding.backHome')
-        : t('onboarding.goHome'),
+        : t('onboarding.setupPayments'),
     },
   ], [cleanedName, mode, t]);
 

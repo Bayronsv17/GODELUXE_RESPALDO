@@ -3,6 +3,7 @@ import {
   parseConnectSessionBody, parseDriverProfileBody, parseHistoryQuery, parseLocationBody, parseMessageBody, parseNearbyQuery, parseOffersQuery, parseOnboardingLinkBody, parsePageQuery, parsePassengerFeedbackBody,
   parseBackupMethodConfirmBody, parseBackupMethodLinkBody, parseBackupMethodSetupConfirmBody, parseBackupMethodSetupIntentBody,
   parseWalletQuery,
+  parseBankAccountBody,
   parseSessionBody, parseSOSBody, parseTransitionBody,
 } from './contracts.js';
 import { requireDriverIdentity } from './auth.js';
@@ -31,7 +32,7 @@ const routePatterns = [
   /^\/driver\/car$/,
   /^\/driver\/onboarding$/,
   /^\/driver\/profile$/,
-  /^\/driver\/availability$/, /^\/driver\/location$/, /^\/driver\/wallet$/, /^\/driver\/wallet\/(connect-session|onboarding-link|backup-method-link|backup-method\/(confirm|setup-intent|setup-confirm))$/,
+  /^\/driver\/availability$/, /^\/driver\/location$/, /^\/driver\/wallet$/, /^\/driver\/wallet\/(connect-session|bank-account|onboarding-link|backup-method-link|backup-method\/(confirm|setup-intent|setup-confirm))$/,
   /^\/driver\/trips\/history$/, /^\/driver\/payouts$/,
   /^\/driver\/session\/(claim|validate|heartbeat|fcm-token|release)$/,
 ];
@@ -105,6 +106,7 @@ export function createRouter({ service, authConfig, adminService, adminConfig })
       if (method === 'PUT' && path === '/driver/location') return json(200, await sessionCommand(service, identity, event, parseLocationBody, command => service.updateLocation(identity.sub, command)));
       if (method === 'PUT' && path === '/driver/profile') return json(200, await service.upsertDriverProfile(identity.sub, parseDriverProfileBody(parseJsonBody(event))));
       if (method === 'POST' && path === '/driver/wallet/connect-session') return json(200, await sessionCommand(service, identity, event, parseConnectSessionBody, command => service.createConnectSession(identity.sub, command)));
+      if (method === 'POST' && path === '/driver/wallet/bank-account') return json(200, await sessionCommand(service, identity, event, parseBankAccountBody, command => service.attachBankAccount(identity.sub, { ...command, clientIp: event.requestContext?.http?.sourceIp })));
       if (method === 'POST' && path === '/driver/wallet/onboarding-link') return json(200, await sessionCommand(service, identity, event, parseOnboardingLinkBody, command => service.createOnboardingLink(identity.sub, command)));
       if (method === 'POST' && path === '/driver/wallet/backup-method/setup-intent') return json(200, await sessionCommand(service, identity, event, parseBackupMethodSetupIntentBody, command => service.createBackupMethodSetupIntent(identity.sub, command)));
       if (method === 'POST' && path === '/driver/wallet/backup-method/setup-confirm') return json(200, await sessionCommand(service, identity, event, parseBackupMethodSetupConfirmBody, command => service.confirmBackupMethodSetupIntent(identity.sub, command)));

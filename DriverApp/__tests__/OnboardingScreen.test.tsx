@@ -100,7 +100,7 @@ describe('OnboardingScreen', () => {
         nativeEvent: { contentOffset: { x: 390 * 3, y: 0 } },
       });
     });
-    expect(primary().props.accessibilityLabel).toBe('Ir al inicio');
+    expect(primary().props.accessibilityLabel).toBe('Configurar cuenta y tarjeta');
 
     ReactTestRenderer.act(() => primary().props.onPress());
     expect(onExit).toHaveBeenCalledWith('completed');

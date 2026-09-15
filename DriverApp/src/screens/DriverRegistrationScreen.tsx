@@ -7,30 +7,24 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  TextInput,
   Image,
+  TextInput,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
+import { RegistrationField } from '../components/RegistrationField';
+import { VEHICLE_YEARS } from '../utils/registrationValidation';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
 import type { VehicleTier } from '../types';
 import { CANONICAL_DRIVER_SERVICES, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { useDriverRegistration } from '../hooks/useDriverRegistration';
 
-const PHONE_LENGTH = 10;
-const VEHICLE_YEARS = Array.from({ length: 2027 - 1980 + 1 }, (_, index) => String(2027 - index));
 const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
   'Go Taxi': 'registration.serviceDescriptions.goTaxi',
   'Go Select': 'registration.serviceDescriptions.goSelect',
   'Go Deluxe': 'registration.serviceDescriptions.goDeluxe',
   'Go Crew': 'registration.serviceDescriptions.goCrew',
   'Go Green': 'registration.serviceDescriptions.goGreen',
-};
-
-type PhoneNumberInputProps = {
-  value: string;
-  onChangeText: (value: string) => void;
-  editable?: boolean;
 };
 
 type VehicleYearPickerProps = {
@@ -44,8 +38,17 @@ type VehicleYearPickerProps = {
 const formatMexicanPhone = (phone: string) =>
   phone.replace(/^\+52/, '').replace(/(\d{3})(\d{3})(\d{4})/, '$1 $2 $3');
 
-function PhoneNumberInput({ value, onChangeText, editable = true }: PhoneNumberInputProps) {
+const PHONE_LENGTH = 10;
+
+type PhoneNumberInputProps = {
+  value: string;
+  onChangeText: (value: string) => void;
+};
+
+function PhoneNumberInput({ value, onChangeText }: PhoneNumberInputProps) {
+  const { t } = useTranslation();
   const inputRef = React.useRef<TextInput>(null);
+  const [isFocused, setIsFocused] = React.useState(false);
 
   const handleChangeText = (text: string) => {
     onChangeText(text.replace(/\D/g, '').slice(0, PHONE_LENGTH));
@@ -53,39 +56,57 @@ function PhoneNumberInput({ value, onChangeText, editable = true }: PhoneNumberI
 
   return (
     <TouchableOpacity
-      activeOpacity={0.85}
+      activeOpacity={0.9}
       style={styles.phoneDigitsWrap}
-      onPress={() => editable && inputRef.current?.focus()}
+      onPress={() => inputRef.current?.focus()}
     >
       <View style={styles.phoneDigitsRow}>
         {Array.from({ length: PHONE_LENGTH }, (_, index) => {
           const digit = value[index];
-          const isActive = index === Math.min(value.length, PHONE_LENGTH - 1);
+          const isCurrent = index === Math.min(value.length, PHONE_LENGTH - 1) && isFocused;
+          const isFilled = Boolean(digit);
 
           return (
             <React.Fragment key={index}>
-              <View style={[styles.phoneDigitSlot, isActive && styles.phoneDigitSlotActive]}>
-                <Text style={[styles.phoneDigitText, !digit && styles.phoneDigitPlaceholder]}>
-                  {digit || '0'}
+              <View
+                style={[
+                  styles.phoneDigitSlot,
+                  isFilled && styles.phoneDigitSlotFilled,
+                  isCurrent && styles.phoneDigitSlotActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.phoneDigitText,
+                    !digit && styles.phoneDigitPlaceholder,
+                  ]}
+                >
+                  {digit || '·'}
                 </Text>
               </View>
-              {(index === 2 || index === 5) && <View style={styles.phoneDigitGap} />}
+              {(index === 2 || index === 5) && (
+                <View style={styles.phoneDigitSeparator}>
+                  <Text style={styles.phoneDigitSeparatorText}>-</Text>
+                </View>
+              )}
             </React.Fragment>
           );
         })}
       </View>
       <TextInput
         ref={inputRef}
-        style={styles.phoneHiddenInput}
         value={value}
         onChangeText={handleChangeText}
         keyboardType="number-pad"
+        maxLength={PHONE_LENGTH}
+        style={styles.phoneHiddenInput}
         textContentType="telephoneNumber"
         autoComplete="tel"
-        maxLength={PHONE_LENGTH}
-        autoFocus={editable}
-        editable={editable}
-        caretHidden
+        accessibilityLabel={t('registration.enterPhone', 'Phone number')}
+        testID="registration-cellphone"
+        onFocus={() => setIsFocused(true)}
+        onBlur={() => setIsFocused(false)}
+        autoFocus
       />
     </TouchableOpacity>
   );
@@ -143,7 +164,7 @@ export default function DriverRegistrationScreen() {
     footerHeight, setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms,
     lastName, setLastName, firstName, setFirstName, city, setCity, curp, setCurp,
     vehicleBrand, setVehicleBrand, vehicleModel, setVehicleModel, vehicleYear, setVehicleYear,
-    vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor,
+    vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, fieldsToCorrect, fieldErrors,
     setSelectedTier, canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen,
     inePhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount,
     isStep1Valid, isStep2Valid, isStep3Valid, isStep4Valid, isStep5Valid,
@@ -215,10 +236,10 @@ export default function DriverRegistrationScreen() {
                 </View>
               ) : (
                 <View style={styles.phoneInputRow}>
-                <View style={styles.countryCodeBox}>
-                  <Text style={styles.countryCodeText}>🇲🇽 +52</Text>
-                  <Icon name="chevron-down" size={16} color="#1C1C1E" />
-                </View>
+                  <View style={styles.countryCodeBox}>
+                    <Text style={styles.countryCodeText}>🇲🇽 +52</Text>
+                    <Icon name="chevron-down" size={16} color="#1C1C1E" />
+                  </View>
                   <PhoneNumberInput value={cellphone} onChangeText={setCellphone} />
                 </View>
               )}
@@ -228,7 +249,7 @@ export default function DriverRegistrationScreen() {
                   {acceptedTerms && <Icon name="checkmark" size={14} color="#FFF" />}
                 </View>
                 <Text style={styles.termsText}>
-                  He leído y acepto los Términos y condiciones
+                  {t('registration.phoneTermsShort')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -236,88 +257,39 @@ export default function DriverRegistrationScreen() {
 
           {step === 2 && (
             <View style={styles.stepBlock}>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.lastNamePlural', 'Last name(s)')}</Text>
-                <TextInput style={styles.cleanInput} value={lastName} onChangeText={setLastName} />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.firstNamePlural', 'First name(s)')}</Text>
-                <TextInput style={styles.cleanInput} value={firstName} onChangeText={setFirstName} />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.city', 'City')}</Text>
-                <TextInput style={styles.cleanInput} value={city} onChangeText={setCity} />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>CURP</Text>
-                <TextInput 
-                  style={styles.cleanInput} 
-                  value={curp} 
-                  onChangeText={(txt) => setCurp(txt.toUpperCase())} 
-                  autoCapitalize="characters" 
-                  maxLength={18}
-                  placeholder="ABCD123456HXXXXX00"
-                  placeholderTextColor="#C7C7CC"
-                />
+              <RegistrationField field="lastName" label={t('registration.lastNamePlural', 'Last name(s)')} value={lastName} onChangeText={setLastName} autoCapitalize="words" />
+              <RegistrationField field="firstName" label={t('registration.firstNamePlural', 'First name(s)')} value={firstName} onChangeText={setFirstName} autoCapitalize="words" />
+              <RegistrationField field="city" label={t('registration.city', 'City')} value={city} onChangeText={setCity} autoCapitalize="words" />
+              <RegistrationField field="curp" label="CURP" value={curp} onChangeText={text => setCurp(text.toUpperCase())} autoCapitalize="characters" placeholder="ABCD123456HXXXXX00">
                 <TouchableOpacity activeOpacity={0.7} onPress={openCurpLookup}>
-                  <Text style={styles.linkText}>{t('registration.curpHelper', 'To find your CURP click the following link')}</Text>
+                  <Text style={styles.linkText}>{t('registration.curpHelper')}</Text>
                 </TouchableOpacity>
-              </View>
-
+              </RegistrationField>
             </View>
           )}
 
           {step === 3 && (
             <View style={styles.stepBlock}>
-
               <View style={styles.inputGroup}>
                 <Text style={styles.inputLabel}>{t('registration.vehicleYear', 'Vehicle year')}</Text>
                 <VehicleYearPicker
                   value={vehicleYear}
                   placeholder={t('registration.yearPlaceholder', 'Select the year')}
                   isOpen={isYearPickerOpen}
-                  onToggle={() => setIsYearPickerOpen((current) => !current)}
-                  onSelect={(year) => {
-                    setVehicleYear(year);
-                    setIsYearPickerOpen(false);
-                  }}
+                  onToggle={() => setIsYearPickerOpen(current => !current)}
+                  onSelect={year => { setVehicleYear(year); setIsYearPickerOpen(false); }}
                 />
+                {Boolean(vehicleYear && fieldErrors.vehicleYear) && (
+                  <Text accessibilityLiveRegion="polite" style={styles.inputError}>
+                    {t(fieldErrors.vehicleYear!.key)}
+                  </Text>
+                )}
               </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.vehicleBrand', 'Vehicle brand')}</Text>
-                <TextInput style={styles.cleanInput} value={vehicleBrand} onChangeText={setVehicleBrand} />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.vehicleModel', 'Vehicle model')}</Text>
-                <TextInput style={styles.cleanInput} value={vehicleModel} onChangeText={setVehicleModel} />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.vehiclePlate', 'License plate')}</Text>
-                <TextInput 
-                  style={styles.cleanInput} 
-                  value={vehiclePlate} 
-                  onChangeText={(txt) => setVehiclePlate(txt.toUpperCase())} 
-                  autoCapitalize="characters" 
-                />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.driverLicenseNumber', 'Driver license number')}</Text>
-                <TextInput style={styles.cleanInput} value={licenseNumberText} onChangeText={setLicenseNumberText} autoCapitalize="characters" />
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>{t('registration.carColor', 'Car color')}</Text>
-                <TextInput style={styles.cleanInput} value={autoColor} onChangeText={setAutoColor} placeholder={t('registration.carColorExample', 'Ex: Black')} placeholderTextColor="#C7C7CC" />
-              </View>
-
+              <RegistrationField field="vehicleBrand" label={t('registration.vehicleBrand', 'Vehicle brand')} value={vehicleBrand} onChangeText={setVehicleBrand} />
+              <RegistrationField field="vehicleModel" label={t('registration.vehicleModel', 'Vehicle model')} value={vehicleModel} onChangeText={setVehicleModel} />
+              <RegistrationField field="vehiclePlate" label={t('registration.vehiclePlate', 'License plate')} value={vehiclePlate} onChangeText={text => setVehiclePlate(text.toUpperCase())} autoCapitalize="characters" />
+              <RegistrationField field="licenseNumberText" label={t('registration.driverLicenseNumber', 'Driver license number')} value={licenseNumberText} onChangeText={setLicenseNumberText} autoCapitalize="characters" placeholder={t('registration.driverLicenseFormat')} />
+              <RegistrationField field="autoColor" label={t('registration.carColor', 'Car color')} value={autoColor} onChangeText={setAutoColor} placeholder={t('registration.carColorExample', 'Ex: Black')} />
             </View>
           )}
 
@@ -431,6 +403,7 @@ export default function DriverRegistrationScreen() {
           </TouchableOpacity>
         )}
         
+
         {step === 2 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep2Valid && styles.disabledBtn]} disabled={!isStep2Valid} onPress={handleNext}>
             <Text style={[styles.mainBtnText, !isStep2Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
@@ -533,13 +506,13 @@ const styles = StyleSheet.create({
   },
 
   mainTitle: { fontSize: 26, fontWeight: '700', color: '#1C1C1E', marginBottom: 32 },
-  phoneInputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 12, marginBottom: 24, minWidth: 0 },
+  phoneInputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 24, minWidth: 0 },
   verifiedPhoneRow: { flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: '#E5E5EA', paddingBottom: 18, marginBottom: 24 },
   verifiedPhoneIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#15803D', alignItems: 'center', justifyContent: 'center' },
   verifiedPhoneNumber: { color: '#1C1C1E', fontSize: 18, fontWeight: '700' },
   verifiedPhoneCaption: { color: '#6E6E73', fontSize: 13, marginTop: 3 },
-  countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 10, paddingVertical: 9, borderRadius: 20, marginRight: 10, gap: 4, flexShrink: 0 },
-  countryCodeText: { color: '#1C1C1E', fontSize: 14, fontWeight: '600' },
+  countryCodeBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', paddingHorizontal: 10, height: 44, borderRadius: 12, marginRight: 8, gap: 4, flexShrink: 0, borderWidth: 1, borderColor: '#E5E5EA' },
+  countryCodeText: { color: '#1C1C1E', fontSize: 14, fontWeight: '700' },
   phoneDigitsWrap: {
     flex: 1,
     minWidth: 0,
@@ -551,27 +524,45 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   phoneDigitSlot: {
-    width: 13,
-    height: 34,
+    flex: 1,
+    maxWidth: 22,
+    height: 44,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#E5E5EA',
+    backgroundColor: '#F8F9FA',
     alignItems: 'center',
     justifyContent: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: 'transparent',
+    marginHorizontal: 1,
+  },
+  phoneDigitSlotFilled: {
+    borderColor: '#1C1C1E',
+    backgroundColor: '#FFFFFF',
   },
   phoneDigitSlotActive: {
-    borderBottomColor: '#1C1C1E',
+    borderColor: '#FF6A00',
+    backgroundColor: '#FFFFFF',
   },
   phoneDigitText: {
     color: '#1C1C1E',
-    fontSize: 19,
+    fontSize: 17,
     fontWeight: '700',
     textAlign: 'center',
   },
   phoneDigitPlaceholder: {
     color: '#C7C7CC',
+    fontSize: 18,
+    fontWeight: '400',
   },
-  phoneDigitGap: {
-    width: 4,
+  phoneDigitSeparator: {
+    width: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  phoneDigitSeparatorText: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
   },
   phoneHiddenInput: {
     position: 'absolute',
@@ -587,6 +578,9 @@ const styles = StyleSheet.create({
   inputGroup: {
     marginBottom: 24,
   },
+  inputHint: { color: '#636366', fontSize: 13, lineHeight: 18, marginTop: 8 },
+  inputError: { color: '#B42318', fontSize: 13, lineHeight: 18, marginTop: 6 },
+  inputInvalid: { borderBottomColor: '#B42318' },
   inputLabel: {
     color: '#6b7280',
     fontSize: 14,

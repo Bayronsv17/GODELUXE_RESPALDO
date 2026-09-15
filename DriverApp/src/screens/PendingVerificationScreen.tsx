@@ -10,74 +10,33 @@ interface Props {
   onSignOut: () => void;
 }
 
-interface StatusRowProps {
-  icon: string;
-  iconBackground: string;
-  iconColor: string;
-  title: string;
-  description: string;
-}
-
-function StatusRow({ icon, iconBackground, iconColor, title, description }: StatusRowProps) {
-  return (
-    <View style={styles.statusRow}>
-      <View style={[styles.rowIcon, { backgroundColor: iconBackground }]}>
-        <Icon name={icon} size={19} color={iconColor} />
-      </View>
-      <View style={styles.rowCopy}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowDescription}>{description}</Text>
-      </View>
-    </View>
-  );
-}
-
 export function PendingVerificationScreen({ onSignOut }: Props) {
   const { t } = useTranslation();
   usePendingVerification();
 
   return (
-    <EdgeToEdgeScreen style={styles.root} contentStyle={styles.page} keyboardAvoiding={false}>
+    <EdgeToEdgeScreen style={styles.root} scroll scrollContentStyle={styles.page} keyboardAvoiding={false}>
       <View style={styles.header}>
         <Text style={styles.brand}>GO DELUXE</Text>
       </View>
 
       <View style={styles.main}>
-        <View style={styles.iconCircle}>
-          <Icon name="clipboard-check-outline" size={36} color="#A36F1F" />
+        <View style={styles.statusIcon}>
+          <Icon name="clipboard-check-outline" size={36} color={C.textSecond} />
         </View>
 
-        <Text style={styles.eyebrow}>{t('pending.eyebrow', 'APPLICATION STATUS')}</Text>
-        <Text style={styles.title}>{t('pending.title', 'Your documents are under review')}</Text>
+        <Text style={styles.title}>{t('pending.title', 'Documents under review')}</Text>
         <Text style={styles.message}>
-          {t('pending.message', 'We received your information and our team is now validating it.')}
+          {t('pending.nextStep', 'Once approved, you can continue in the app. You do not need to upload your documents again.')}
         </Text>
 
-        <View style={styles.statusCard}>
-          <StatusRow
-            icon="check"
-            iconBackground="#EAF8EF"
-            iconColor="#238A50"
-            title={t('pending.receivedTitle', 'Documents received')}
-            description={t('pending.receivedDescription', 'Your information was uploaded successfully.')}
-          />
-          <View style={styles.rowDivider} />
-          <StatusRow
-            icon="clock-outline"
-            iconBackground="#FAF2E4"
-            iconColor="#A36F1F"
-            title={t('pending.reviewTitle', 'Review in progress')}
-            description={t('pending.reviewDescription', 'We are validating your documentation.')}
-          />
-        </View>
-
-        <View style={styles.activationCard}>
-          <Icon name="bell-outline" size={19} color={C.textSecond} />
-          <View style={styles.activationCopy}>
-            <Text style={styles.activationTitle}>{t('pending.autoActivationTitle', 'Automatic access')}</Text>
-            <Text style={styles.activationDescription}>
-              {t('pending.autoActivationDescription', 'Once approved, you will enter the app directly.')}
-            </Text>
+        <View style={styles.statusCard} testID="pending-review-card">
+          <View style={styles.statusIconSmall}>
+            <Icon name="clock-outline" size={20} color="#A36F1F" />
+          </View>
+          <View style={styles.statusCopy}>
+            <Text style={styles.statusTitle}>{t('pending.reviewTitle', 'Review in progress')}</Text>
+            <Text style={styles.statusDescription}>{t('pending.reviewDescription', 'Your documents were received and are being validated.')}</Text>
           </View>
         </View>
       </View>
@@ -100,7 +59,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   page: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: 24,
   },
   header: {
@@ -118,24 +77,16 @@ const styles = StyleSheet.create({
   main: {
     alignItems: 'center',
     flex: 1,
-    justifyContent: 'flex-start',
-    paddingTop: 42,
+    justifyContent: 'center',
+    paddingTop: 24,
+    paddingBottom: 48,
   },
-  iconCircle: {
+  statusIcon: {
     alignItems: 'center',
-    backgroundColor: '#FAF2E4',
-    borderRadius: 40,
-    height: 80,
+    height: 56,
     justifyContent: 'center',
     marginBottom: 18,
-    width: 80,
-  },
-  eyebrow: {
-    color: '#A36F1F',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1,
-    marginBottom: 8,
+    width: 56,
   },
   title: {
     color: C.textPrimary,
@@ -156,80 +107,38 @@ const styles = StyleSheet.create({
   },
   statusCard: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E9E9ED',
+    backgroundColor: '#FAF2E4',
+    borderColor: '#F0E1C4',
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: 'row',
-    marginTop: 28,
-    overflow: 'hidden',
-    paddingHorizontal: 18,
-    paddingVertical: 5,
+    marginTop: 24,
+    maxWidth: 380,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     width: '100%',
   },
-  statusRow: {
+  statusIconSmall: {
     alignItems: 'center',
-    flexDirection: 'row',
-    paddingVertical: 13,
-  },
-  rowIcon: {
-    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
     borderRadius: 18,
     height: 36,
     justifyContent: 'center',
     marginRight: 12,
     width: 36,
   },
-  rowCopy: {
-    flex: 1,
-  },
-  rowTitle: {
-    color: C.textPrimary,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  rowDescription: {
-    color: C.textMuted,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 2,
-  },
-  rowDivider: {
-    backgroundColor: '#EEEEF1',
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 48,
-  },
-  activationCard: {
-    alignItems: 'flex-start',
-    backgroundColor: '#F7F7F8',
-    borderRadius: 14,
-    flexDirection: 'row',
-    marginTop: 14,
-    padding: 14,
-    width: '100%',
-  },
-  activationCopy: {
-    flex: 1,
-    marginLeft: 10,
-  },
-  activationTitle: {
-    color: C.textSecond,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  activationDescription: {
-    color: C.textMuted,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 2,
-  },
+  statusCopy: { flex: 1 },
+  statusTitle: { color: C.textPrimary, fontSize: 14, fontWeight: '800' },
+  statusDescription: { color: C.textSecond, fontSize: 12, lineHeight: 17, marginTop: 3 },
   signOutButton: {
     alignItems: 'center',
     alignSelf: 'center',
     flexDirection: 'row',
     justifyContent: 'center',
-    paddingBottom: 18,
-    paddingTop: 14,
+    minHeight: 48,
+    paddingBottom: 12,
+    paddingHorizontal: 16,
+    paddingTop: 12,
   },
   signOutButtonText: {
     color: C.textMuted,

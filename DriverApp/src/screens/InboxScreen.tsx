@@ -11,6 +11,8 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { Order } from '../types';
 import ChatScreen from './ChatScreen';
 import { useDriverStore } from '../store/useDriverStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { useChatStore } from '../store/useChatStore';
 import { C } from '../theme/colors';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +24,9 @@ interface Props {
 
 export default function InboxScreen({ activeOrder, onBack }: Props) {
     const { driverAccount: user } = useDriverStore();
+    const userId = useAuthStore(state => state.authUser?.userId);
+    const supportChannelId = userId ? `support-${userId}` : '';
+    const unreadSupport = useChatStore(state => supportChannelId ? state.unreadByOrder[supportChannelId] ?? 0 : 0);
     const [chatOpen, setChatOpen] = useState(false);
     const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
     const insets = useSafeAreaInsets();
@@ -48,6 +53,17 @@ export default function InboxScreen({ activeOrder, onBack }: Props) {
             </View>
 
             <View style={styles.body}>
+                {supportChannelId ? (
+                    <TouchableOpacity style={styles.chatCard} accessibilityRole="button" accessibilityLabel={t('chat.supportTitle')} onPress={() => openChat(supportChannelId)} testID="inbox-support">
+                        <View style={styles.avatarWrap}><Icon name="headset" size={22} color={C.textPrimary} /></View>
+                        <View style={styles.cardInfo}>
+                            <Text style={styles.cardTitle}>{t('chat.supportTitle')}</Text>
+                            <Text style={styles.cardSub}>{t('inbox.supportHint')}</Text>
+                        </View>
+                        {unreadSupport > 0 ? <Text style={styles.cardTitle}>{unreadSupport}</Text> : null}
+                        <Icon name="chevron-right" size={20} color={C.textMuted} />
+                    </TouchableOpacity>
+                ) : null}
 
                 {/* Sección de conversaciones */}
                 {activeOrder ? <Text style={styles.sectionLabel}>{t('inbox.conversations', 'CONVERSATIONS')}</Text> : null}

@@ -80,10 +80,11 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
 
   const translateY = useRef(new Animated.Value(0)).current;
   const [sheetHeight, setSheetHeight] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(COLLAPSED_VISIBLE_HEIGHT);
   const [collapsed, setCollapsed] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const collapsedOffset = sheetHeight > 0
-    ? Math.max(0, sheetHeight - COLLAPSED_VISIBLE_HEIGHT)
+    ? Math.max(0, sheetHeight - headerHeight - insets.bottom - 16)
     : fallbackCollapsedOffset;
   const collapsedOffsetRef = useRef(collapsedOffset);
   const isCollapsed = useRef(false);
@@ -215,7 +216,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         onLayout={handleSheetLayout}
         style={[
           styles.bottomCard,
-          { paddingBottom: Math.max(insets.bottom, 20) },
+          { paddingBottom: insets.bottom + 20 },
           { maxHeight: sheetMaxHeight },
           isNarrowScreen && styles.bottomCardNarrow,
           { transform: [{ translateY }] }
@@ -226,6 +227,7 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         <View
           testID="online-sheet-header"
           style={styles.headerPressArea}
+          onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}
           accessibilityRole="button"
           accessibilityLabel={collapsed
             ? t('online.expandPanel', 'Expand online details')
@@ -250,15 +252,23 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
             </View>
             <View style={styles.compactStatusText}>
               <Text style={styles.onlineStatusLabel}>{t('online.onlineStatus', 'ONLINE')}</Text>
-              <Text style={styles.compactSearchLabel} numberOfLines={1}>
-                {hasDiscoveryError
-                  ? t('online.searchUnavailableCompact', 'Retrying trip requests')
-                  : t('online.searchingCompact', 'Searching for trips')}
-              </Text>
+              <Animated.View
+                testID="online-compact-search"
+                accessibilityElementsHidden={!collapsed}
+                importantForAccessibility={collapsed ? 'auto' : 'no-hide-descendants'}
+                style={{ opacity: translateY.interpolate({
+                  inputRange: [0, Math.max(1, collapsedOffset * 0.7), Math.max(2, collapsedOffset)],
+                  outputRange: [0, 0, 1],
+                  extrapolate: 'clamp',
+                }) }}
+              >
+                <Text style={styles.compactSearchLabel} numberOfLines={1}>
+                  {hasDiscoveryError
+                    ? t('online.searchUnavailableCompact', 'Retrying trip requests')
+                    : t('online.searchingCompact', 'Searching for trips')}
+                </Text>
+              </Animated.View>
             </View>
-            {hasDiscoveryError
-              ? <AppIcon name="sync-problem" size={22} color="#D4AF37" />
-              : <SearchPulse reduceMotion={reduceMotion} />}
             <AppIcon
               name={collapsed ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
               size={24}
@@ -269,12 +279,15 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
         </View>
 
         <Animated.View
+          testID="online-expanded-search"
+          accessibilityElementsHidden={collapsed}
+          importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}
           style={[
             styles.searchStatusCard,
             {
               opacity: translateY.interpolate({
-                inputRange: [0, Math.max(1, collapsedOffset * 0.58), Math.max(2, collapsedOffset)],
-                outputRange: [1, 0.25, 0],
+                inputRange: [0, Math.max(1, collapsedOffset * 0.55), Math.max(2, collapsedOffset)],
+                outputRange: [1, 0, 0],
                 extrapolate: 'clamp',
               }),
             },
@@ -307,6 +320,8 @@ export const HomeStateOnline: React.FC<Props> = React.memo(({ onDisconnect, load
 
         {/* Contenido colapsable: estadísticas y salida de turno. */}
         <Animated.View
+          accessibilityElementsHidden={collapsed}
+          importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}
           style={[
             styles.collapsibleContent,
             {
@@ -360,12 +375,20 @@ const styles = StyleSheet.create({
   wrapper: {
     justifyContent: 'flex-end',
     zIndex: 10,
+    overflow: 'hidden',
   },
   compactStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 48,
-    paddingBottom: 8,
+    minHeight: 60,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginHorizontal: 2,
+    marginBottom: 8,
+    borderRadius: 16,
+    backgroundColor: '#FAF9F6',
+    borderWidth: 1,
+    borderColor: '#E8E5DE',
   },
   onlineDotHalo: {
     width: 24,

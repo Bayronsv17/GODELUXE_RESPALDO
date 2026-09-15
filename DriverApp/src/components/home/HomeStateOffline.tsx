@@ -37,10 +37,11 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
 
   const translateY = useRef(new Animated.Value(0)).current;
   const [sheetHeight, setSheetHeight] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(COLLAPSED_VISIBLE_HEIGHT);
   const [collapsed, setCollapsed] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const collapsedOffset = sheetHeight > 0
-    ? Math.max(0, sheetHeight - COLLAPSED_VISIBLE_HEIGHT)
+    ? Math.max(0, sheetHeight - headerHeight - insets.bottom - 16)
     : fallbackCollapsedOffset;
   const collapsedOffsetRef = useRef(collapsedOffset);
   const isCollapsed = useRef(false);
@@ -155,6 +156,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
         <View
           testID="offline-sheet-header"
           style={styles.handleArea}
+          onLayout={event => setHeaderHeight(Math.ceil(event.nativeEvent.layout.height))}
           accessibilityRole="button"
           accessibilityLabel={collapsed ? t('offline.expandPanel', 'Expand offline details') : t('offline.collapsePanel', 'Collapse offline details')}
           accessibilityHint={t('offline.panelHint', 'Shows your status and shift controls')}
@@ -195,7 +197,7 @@ export const HomeStateOffline: React.FC<Props> = React.memo(({ onConnect, onOpen
         </View>
 
         {/* ── Contenido colapsable (Estadísticas y Botón) ── */}
-        <View style={styles.content}>
+        <View style={styles.content} pointerEvents={collapsed ? 'none' : 'auto'} accessibilityElementsHidden={collapsed} importantForAccessibility={collapsed ? 'no-hide-descendants' : 'auto'}>
           {/* Strip de estadísticas unificado */}
           <HomeWalletSummary />
 
@@ -227,6 +229,7 @@ const styles = StyleSheet.create({
   wrapper: {
     justifyContent: 'flex-end',
     zIndex: 10,
+    overflow: 'hidden',
   },
   mapDimLayer: {
     ...StyleSheet.absoluteFillObject,

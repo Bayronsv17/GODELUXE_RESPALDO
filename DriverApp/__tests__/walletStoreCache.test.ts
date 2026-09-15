@@ -21,6 +21,7 @@ jest.mock('../src/utils/secureStorage', () => ({
 }));
 
 const baseSnapshot = {
+  ownerId: 'driver-a',
   walletBalance: {
     available: 28336,
     pending: 0,
@@ -64,6 +65,7 @@ const baseSnapshot = {
   },
   activeTab: 'TRIPS' as const,
   dateFilter: 'ALL' as const,
+  backupMethod: null,
   fetchedAt: 1_000,
   stripeFetchedAt: 1_000,
 };

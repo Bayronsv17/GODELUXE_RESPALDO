@@ -11,6 +11,7 @@ import {
   getDriverWallet,
   listDriverPayouts,
   listDriverTripHistory,
+  attachDriverBankAccount,
 } from '../services/driverApiService';
 import type { DriverWalletSummary, Order, StripeConnectAccount, WalletBalance, WalletTransaction } from '../types';
 import {
@@ -192,7 +193,7 @@ export function useWalletData({
     setBalanceError(null);
     setStripeError(null);
     try {
-      const summary = await getDriverWallet({ refreshStripe: true });
+      const summary = await getDriverWallet();
       if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
       const balance = toWalletBalance(summary);
       const account = summary.account as StripeConnectAccount | null;
@@ -480,6 +481,13 @@ export function useWalletData({
     currentHistory?.fetchedAt ?? 0,
   ) || null;
 
+  const attachBankAccount = useCallback(async (clabe: string) => {
+    return attachDriverBankAccount({
+      clabe,
+      idempotencyKey: `wallet-bank-${Date.now()}`,
+    });
+  }, []);
+
   return {
     activeTab,
     dateFilter,
@@ -511,5 +519,6 @@ export function useWalletData({
     confirmBackupMethodSetup,
     startBackupMethodSetupIntent,
     confirmBackupMethodSetupIntent,
+    attachBankAccount,
   };
 }

@@ -266,6 +266,17 @@ export function parseWalletQuery(query = {}) {
   return { refreshStripe: query.refreshStripe === 'true' };
 }
 
+export function parseBankAccountBody(value) {
+  const body = objectBody(value);
+  exactKeys(body, ['clabe', 'idempotencyKey']);
+  const clabe = requiredString(body.clabe, 'clabe', 18).replace(/\s+/g, '');
+  if (!/^\d{18}$/.test(clabe)) throw badRequest('INVALID_FIELD', 'clabe must contain 18 digits', { field: 'clabe' });
+  const weights = [3, 7, 1];
+  const sum = clabe.slice(0, 17).split('').reduce((total, digit, index) => total + (Number(digit) * weights[index % 3]) % 10, 0);
+  if ((10 - (sum % 10)) % 10 !== Number(clabe[17])) throw badRequest('INVALID_FIELD', 'clabe checksum is invalid', { field: 'clabe' });
+  return { clabe, idempotencyKey: requiredString(body.idempotencyKey, 'idempotencyKey', 128) };
+}
+
 export function parseHistoryQuery(query = {}) {
   exactKeys(query, ['limit', 'nextToken', 'fromDate']);
   const page = parsePageQuery({ limit: query.limit, nextToken: query.nextToken });

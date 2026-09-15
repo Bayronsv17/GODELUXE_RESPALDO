@@ -516,3 +516,76 @@ test('private driver profile is identity-bound and idempotent', async () => {
     error => error.code === 'DOCUMENT_NOT_OWNED',
   );
 });
+
+test('attachBankAccount creates account with provider.id and attaches CLABE', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, email: 'driver@example.test' };
+  repository.profile = {
+    driverSub: 'driver-1', firstName: 'Ada', lastName: 'Lovelace', phone: '+521234567890',
+    city: 'Tepic', curp: 'LOAA000101HDFABC09',
+  };
+  const calls = [];
+  repository.attachStripeAccount = async (providerId, driverSub, accountId, now) => {
+    calls.push({ operation: 'attachStripeAccount', providerId, driverSub, accountId, now });
+    repository.provider = { ...repository.provider, stripeAccountId: accountId };
+    return repository.provider;
+  };
+  const service = new DriverService({
+    repository,
+    tables,
+    clock: () => new Date('2026-02-03T04:05:06.000Z'),
+    stripeConnect: {
+      async createAccount(input) {
+        calls.push({ operation: 'createAccount', input });
+        return { accountId: 'acct_new_bank' };
+      },
+      async attachBankAccount(input) {
+        calls.push({ operation: 'attachBankAccount', input });
+        return { accountId: input.accountId, bankAccountId: 'ba_123', last4: '1234', status: 'ACTIVE' };
+      },
+    },
+  });
+
+  const result = await service.attachBankAccount('driver-1', {
+    clabe: '012180015678901234',
+    clientIp: '192.168.1.5',
+    idempotencyKey: 'bank-test-1',
+  });
+
+  assert.equal(result.accountId, 'acct_new_bank');
+  assert.equal(result.bankAccountId, 'ba_123');
+  assert.equal(result.clabeLast4, '1234');
+  assert.equal(result.status, 'ACTIVE');
+  assert.deepEqual(calls[0], {
+    operation: 'createAccount',
+    input: {
+      driverSub: 'driver-1',
+      email: 'driver@example.test',
+      displayName: 'Ada Lovelace',
+      profile: {
+        driverSub: 'driver-1', firstName: 'Ada', lastName: 'Lovelace', phone: '+521234567890',
+        city: 'Tepic', curp: 'LOAA000101HDFABC09',
+      },
+      clientIp: '192.168.1.5',
+      idempotencyKey: 'connect-account-v2:driver-1',
+    },
+  });
+  assert.deepEqual(calls[1], {
+    operation: 'attachStripeAccount',
+    providerId: 'p-1',
+    driverSub: 'driver-1',
+    accountId: 'acct_new_bank',
+    now: '2026-02-03T04:05:06.000Z',
+  });
+  assert.deepEqual(calls[2], {
+    operation: 'attachBankAccount',
+    input: {
+      accountId: 'acct_new_bank',
+      clabe: '012180015678901234',
+      driverSub: 'driver-1',
+      clientIp: '192.168.1.5',
+      idempotencyKey: 'bank-account:driver-1:bank-test-1',
+    },
+  });
+});
+

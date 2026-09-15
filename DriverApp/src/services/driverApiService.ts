@@ -835,6 +835,14 @@ export const createDriverConnectSession = async ({
   return payload;
 };
 
+export const attachDriverBankAccount = async ({ clabe, idempotencyKey }: { clabe: string; idempotencyKey: string }) => {
+  const payload = await request<{ accountId: string; bankAccountId: string; clabeLast4: string; status: string }>('/driver/wallet/bank-account', {
+    method: 'POST', requireDriverSession: true, body: { clabe, idempotencyKey },
+  });
+  if (!payload.accountId || !payload.bankAccountId || !/^\d{4}$/.test(payload.clabeLast4)) throw new DriverApiError('La cuenta bancaria no fue confirmada.', { code: 'INVALID_BANK_ACCOUNT_RESPONSE' });
+  return payload;
+};
+
 export const listDriverPayouts = async (nextToken?: string | null): Promise<DriverPayoutPage> => {
   const payload = await request<DriverPayoutPage>('/driver/payouts', { query: { nextToken } });
   const payoutStatuses = new Set(['PENDING', 'IN_TRANSIT', 'PAID', 'FAILED', 'CANCELED']);

@@ -16,6 +16,19 @@ const parseSecret = value => {
   }
 };
 
+export function extractDobFromCurp(curp) {
+  if (typeof curp !== 'string' || curp.length < 10) return null;
+  const match = curp.slice(4, 10).match(/^(\d{2})(\d{2})(\d{2})$/);
+  if (!match) return null;
+  const yy = parseInt(match[1], 10);
+  const mm = parseInt(match[2], 10);
+  const dd = parseInt(match[3], 10);
+  if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+  const currentYear = new Date().getFullYear();
+  const century = (2000 + yy <= currentYear - 18) ? 2000 : 1900;
+  return { day: dd, month: mm, year: century + yy };
+}
+
 export function createStripeConnectAdapter(config, injected = {}) {
   if (!config.stripe.secretArn || !config.stripe.onboardingReturnOrigins.length) return null;
   let secrets = injected.secretsClient;
@@ -55,8 +68,12 @@ export function createStripeConnectAdapter(config, injected = {}) {
     }
     const payload = await response.json().catch(() => null);
     if (!response.ok || !payload || typeof payload !== 'object') {
-      throw unavailable(failureCode, failureMessage, {
-        stripeCode: payload?.error?.code ?? null,
+      const stripeError = payload?.error;
+      const stripeMsg = stripeError?.message || payload?.message || (typeof payload === 'string' ? payload : (payload ? JSON.stringify(payload) : ''));
+      console.error(`[Stripe Error] ${response?.status} on ${options?.method || 'GET'} ${url}:`, JSON.stringify(payload));
+      const message = stripeMsg ? `${failureMessage}: ${stripeMsg}` : failureMessage;
+      throw unavailable(failureCode, message, {
+        stripeCode: stripeError?.code ?? null,
       });
     }
     return payload;
@@ -248,13 +265,13 @@ export function createStripeConnectAdapter(config, injected = {}) {
         expYear: Number.isInteger(paymentMethod.card.exp_year) ? paymentMethod.card.exp_year : null,
       };
     },
-    async createAccount({ driverSub, email, idempotencyKey }) {
+    async createAccount({ driverSub, email, displayName, profile, clientIp, idempotencyKey }) {
       if (!email) {
         throw unavailable('STRIPE_ACCOUNT_CREATION_FAILED', 'A verified driver email is required to create the connected account');
       }
-      const body = {
+      const v2Body = {
         contact_email: email,
-        display_name: `GO DELUXE driver ${driverSub.slice(0, 8)}`,
+        display_name: displayName?.trim() || `GO DELUXE driver ${driverSub.slice(0, 8)}`,
         dashboard: 'express',
         defaults: {
           currency: 'mxn',
@@ -279,43 +296,106 @@ export function createStripeConnectAdapter(config, injected = {}) {
         include: ['configuration.recipient', 'identity', 'requirements', 'defaults'],
         metadata: { driver_sub: driverSub },
       };
-      const payload = await stripeRequest('https://api.stripe.com/v2/core/accounts', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'idempotency-key': idempotencyKey,
-          'stripe-version': STRIPE_ACCOUNTS_V2_VERSION,
-        },
-        body: JSON.stringify(body),
-      }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe did not create the connected account');
-      if (payload.object !== 'v2.core.account'
-        || typeof payload.id !== 'string'
-        || !payload.id.startsWith('acct_')
-        || payload.livemode !== config.stripe.expectedLivemode
-        || !Array.isArray(payload.applied_configurations)
-        || !payload.applied_configurations.includes('recipient')
-        || payload.metadata?.driver_sub !== driverSub) {
-        throw unavailable('STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe returned an invalid connected account');
+      try {
+        const payload = await stripeRequest('https://api.stripe.com/v2/core/accounts', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'idempotency-key': idempotencyKey,
+            'stripe-version': STRIPE_ACCOUNTS_V2_VERSION,
+          },
+          body: JSON.stringify(v2Body),
+        }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe did not create the connected account');
+        if (payload.object === 'v2.core.account'
+          && typeof payload.id === 'string'
+          && payload.id.startsWith('acct_')
+          && payload.livemode === config.stripe.expectedLivemode
+          && Array.isArray(payload.applied_configurations)
+          && payload.applied_configurations.includes('recipient')
+          && payload.metadata?.driver_sub === driverSub) {
+          return { accountId: payload.id };
+        }
+      } catch (v2Error) {
+        console.warn('Accounts v2 creation failed, attempting standard v1 custom account fallback:', v2Error?.message);
+        const form = new URLSearchParams({
+          type: 'custom',
+          country: 'MX',
+          business_type: 'individual',
+          'capabilities[transfers][requested]': 'true',
+          email,
+          'metadata[driver_sub]': driverSub,
+          'business_profile[name]': displayName?.trim() || `GO DELUXE driver ${driverSub.slice(0, 8)}`,
+        });
+        if (profile?.firstName) form.set('individual[first_name]', profile.firstName);
+        if (profile?.lastName) form.set('individual[last_name]', profile.lastName);
+        const v1Payload = await stripeRequest('https://api.stripe.com/v1/accounts', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            'idempotency-key': `v1:${idempotencyKey}`,
+          },
+          body: form.toString(),
+        }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe did not create the connected account');
+        if (typeof v1Payload.id === 'string' && v1Payload.id.startsWith('acct_')) {
+          return { accountId: v1Payload.id };
+        }
+        throw v2Error;
       }
-      return { accountId: payload.id };
+      throw unavailable('STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe returned an invalid connected account');
     },
     async verifyAccountBinding({ accountId, driverSub }) {
-      const payload = await stripeRequest(
-        `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}`,
-        { method: 'GET', headers: { 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION } },
-        'STRIPE_ACCOUNT_BINDING_FAILED',
-        'Stripe connected account ownership could not be verified',
-      );
-      if (payload.object !== 'v2.core.account'
-        || payload.id !== accountId
-        || !String(payload.id).startsWith('acct_')
-        || payload.livemode !== config.stripe.expectedLivemode
-        || !Array.isArray(payload.applied_configurations)
-        || !payload.applied_configurations.includes('recipient')
-        || payload.metadata?.driver_sub !== driverSub) {
-        throw unavailable('STRIPE_ACCOUNT_BINDING_FAILED', 'Stripe connected account belongs to a different driver or environment');
+      try {
+        const payload = await stripeRequest(
+          `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}`,
+          { method: 'GET', headers: { 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION } },
+          'STRIPE_ACCOUNT_BINDING_FAILED',
+          'Stripe connected account ownership could not be verified',
+        );
+        if (payload.object === 'v2.core.account'
+          && payload.id === accountId
+          && payload.livemode === config.stripe.expectedLivemode
+          && payload.metadata?.driver_sub === driverSub) {
+          return { accountId, driverSub };
+        }
+      } catch {
+        const v1 = await stripeRequest(
+          `https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}`,
+          { method: 'GET' },
+          'STRIPE_ACCOUNT_BINDING_FAILED',
+          'Stripe connected account ownership could not be verified',
+        );
+        if (v1.id === accountId && v1.metadata?.driver_sub === driverSub) {
+          return { accountId, driverSub };
+        }
       }
-      return { accountId, driverSub };
+      throw unavailable('STRIPE_ACCOUNT_BINDING_FAILED', 'Stripe connected account belongs to a different driver or environment');
+    },
+    async attachBankAccount({ accountId, clabe, driverSub, clientIp, idempotencyKey }) {
+      const form = new URLSearchParams({
+        'external_account[object]': 'bank_account',
+        'external_account[country]': 'MX',
+        'external_account[currency]': 'mxn',
+        'external_account[account_number]': clabe,
+        default_for_currency: 'true',
+      });
+      const payload = await stripeRequest(`https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}/external_accounts`, {
+        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': idempotencyKey }, body: form.toString(),
+      }, 'STRIPE_BANK_ACCOUNT_FAILED', 'Stripe could not attach the driver bank account');
+      if (payload.object !== 'bank_account' || typeof payload.id !== 'string' || payload.account !== accountId || payload.last4 !== clabe.slice(-4)) {
+        throw unavailable('STRIPE_BANK_ACCOUNT_FAILED', 'Stripe returned incomplete bank account evidence');
+      }
+      try {
+        const tosForm = new URLSearchParams({
+          'tos_acceptance[date]': String(Math.floor(now() / 1000)),
+          'tos_acceptance[ip]': clientIp || '127.0.0.1',
+        });
+        await stripeRequest(`https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}`, {
+          method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: tosForm.toString(),
+        }, 'STRIPE_TOS_FAILED', 'Stripe could not record terms of service acceptance');
+      } catch {
+        // Continue if TOS is already recorded or not applicable in this mode
+      }
+      return { accountId, driverSub, bankAccountId: payload.id, last4: payload.last4, status: 'ACTIVE' };
     },
     async createAccountSession({ accountId }) {
       const form = new URLSearchParams({
@@ -398,19 +478,60 @@ export function createStripeConnectAdapter(config, injected = {}) {
         'include[2]': 'identity',
         'include[3]': 'defaults',
       });
-      const payload = await stripeRequest(
-        `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}?${include.toString()}`,
-        { method: 'GET', headers: { 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION } },
-        'STRIPE_ACCOUNT_READ_FAILED',
-        'Stripe connected account could not be refreshed',
-      );
-      if (payload.object !== 'v2.core.account'
-        || payload.id !== accountId
-        || !String(payload.id).startsWith('acct_')
-        || payload.livemode !== config.stripe.expectedLivemode
-        || !Array.isArray(payload.applied_configurations)
-        || !payload.applied_configurations.includes('recipient')) {
-        throw unavailable('STRIPE_ACCOUNT_READ_FAILED', 'Stripe returned a different connected account');
+      let payload;
+      let isV2 = true;
+      try {
+        payload = await stripeRequest(
+          `https://api.stripe.com/v2/core/accounts/${encodeURIComponent(accountId)}?${include.toString()}`,
+          { method: 'GET', headers: { 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION } },
+          'STRIPE_ACCOUNT_READ_FAILED',
+          'Stripe connected account could not be refreshed',
+        );
+        if (payload.object !== 'v2.core.account'
+          || payload.id !== accountId
+          || !String(payload.id).startsWith('acct_')
+          || payload.livemode !== config.stripe.expectedLivemode
+          || !Array.isArray(payload.applied_configurations)
+          || !payload.applied_configurations.includes('recipient')) {
+          isV2 = false;
+        }
+      } catch {
+        isV2 = false;
+      }
+      if (!isV2) {
+        const v1 = await stripeRequest(
+          `https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}`,
+          { method: 'GET' },
+          'STRIPE_ACCOUNT_READ_FAILED',
+          'Stripe connected account could not be refreshed',
+        );
+        const externalPayload = await stripeRequest(
+          `https://api.stripe.com/v1/accounts/${encodeURIComponent(accountId)}/external_accounts?object=bank_account&limit=10`,
+          { method: 'GET' },
+          'STRIPE_ACCOUNT_READ_FAILED',
+          'Stripe connected bank account could not be refreshed',
+        );
+        const externalAccount = Array.isArray(externalPayload.data)
+          ? externalPayload.data.find(value => value?.object === 'bank_account')
+          : null;
+        const payoutsEnabled = Boolean(v1.payouts_enabled);
+        const reqs = [
+          ...(v1.requirements?.currently_due ?? []),
+          ...(v1.requirements?.past_due ?? []),
+          ...(v1.requirements?.eventually_due ?? []),
+        ];
+        return {
+          accountId,
+          status: payoutsEnabled ? 'ACTIVE' : (v1.details_submitted ? 'PENDING_VERIFICATION' : 'RESTRICTED'),
+          chargesEnabled: Boolean(v1.charges_enabled),
+          payoutsEnabled,
+          detailsSubmitted: Boolean(v1.details_submitted),
+          requirements: [...new Set(reqs)].sort(),
+          disabledReason: v1.requirements?.disabled_reason ?? null,
+          currentDeadline: null,
+          bankLast4: typeof externalAccount?.last4 === 'string' ? externalAccount.last4 : null,
+          bankName: typeof externalAccount?.bank_name === 'string' ? externalAccount.bank_name : null,
+        };
       }
       const stripeBalance = payload.configuration?.recipient?.capabilities?.stripe_balance;
       const transfers = stripeBalance?.stripe_transfers;

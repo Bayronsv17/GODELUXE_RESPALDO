@@ -5,9 +5,7 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Platform,
   Alert,
-  Linking,
   Modal,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -19,6 +17,8 @@ import { useTranslation } from 'react-i18next';
 import { T } from '../theme/typography';
 import { C } from '../theme/colors';
 import CancelTripModal from '../components/CancelTripModal';
+import { PaymentSetupDialog } from '../components/PaymentSetupDialog';
+import { NavigationAppDialog } from '../components/NavigationAppDialog';
 import PassengerPreferencesCard from '../components/PassengerPreferencesCard';
 import { HomeMenuSheet } from '../components/HomeMenuSheet';
 import { RoutePointMarker } from '../components/HomeMap/RoutePointMarker';
@@ -106,7 +106,7 @@ const getInstructionIconName = (maneuver?: string) => {
 const isPickupPhase = (status: DriverStatus) =>
   status === 'ACCEPTED' || status === 'PICKING_UP_CLIENT' || status === 'ARRIVED';
 
-export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void }) {
+export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet }: { onSwitchAccount: () => Promise<void> | void; onOpenDrawer?: () => void; onOpenWallet?: () => void }) {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
   const { user, car, setCar, lastLocation } = useDriverStore(
@@ -157,6 +157,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   const [isCancelModalVisible, setIsCancelModalVisible] = useState(false);
   const [chatOrderId, setChatOrderId] = useState<string | null>(null);
   const [showRatingScreen, setShowRatingScreen] = useState(false);
+  const [navigationDestination, setNavigationDestination] = useState<{ latitude: number; longitude: number } | null>(null);
   // Order discovery and backend location reporting must only use a fresh GPS
   // reading. Route rendering may temporarily use the last known coordinate so
   // accepting an order never removes the route while Android obtains a new fix.
@@ -167,10 +168,11 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   }, []);
 
   const recovery = useTripRecovery({ setCar, clearTravelInfo: clearRouteMetrics });
+  const { bootstrapOpenOrders } = recovery;
   const reconcileAvailability = useCallback(async (signal: AbortSignal) => {
     const current = bootstrapCarRef.current;
-    if (current) await recovery.bootstrapOpenOrders(current, signal, () => bootstrapCarRef.current);
-  }, [recovery.bootstrapOpenOrders]);
+    if (current) await bootstrapOpenOrders(current, signal, () => bootstrapCarRef.current);
+  }, [bootstrapOpenOrders]);
   const discovery = useOrderDiscovery({
     enabled: isOnline,
     activeOrder,
@@ -198,7 +200,6 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   useDriverChatSync(activeOrder?.id, user?.userId);
 
   const { handleDecline, ordersQueue } = discovery;
-  const { bootstrapOpenOrders } = recovery;
   const {
     finishCompletedFlow,
     handleAccept,
@@ -214,6 +215,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
   // ─── Cierre automático de modales si el viaje activo es cancelado externamente ───
   useEffect(() => {
     if (!activeOrder) {
+      setNavigationDestination(null);
       setChatOrderId(prev => (prev && !prev.startsWith('support-') ? null : prev));
       setIsCancelModalVisible(false);
     }
@@ -610,11 +612,7 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
     if (!activeOrder) return;
     const lat = isPickupPhase(driverStatus) ? activeOrder.originLatitude : activeOrder.destLatitude;
     const lng = isPickupPhase(driverStatus) ? activeOrder.originLongitude : activeOrder.destLongitude;
-    const url = Platform.select({
-      ios: `maps:0,0?q=${lat},${lng}`,
-      android: `geo:0,0?q=${lat},${lng}`,
-    });
-    if (url) Linking.openURL(url);
+    setNavigationDestination({ latitude: lat, longitude: lng });
   }, [activeOrder, driverStatus]);
 
   if (showRatingScreen && completedOrder) {
@@ -842,6 +840,16 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer }: { onSwitch
         onSwitchAccount={handleSwitchAccountFromMenu}
         onCancelTripPress={handleOpenCancelModal}
       />
+      <NavigationAppDialog destination={navigationDestination} onDismiss={() => setNavigationDestination(null)} />
+
+      <PaymentSetupDialog
+        visible={Boolean(actions.paymentSetupRequired)}
+        onDismiss={actions.dismissPaymentSetup}
+        onConfigure={() => {
+          actions.dismissPaymentSetup();
+          onOpenWallet?.();
+        }}
+      />
 
       <CancelTripModal
         visible={isCancelModalVisible}
@@ -955,6 +963,7 @@ function RouteLayer({
         lineJoin="round"
         resetOnChange
       />
+
       <MapViewDirections
         key={`${routePlan.key}:main`}
         origin={routePlan.origin}

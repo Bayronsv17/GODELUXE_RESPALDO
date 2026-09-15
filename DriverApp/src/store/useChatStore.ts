@@ -12,6 +12,8 @@ import { create } from 'zustand';
 
 export interface ChatMessage {
     id: string;
+    /** Stable list identity while a server acknowledgement replaces a temporary ID. */
+    renderKey?: string;
     senderId: string;
     senderRole: string;
     plainText: string;
@@ -55,12 +57,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     setMessages: (orderId, messages) =>
         set(state => {
             const existing = state.messagesByOrder[orderId] ?? [];
+            const serverMessages = messages.map(message => {
+                const local = existing.find(item => item.id === message.id);
+                return local ? { ...message, renderKey: local.renderKey ?? local.id } : message;
+            });
             const serverIds = new Set(messages.map(message => message.id));
-            const localOnly = existing.filter(message =>
-                (message.status === 'PENDING' || message.status === 'FAILED') && !serverIds.has(message.id),
-            );
+            // A history request can start before a send is acknowledged. Keep
+            // local messages missing from that older snapshot, including SENT.
+            const localOnly = existing.filter(message => !serverIds.has(message.id));
             return {
-                messagesByOrder: { ...state.messagesByOrder, [orderId]: sortMessages([...messages, ...localOnly]) },
+                messagesByOrder: { ...state.messagesByOrder, [orderId]: sortMessages([...serverMessages, ...localOnly]) },
             };
         }),
 
@@ -78,9 +84,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 };
             }
 
-            const pendingMatch = existing.find(m => m.status === 'PENDING' && m.senderId === message.senderId && m.plainText === message.plainText);
+            const pendingMatch = message.status === 'SENT' ? existing.find(m => m.status === 'PENDING' && m.senderId === message.senderId && m.plainText === message.plainText) : undefined;
             if (pendingMatch) {
-                const reconciled = existing.map(m => m.id === pendingMatch.id ? { ...m, id: message.id, status: 'SENT' as const } : m);
+                const reconciled = existing.map(m => m.id === pendingMatch.id ? { ...m, renderKey: m.renderKey ?? m.id, id: message.id, status: 'SENT' as const } : m);
                 return { messagesByOrder: { ...state.messagesByOrder, [orderId]: sortMessages(reconciled) } };
             }
 
@@ -118,12 +124,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     updateMessageId: (orderId, oldId, newId, status) =>
         set(state => {
             const existing = state.messagesByOrder[orderId] ?? [];
-            const alreadyHasNewId = existing.some(m => m.id === newId);
+            const local = existing.find(m => m.id === oldId);
+            const alreadyHasNewId = oldId !== newId && existing.some(m => m.id === newId);
 
             // Si el mensaje real ya llegó por suscripción, eliminamos el optimista temporal (oldId)
             const updated = alreadyHasNewId
-                ? existing.filter(m => m.id !== oldId)
-                : existing.map(m => m.id === oldId ? { ...m, id: newId, status: status ?? m.status } : m);
+                ? existing.filter(m => m.id !== oldId).map(m => m.id === newId ? { ...m, renderKey: local?.renderKey ?? local?.id ?? m.renderKey, status: status ?? m.status } : m)
+                : existing.map(m => m.id === oldId ? { ...m, renderKey: m.renderKey ?? m.id, id: newId, status: status ?? m.status } : m);
 
             return {
                 messagesByOrder: {

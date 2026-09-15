@@ -113,6 +113,21 @@ describe('DriverRegistrationScreen responsive layout', () => {
     expect(scrollContentStyle.paddingBottom).toBe(116);
   });
 
+  it('explains a short license identifier and preserves letters and numbers', async () => {
+    mockRegistrationDraft = JSON.stringify({ step: 3, vehicleBrand: 'Ford', vehicleModel: 'Focus', vehicleYear: '2024', vehiclePlate: 'ABC1234', licenseNumberText: 'A1', autoColor: 'Blanco' });
+    let tree: ReactTestRenderer.ReactTestRenderer;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(<DriverRegistrationScreen />);
+    });
+    const license = () => tree!.root.findAllByType(TextInput).find(input => input.props.accessibilityLabel === 'Driver license number')!;
+    expect(tree!.root.findByProps({ testID: 'registration-licenseNumberText-feedback' })).toBeTruthy();
+    expect(tree!.root.findByProps({ testID: 'registration-footer' }).findByType(TouchableOpacity).props.disabled).toBe(true);
+    ReactTestRenderer.act(() => license().props.onChangeText('MX-12345'));
+    expect(license().props.value).toBe('MX-12345');
+    expect(tree!.root.findByProps({ testID: 'registration-footer' }).findByType(TouchableOpacity).props.disabled).toBe(false);
+    ReactTestRenderer.act(() => tree!.unmount());
+  });
+
   it('shows document upload progress while the final registration submit is running', async () => {
     const { uploadProviderDocumentsIfNeeded } = require('../src/services/documentUploadService');
     const { submitProviderOnboarding } = require('../src/services/providerOnboardingService');

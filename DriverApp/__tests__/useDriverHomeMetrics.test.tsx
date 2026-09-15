@@ -44,7 +44,7 @@ describe('useDriverHomeMetrics', () => {
     });
 
     expect(mockWallet).toHaveBeenCalledTimes(1);
-    expect(mockWallet).toHaveBeenCalledWith({ refreshStripe: true });
+    expect(mockWallet).toHaveBeenCalledWith();
     expect(useOrderStore.getState()).toMatchObject({
       availableBalance: 126.5,
       pendingBalance: 500,

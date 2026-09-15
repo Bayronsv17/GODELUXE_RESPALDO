@@ -486,6 +486,7 @@ Resources:
         Location: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/location, Method: PUT } }
         Wallet: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet, Method: GET } }
         WalletConnectSession: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/connect-session, Method: POST } }
+        WalletBankAccount: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/bank-account, Method: POST } }
         WalletOnboarding: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/onboarding-link, Method: POST } }
         WalletBackupSetupIntent: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-intent, Method: POST } }
         WalletBackupSetupConfirm: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-confirm, Method: POST } }

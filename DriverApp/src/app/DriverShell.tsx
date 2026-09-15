@@ -54,19 +54,24 @@ export function DriverShell({
     closeOverlay();
   }, [closeOverlay]);
 
+  const handleApprovalGuideExit = useCallback((reason: OnboardingExitReason) => {
+    if (reason === 'completed') navigate('wallet');
+    onExitOnboarding(reason);
+  }, [navigate, onExitOnboarding]);
+
   if (hasOnboarding) {
     return (
       <OnboardingScreen
         mode="approval"
         driverFirstName={driverAccount.firstName}
-        onExit={onExitOnboarding}
+        onExit={handleApprovalGuideExit}
       />
     );
   }
 
   return (
     <View style={styles.container}>
-      <HomeScreen onSwitchAccount={onSignOut} onOpenDrawer={openDrawer} />
+      <HomeScreen onSwitchAccount={onSignOut} onOpenDrawer={openDrawer} onOpenWallet={() => navigate('wallet')} />
 
       {(overlay.showWallet || closingOverlayRoute === 'wallet') && (
         <ScreenOverlay

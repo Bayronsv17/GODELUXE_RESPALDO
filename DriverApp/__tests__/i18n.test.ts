@@ -1,5 +1,5 @@
 import { NativeModules } from 'react-native';
-import i18n, { resolveDeviceLanguage } from '../src/i18n';
+import i18n, { getAppLocale, resolveDeviceLanguage } from '../src/i18n';
 
 const criticalKeys = [
   'drawer.home',
@@ -79,8 +79,21 @@ describe('driver i18n', () => {
     }
   });
 
+  it('uses Mexican formatting for both Spanish locales and keeps accents in the auth flow', async () => {
+    for (const language of ['es-MX', 'es-US']) {
+      NativeModules.RNLocalize = { getLocales: () => [{ languageTag: language }] };
+      expect(resolveDeviceLanguage()).toBe('es');
+      await i18n.changeLanguage(language);
+      expect(getAppLocale()).toBe('es-MX');
+      expect(i18n.t('auth.email')).toBe('Correo electrónico');
+      expect(i18n.t('auth.password')).toBe('Contraseña');
+      expect(i18n.t('auth.login')).toBe('Iniciar sesión');
+      expect(i18n.t('registration.yearPlaceholder')).toBe('Selecciona el año');
+    }
+  });
+
   it('keeps English and Spanish resource trees aligned for screen namespaces', () => {
-    const namespaces = ['drawer', 'wallet', 'performance', 'profile', 'chat', 'inbox', 'summary', 'onboarding'];
+    const namespaces = ['auth', 'registration', 'rating', 'drawer', 'wallet', 'performance', 'profile', 'chat', 'inbox', 'summary', 'onboarding'];
     const enBundle = i18n.getResourceBundle('en', 'translation');
     const esBundle = i18n.getResourceBundle('es', 'translation');
 

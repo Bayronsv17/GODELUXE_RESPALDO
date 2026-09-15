@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createStripeConnectAdapter } from '../src/adapters/stripe-connect.js';
+import { createStripeConnectAdapter, extractDobFromCurp } from '../src/adapters/stripe-connect.js';
 
 const config = {
   region: 'us-east-1',
@@ -204,6 +204,29 @@ test('creates one Accounts v2 recipient through a backend-only idempotent reques
   assert.deepEqual(accountBody.include, ['configuration.recipient', 'identity', 'requirements', 'defaults']);
   assert.equal(accountBody.metadata.driver_sub, 'driver-sub');
   assert.equal(requests[0].options.body.includes('sk_test_value'), false);
+});
+
+test('falls back to Stripe v1 custom account when Accounts v2 creation fails', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_value' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.includes('/v2/core/accounts')) {
+        return { ok: false, status: 400, async json() { return { error: { message: 'v2 not supported' } }; } };
+      }
+      return { ok: true, async json() { return { id: 'acct_v1_fallback', object: 'account' }; } };
+    },
+  });
+  const result = await adapter.createAccount({
+    driverSub: 'driver-sub-v1', email: 'driver@v1.test', idempotencyKey: 'connect-account-v2:driver-sub-v1',
+  });
+  assert.deepEqual(result, { accountId: 'acct_v1_fallback' });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].url, 'https://api.stripe.com/v2/core/accounts');
+  assert.equal(requests[1].url, 'https://api.stripe.com/v1/accounts');
+  assert.match(requests[1].options.body, /type=custom/);
+  assert.match(requests[1].options.body, /country=MX/);
 });
 
 test('creates a least-privilege embedded AccountSession without disabling Stripe authentication', async () => {
@@ -446,3 +469,40 @@ test('fails before contacting Stripe when the secret mode conflicts with the sta
   );
   assert.equal(contacted, false);
 });
+
+test('extractDobFromCurp extracts valid date of birth', () => {
+  assert.deepEqual(extractDobFromCurp('LOAA000101HDFABC09'), { day: 1, month: 1, year: 2000 });
+  assert.deepEqual(extractDobFromCurp('GARC901225HMCRRX01'), { day: 25, month: 12, year: 1990 });
+  assert.equal(extractDobFromCurp('invalid'), null);
+});
+
+test('attachBankAccount attaches the 18-digit CLABE and accepts TOS', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_bank' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url.includes('/external_accounts')) {
+        return { ok: true, async json() { return {
+          id: 'ba_test123', object: 'bank_account', account: 'acct_driver', last4: '1234',
+        }; } };
+      }
+      return { ok: true, async json() { return { id: 'acct_driver' }; } };
+    },
+  });
+
+  const result = await adapter.attachBankAccount({
+    accountId: 'acct_driver',
+    clabe: '012180015678901234',
+    driverSub: 'driver-1',
+    clientIp: '192.168.1.1',
+    idempotencyKey: 'bank-idem-1',
+  });
+
+  assert.equal(result.accountId, 'acct_driver');
+  assert.equal(result.last4, '1234');
+  assert.equal(result.status, 'ACTIVE');
+  assert.match(requests[0].options.body, /account_number%5D=012180015678901234/);
+  assert.match(requests[0].options.body, /default_for_currency=true/);
+});
+

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Car, DriverTripTransition, Order, VehicleTier } from '../types';
@@ -53,6 +53,8 @@ export const useTripActions = ({
   const { t } = useTranslation();
   const isConnected = useOfflineQueueStore(state => state.isConnected);
   const inFlightRef = useRef(false);
+  const [paymentSetupRequired, setPaymentSetupRequired] = useState(false);
+  const dismissPaymentSetup = useCallback(() => setPaymentSetupRequired(false), []);
   const driverStatus = useOrderStore(state => state.driverStatus);
   const isTogglingAvailability = useOrderStore(state => state.isTogglingAvailability);
 
@@ -118,9 +120,13 @@ export const useTripActions = ({
       store.setDriverStatus(nextAvailable ? 'ONLINE' : 'OFFLINE');
       if (nextAvailable) void refreshOffers();
     } catch (error) {
+      if ((error as { code?: string })?.code === 'DRIVER_FINANCIAL_SETUP_REQUIRED') {
+        setPaymentSetupRequired(true);
+        return;
+      }
       Alert.alert(
         t('orderAlerts.availabilityErrorTitle', 'No se pudo cambiar tu disponibilidad'),
-        error instanceof Error ? error.message : t('orderAlerts.unknown', 'Error desconocido'),
+        t('orderAlerts.availabilityErrorMessage', 'We could not update your availability. Check your connection and try again.'),
       );
     } finally {
       useOrderStore.getState().setIsTogglingAvailability(false);
@@ -153,6 +159,10 @@ export const useTripActions = ({
       // whether it can return. A failed claim is not a voluntary decline.
       store.removeOrderFromQueue(selected.id);
       void refreshOffers();
+      if ((error as { code?: string })?.code === 'DRIVER_FINANCIAL_SETUP_REQUIRED') {
+        setPaymentSetupRequired(true);
+        return;
+      }
       Alert.alert(
         t('orderAlerts.unavailableTitle', 'Viaje no disponible'),
         error instanceof Error ? error.message : t('orderAlerts.unavailableMessage', 'Otro conductor tomo este viaje.'),
@@ -238,6 +248,8 @@ export const useTripActions = ({
   }, []);
 
   return {
+    paymentSetupRequired,
+    dismissPaymentSetup,
     driverStatus,
     isTogglingAvailability,
     toggleAvailability,

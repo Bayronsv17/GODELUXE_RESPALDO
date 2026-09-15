@@ -77,6 +77,13 @@ describe('HomeStateOnline', () => {
     const header = tree.root.findByProps({ testID: 'online-sheet-header' });
     expect(header.props.accessibilityState).toEqual({ expanded: true });
     expect(header.props.accessibilityActions).toEqual([{ name: 'collapse' }]);
+    expect(tree.root.findByProps({ testID: 'online-compact-search' }).props.accessibilityElementsHidden).toBe(true);
+    expect(tree.root.findByProps({ testID: 'online-expanded-search' }).props.accessibilityElementsHidden).toBe(false);
+
+    ReactTestRenderer.act(() => {
+      tree.root.findByProps({ testID: 'online-bottom-sheet' }).props.onLayout({ nativeEvent: { layout: { height: 400 } } });
+      header.props.onLayout({ nativeEvent: { layout: { height: 96 } } });
+    });
 
     ReactTestRenderer.act(() => {
       header.props.onAccessibilityAction({ nativeEvent: { actionName: 'collapse' } });
@@ -85,6 +92,10 @@ describe('HomeStateOnline', () => {
     const collapsedHeader = tree.root.findByProps({ testID: 'online-sheet-header' });
     expect(collapsedHeader.props.accessibilityState).toEqual({ expanded: false });
     expect(collapsedHeader.props.accessibilityActions).toEqual([{ name: 'expand' }]);
+    expect(tree.root.findByProps({ testID: 'online-compact-search' }).props.accessibilityElementsHidden).toBe(false);
+    expect(tree.root.findByProps({ testID: 'online-expanded-search' }).props.accessibilityElementsHidden).toBe(true);
+    // 96 px header + 20 px system navigation + 16 px breathing room remain visible.
+    expect(Animated.spring).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ toValue: 268 }));
   });
 
   it('calls end shift once and exposes its loading state', () => {

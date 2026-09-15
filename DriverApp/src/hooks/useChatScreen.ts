@@ -23,6 +23,9 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
     const [inputText, setInputText] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [isLoading, setIsLoading] = useState(!isLoaded(orderId));
+    const [historyFailed, setHistoryFailed] = useState(false);
+    const [historyAttempt, setHistoryAttempt] = useState(0);
+    const retryHistory = useCallback(() => setHistoryAttempt(value => value + 1), []);
 
     const flatListRef = useRef<FlatList>(null);
     const isMounted = useRef(true);
@@ -47,6 +50,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
         }
 
         const loadHistory = async () => {
+            setHistoryFailed(false);
             try {
                 const items = await fetchOrderMessages({ orderId });
                 if (active && isMounted.current) {
@@ -54,9 +58,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
                     markLoaded(orderId);
                 }
             } catch {
-                if (__DEV__) {
-                    void 0;
-                }
+                if (active && isMounted.current) setHistoryFailed(true);
             } finally {
                 if (active && isMounted.current) setIsLoading(false);
             }
@@ -66,7 +68,7 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
         return () => {
             active = false;
         };
-    }, [orderId, isLoaded, markLoaded, setMessages]);
+    }, [orderId, isLoaded, markLoaded, setMessages, historyAttempt]);
 
     // Suscripción en tiempo real activa mientras la pantalla de chat esté montada
     useEffect(() => {
@@ -156,6 +158,8 @@ export function useChatScreen({ orderId, driver }: UseChatScreenProps) {
         setInputText,
         isSending,
         isLoading,
+        historyFailed,
+        retryHistory,
         handleSend,
         handleRetry,
         flatListRef,

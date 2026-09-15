@@ -33,6 +33,10 @@ jest.mock('../src/config/appConfig', () => ({
   APP_CONFIG: { REST_API: { STRIPE_PUBLISHABLE_KEY: 'pk_test_driver' } },
 }));
 
+jest.mock('../src/services/driverApiService', () => ({
+  attachDriverBankAccount: jest.fn().mockResolvedValue({ accountId: 'acct_1', bankAccountId: 'ba_1', clabeLast4: '1234', status: 'ACTIVE' }),
+}));
+
 const balance = {
   available: 12000,
   pending: 0,
@@ -84,6 +88,12 @@ const baseWallet = (): any => ({
   confirmBackupMethodSetup: jest.fn(),
   startBackupMethodSetupIntent: jest.fn(),
   confirmBackupMethodSetupIntent: jest.fn(),
+  attachBankAccount: jest.fn(async (clabe: string) => {
+    return (require('../src/services/driverApiService').attachDriverBankAccount)({
+      clabe,
+      idempotencyKey: `wallet-bank-${Date.now()}`,
+    });
+  }),
 });
 
 const renderWallet = (overrides: Record<string, unknown> = {}) => {
@@ -147,30 +157,33 @@ describe('WalletScreen', () => {
     expect(result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).props.accessibilityRole).toBe('button');
   });
 
-  it('opens Stripe embedded onboarding inside the wallet', async () => {
-    const startStripeOnboarding = jest.fn().mockResolvedValue({
-      clientSecret: 'ek_test_embedded_session_secret_123',
-      accountId: 'acct_test',
-      expiresAt: '2027-01-01T00:00:00.000Z',
-    });
+  it('attaches bank account natively with 18-digit CLABE and never mounts embedded Stripe onboarding', async () => {
+    const { attachDriverBankAccount } = require('../src/services/driverApiService');
+    const refreshStripe = jest.fn().mockResolvedValue({ status: 'ACTIVE', payoutsEnabled: true, bankLast4: '1234' });
+    const refreshBalance = jest.fn().mockResolvedValue(balance);
     const result = renderWallet({
       stripeAccount: { status: 'NOT_CONNECTED', chargesEnabled: false, payoutsEnabled: false },
       stripeStatus: 'success',
-      startStripeOnboarding,
+      refreshStripe,
+      refreshBalance,
     });
     renderers.push(result.renderer);
+
+    const clabeInput = result.renderer.root.findByProps({ testID: 'wallet-clabe-input' });
+    ReactTestRenderer.act(() => {
+      clabeInput.props.onChangeText('646180157012345676');
+    });
 
     await ReactTestRenderer.act(async () => {
       await result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).props.onPress();
     });
 
-    const connectOptions = jest.mocked(loadConnectAndInitialize).mock.results.at(-1)?.value as {
-      fetchClientSecret: () => Promise<string>;
-    };
-    await connectOptions.fetchClientSecret();
-    expect(startStripeOnboarding).toHaveBeenCalledTimes(1);
-    expect(result.renderer.root.findByProps({ testID: 'wallet-stripe-connect-embedded' })).toBeTruthy();
-    expect(result.renderer.root.findByProps({ testID: 'mock-connect-account-onboarding' })).toBeTruthy();
+    expect(attachDriverBankAccount).toHaveBeenCalledWith(expect.objectContaining({
+      clabe: '646180157012345676',
+    }));
+    expect(refreshStripe).toHaveBeenCalledWith(true);
+    expect(result.renderer.root.findAllByProps({ testID: 'wallet-stripe-connect-embedded' })).toHaveLength(0);
+    expect(result.renderer.root.findAllByProps({ testID: 'mock-connect-account-onboarding' })).toHaveLength(0);
   });
 
   it('shows designed consent and opens native PaymentSheet for backup-card setup', async () => {
@@ -255,5 +268,41 @@ describe('WalletScreen', () => {
     ReactTestRenderer.act(() => retry.props.onPress());
 
     expect(result.wallet.loadHistory).toHaveBeenCalledWith('TRIPS', 'ALL', true);
+  });
+
+  it('displays linked bank card and active status when bank account is configured, hiding raw input unless edit is clicked', () => {
+    const result = renderWallet({
+      stripeAccount: {
+        status: 'RESTRICTED',
+        chargesEnabled: false,
+        payoutsEnabled: false,
+        bankLast4: '7897',
+        bankName: 'BBVA',
+      },
+      stripeStatus: 'success',
+    });
+    renderers.push(result.renderer);
+
+    // Shows change button
+    const changeBtn = result.renderer.root.findByProps({ testID: 'wallet-change-bank' });
+    expect(changeBtn).toBeTruthy();
+
+    // Raw CLABE input is NOT displayed initially
+    expect(result.renderer.root.findAllByProps({ testID: 'wallet-clabe-input' })).toHaveLength(0);
+
+    // Clicking "Cambiar" opens the input field and cancel button
+    ReactTestRenderer.act(() => {
+      changeBtn.props.onPress();
+    });
+
+    expect(result.renderer.root.findByProps({ testID: 'wallet-clabe-input' })).toBeTruthy();
+    const cancelBtn = result.renderer.root.findByProps({ testID: 'wallet-cancel-change-bank' });
+    expect(cancelBtn).toBeTruthy();
+
+    // Canceling hides the input field again
+    ReactTestRenderer.act(() => {
+      cancelBtn.props.onPress();
+    });
+    expect(result.renderer.root.findAllByProps({ testID: 'wallet-clabe-input' })).toHaveLength(0);
   });
 });

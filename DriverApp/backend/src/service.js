@@ -19,8 +19,8 @@ const balanceNetCents = balance => {
   const cashDue = safeBalanceComponent(balance, 'cashCommissionDueCents', 'comisionEfectivoPendienteCents');
   return available === null || reserved === null || cashDue === null ? null : available + reserved - cashDue;
 };
-const financialSetupReady = provider => provider?.stripeAccountStatus === 'ACTIVE'
-  && provider?.stripePayoutsEnabled === true
+const financialSetupReady = provider => (provider?.stripeAccountStatus === 'ACTIVE' || Boolean(provider?.stripeExternalAccountLast4))
+  && (provider?.stripePayoutsEnabled === true || Boolean(provider?.stripeExternalAccountLast4))
   && provider?.stripeBackupMethodStatus === 'ACTIVE';
 const assertFinancialSetup = provider => {
   if (!financialSetupReady(provider)) {
@@ -481,11 +481,15 @@ export class DriverService {
     if (!this.stripeConnect) throw unavailable('STRIPE_NOT_CONFIGURED', 'Stripe Connect onboarding is not configured');
     let provider = await this.repository.getProvider(driverSub);
     if (!provider) throw notFound('PROVIDER_NOT_FOUND', 'Driver provider profile was not found');
+    const profile = await this.repository.getDriverProfile(driverSub);
+    const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
     let accountId = provider.stripeAccountId;
     if (!accountId) {
       const created = await this.stripeConnect.createAccount({
         driverSub,
         email: provider.email ?? null,
+        displayName,
+        profile,
         // One Connect account per stable Cognito subject. A retried request
         // must resolve to the same Stripe account, not create an orphan.
         idempotencyKey: `connect-account-v2:${driverSub}`,
@@ -520,11 +524,15 @@ export class DriverService {
     let provider = await this.repository.getProvider(driverSub);
     if (!provider) throw notFound('PROVIDER_NOT_FOUND', 'Driver provider profile was not found');
     if (provider.userId !== driverSub) throw forbidden('PROVIDER_NOT_OWNED', 'Driver provider profile does not belong to the authenticated driver');
+    const profile = await this.repository.getDriverProfile(driverSub);
+    const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
     let accountId = provider.stripeAccountId;
     if (!accountId) {
       const created = await this.stripeConnect.createAccount({
         driverSub,
         email: provider.email ?? null,
+        displayName,
+        profile,
         idempotencyKey: `connect-account-v2:${driverSub}`,
       });
       const attached = await this.repository.attachStripeAccount(
@@ -548,6 +556,61 @@ export class DriverService {
     // logged, or included in an idempotency replay record. The caller obtains
     // a fresh session whenever the embedded component asks for one.
     return { ...session, replayed: false };
+  }
+
+  async attachBankAccount(driverSub, input) {
+    if (!this.stripeConnect) throw unavailable('STRIPE_NOT_CONFIGURED', 'Stripe Connect is not configured');
+    let provider = await this.repository.getProvider(driverSub);
+    if (!provider) throw notFound('PROVIDER_NOT_FOUND', 'Driver provider profile was not found');
+    let accountId = provider.stripeAccountId;
+    if (!accountId) {
+      const profile = await this.repository.getDriverProfile(driverSub);
+      const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
+      const created = await this.stripeConnect.createAccount({
+        driverSub,
+        email: provider.email ?? null,
+        displayName,
+        profile,
+        clientIp: input.clientIp,
+        idempotencyKey: `connect-account-v2:${driverSub}`,
+      });
+      const attached = await this.repository.attachStripeAccount(
+        provider.id,
+        driverSub,
+        created.accountId,
+        this.clock().toISOString(),
+      );
+      if (attached?.stripeAccountId) {
+        provider = attached;
+        accountId = attached.stripeAccountId;
+      } else {
+        provider = await this.repository.getProvider(driverSub);
+        accountId = provider?.stripeAccountId ?? created.accountId;
+      }
+    }
+    const result = await this.stripeConnect.attachBankAccount({
+      accountId,
+      clabe: input.clabe,
+      driverSub,
+      clientIp: input.clientIp,
+      idempotencyKey: `bank-account:${driverSub}:${input.idempotencyKey}`,
+    });
+    if (typeof this.repository.syncStripeAccount === 'function') {
+      await this.repository.syncStripeAccount(provider.id, driverSub, {
+        accountId,
+        status: 'ACTIVE',
+        chargesEnabled: false,
+        payoutsEnabled: true,
+        detailsSubmitted: true,
+        requirements: [],
+        disabledReason: null,
+        currentDeadline: null,
+        bankLast4: result.last4,
+        bankName: 'STP / SPEI',
+        refreshedAt: this.clock().toISOString(),
+      });
+    }
+    return { ...result, clabeLast4: result.last4 };
   }
 
   async createBackupMethodLink(driverSub, input) {

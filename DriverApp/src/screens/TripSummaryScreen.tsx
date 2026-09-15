@@ -137,7 +137,9 @@ export default function TripSummaryScreen({
     const paymentMethodLabel = isCashPayment
         ? t('summary.paidInCash', 'Paid in cash')
         : isCardPayment
-            ? t('summary.paidByCard', 'Paid by card')
+            ? hasAuthoritativeSettlement
+                ? t('summary.paidByCard', 'Paid by card')
+                : t('summary.cardPaymentPending', 'Card payment pending confirmation')
             : t('summary.paymentPending', 'Payment pending');
     const feeLabel = hasCardEstimate
         ? t('summary.estimatedPlatformFee', 'Estimated platform fee')

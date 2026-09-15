@@ -89,6 +89,18 @@ describe('useTripActions availability location', () => {
         jest.restoreAllMocks();
     });
 
+    it('offers payment setup without activating the driver or showing the raw English server error', async () => {
+        availabilityMock.mockRejectedValueOnce(Object.assign(new Error('Connect a bank account and backup card before accepting trips'), { code: 'DRIVER_FINANCIAL_SETUP_REQUIRED' }));
+        const { options } = await renderHook({ driverLocation: freshPosition });
+        await act(async () => { await hookResult.toggleAvailability(); });
+        expect(hookResult.paymentSetupRequired).toBe(true);
+        expect(useOrderStore.getState().driverStatus).toBe('OFFLINE');
+        expect(options.setCar).not.toHaveBeenCalled();
+        expect(Alert.alert).not.toHaveBeenCalled();
+        act(() => hookResult.dismissPaymentSetup());
+        expect(hookResult.paymentSetupRequired).toBe(false);
+    });
+
     it('lets a prepared offer return after a failed claim without a decline cooldown', async () => {
         const offer = {
             id: 'payment-race', type: 'Go Deluxe', userId: 'passenger',

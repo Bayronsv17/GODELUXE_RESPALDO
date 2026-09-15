@@ -47,7 +47,7 @@ export function createDocumentStore(config, injectedClient, presign = getSignedU
         Bucket: bucket(), Key: key, ...(snapshot.versionId ? { VersionId: snapshot.versionId } : {}),
         ResponseContentType: 'image/jpeg', ResponseCacheControl: 'private, no-store',
         ResponseContentDisposition: `inline; filename="${type}.jpg"`,
-      }), { expiresIn: 300 });
+      }), { expiresIn: 3600 });
       return { snapshot, url };
     },
   };

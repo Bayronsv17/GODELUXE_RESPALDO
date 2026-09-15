@@ -17,7 +17,7 @@ export const useDriverHomeMetrics = (
 
     const refresh = async () => {
       const currentRequest = ++requestId;
-      const walletResult = await Promise.allSettled([getDriverWallet({ refreshStripe: true })]);
+      const walletResult = await Promise.allSettled([getDriverWallet()]);
       if (cancelled || currentRequest !== requestId) return;
 
       const store = useOrderStore.getState();

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { validateRegistrationField, RegistrationFieldName } from '../utils/registrationValidation';
 import { Alert, Keyboard, Linking } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useTranslation } from 'react-i18next';
@@ -15,12 +16,6 @@ import { getSecureData, purgeLegacyInsecureData, removeSecureData, saveSecureDat
 
 const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
 const REGISTRATION_DRAFT_KEY = '@registration_draft';
-const regexName = /^[a-zA-ZáéíóúÁÉÍÓÚñÑ ]+$/;
-const regexPhone = /^\d{10}$/;
-const regexCurp = /^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/;
-const regexYear = /^(19|20)\d{2}$/;
-const regexPlate = /^[A-Z0-9-]{6,10}$/;
-
 type DocumentField = 'ine' | 'license' | 'profile' | 'circulation';
 
 const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
@@ -71,19 +66,24 @@ export const useDriverRegistration = () => {
     profilePhotoUri,
     circulationCardPhotoUri,
   ].filter(uri => uri.trim().length > 0).length;
-  const isStep1Valid = regexPhone.test(cellphone) && acceptedTerms;
-  const isStep2Valid = regexName.test(lastName.trim()) &&
-    regexName.test(firstName.trim()) &&
-    city.trim().length > 2 &&
-    regexCurp.test(curp.trim().toUpperCase());
-  const isStep3Valid = vehicleBrand.trim().length >= 2 &&
-    vehicleModel.trim().length >= 2 &&
-    regexYear.test(vehicleYear) &&
-    regexPlate.test(vehiclePlate.trim().toUpperCase()) &&
-    licenseNumberText.trim().length >= 5 &&
-    regexName.test(autoColor.trim());
+  const fieldValues = { cellphone, firstName, lastName, city, curp, vehicleBrand, vehicleModel, vehicleYear, vehiclePlate, licenseNumberText, autoColor };
+  const fieldErrors = Object.fromEntries(
+    Object.entries(fieldValues).map(([field, value]) => [field, validateRegistrationField(field as RegistrationFieldName, value)]),
+  ) as Record<RegistrationFieldName, ReturnType<typeof validateRegistrationField>>;
+  const personalFields: RegistrationFieldName[] = ['lastName', 'firstName', 'city', 'curp'];
+  const vehicleFields: RegistrationFieldName[] = ['vehicleYear', 'vehicleBrand', 'vehicleModel', 'vehiclePlate', 'licenseNumberText', 'autoColor'];
+  const isStep1Valid = !fieldErrors.cellphone && acceptedTerms;
+  const isStep2Valid = personalFields.every(field => !fieldErrors[field]);
+  const isStep3Valid = vehicleFields.every(field => !fieldErrors[field]);
   const isStep4Valid = Boolean(selectedTier);
   const isStep5Valid = uploadedDocsCount === 4;
+  const labels: Record<RegistrationFieldName, string> = {
+    cellphone: 'registration.enterPhone', firstName: 'registration.firstNamePlural', lastName: 'registration.lastNamePlural',
+    city: 'registration.city', curp: 'registration.curp', vehicleYear: 'registration.vehicleYear', vehicleBrand: 'registration.vehicleBrand',
+    vehicleModel: 'registration.vehicleModel', vehiclePlate: 'registration.vehiclePlate', licenseNumberText: 'registration.driverLicenseNumber', autoColor: 'registration.carColor',
+  };
+  const fieldsToCorrect = (step === 2 ? personalFields : step === 3 ? vehicleFields : [])
+    .filter(field => fieldErrors[field]).map(field => t(labels[field])).join(', ');
 
   useEffect(() => {
     if (verifiedCellphone) setCellphone(verifiedCellphone);
@@ -159,7 +159,9 @@ export const useDriverRegistration = () => {
     registrationDraftKey, step, vehicleBrand, vehicleModel, vehiclePlate, vehicleYear,
   ]);
 
-  const handleNext = () => setStep(current => current + 1);
+  const handleNext = () => {
+    if ([isStep1Valid, isStep2Valid, isStep3Valid, isStep4Valid][step - 1]) setStep(step + 1);
+  };
   const handleBack = () => setStep(current => Math.max(1, current - 1));
 
   const openCurpLookup = async () => {
@@ -202,7 +204,10 @@ export const useDriverRegistration = () => {
   };
 
   const submitRegistration = async () => {
-    if (!authUser || !isStep5Valid) return;
+    if (!authUser || !isStep5Valid || isSubmitting) return;
+    if (fieldErrors.cellphone) { setStep(1); return; }
+    if (!isStep2Valid) { setStep(2); return; }
+    if (!isStep3Valid) { setStep(3); return; }
     setIsSubmitting(true);
     setSubmitProgressLabel(t('registration.preparingDocuments', 'Preparing documents...'));
     try {
@@ -275,7 +280,7 @@ export const useDriverRegistration = () => {
     setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms, lastName, setLastName,
     firstName, setFirstName, city, setCity, curp, setCurp, vehicleBrand, setVehicleBrand,
     vehicleModel, setVehicleModel, vehicleYear, setVehicleYear, vehiclePlate, setVehiclePlate,
-    licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier,
+    licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier, fieldsToCorrect, fieldErrors,
     canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, licensePhotoUri,
     profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isStep1Valid, isStep2Valid,
     isStep3Valid, isStep4Valid, isStep5Valid, handleNext, handleBack, openCurpLookup, handleExit,

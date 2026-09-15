@@ -113,7 +113,8 @@ describe('TripSummaryScreen earnings breakdown', () => {
     const texts = getTextContent(renderSummary(cardOrder));
 
     expect(texts).toContain('Estimated net earnings');
-    expect(texts).toContain('Paid by card');
+    expect(texts).toContain('Card payment pending confirmation');
+    expect(texts).not.toContain('Paid by card');
     expect(texts).toContain('Trip fare');
     expect(texts).toContain('$89.00');
     expect(texts).toContain('Estimated platform fee');
@@ -129,6 +130,7 @@ describe('TripSummaryScreen earnings breakdown', () => {
     }, 46));
     expect(texts).toContain('$40.48');
     expect(texts).toContain('- $5.52');
+    expect(texts).toContain('Paid by card');
     expect(texts).not.toContain('Pending reconciliation');
   });
 

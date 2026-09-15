@@ -29,7 +29,6 @@ import { useDriverStore } from '../store/useDriverStore';
 import { kilometersToMeters } from '../utils/distanceUtils';
 import TripSummaryScreen from './TripSummaryScreen';
 import RatingScreen from './RatingScreen';
-import { submitDriverPassengerFeedback } from '../services/driverApiService';
 
 interface Props {
   onClose: () => void;
@@ -482,6 +481,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
     retrySummary,
     retryHistory,
     loadMore,
+    submitPassengerFeedback,
   } = performance;
   const currentPeriodLabel = useMemo(
     () => formatPerformancePeriodLabel(period, anchorDate, locale),
@@ -847,13 +847,18 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
           <RatingScreen
             riderName={selectedTrip.passengerUsername ?? undefined}
             onSubmit={async (rating, comment) => {
-              const result = await submitDriverPassengerFeedback({
+              const result = await submitPassengerFeedback({
                 orderId: selectedTrip.id, rating, comment,
                 idempotencyKey: `passenger-feedback:${selectedTrip.id}:${rating}`,
               });
-              setSelectedTrip(current => current?.id === result.orderId
-                ? { ...current, passengerRating: result.rating, passengerComment: comment.trim() || null }
-                : current);
+              setSelectedTrip(current => {
+                if (!current || current.id !== result.orderId) return current;
+                return {
+                  ...current,
+                  passengerRating: result.rating,
+                  passengerComment: comment.trim() || null,
+                };
+              });
               setShowPassengerRating(false);
               refresh();
             }}

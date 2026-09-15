@@ -42,6 +42,8 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
         setInputText,
         isSending,
         isLoading,
+        historyFailed,
+        retryHistory,
         handleSend,
         handleRetry,
         flatListRef,
@@ -186,6 +188,11 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
             </View>
 
             {/* ─── Messages ───────────────────────────────── */}
+            {historyFailed && (
+                <TouchableOpacity onPress={retryHistory} accessibilityRole="button" style={styles.encryptedBar}>
+                    <Text style={styles.encryptedBarText}>{t('chat.historyError')}</Text>
+                </TouchableOpacity>
+            )}
             {isLoading ? (
                 <View style={styles.loadingWrap}>
                     <ActivityIndicator size="small" color={GOLD} />
@@ -196,7 +203,7 @@ export default function ChatScreen({ orderId, driver, onClose }: Props) {
                     ref={flatListRef}
                     inverted
                     data={reversedMessages}
-                    keyExtractor={item => item.id}
+                    keyExtractor={item => item.renderKey ?? item.id}
                     renderItem={renderMessage}
                     contentContainerStyle={styles.messageList}
                     showsVerticalScrollIndicator={false}
