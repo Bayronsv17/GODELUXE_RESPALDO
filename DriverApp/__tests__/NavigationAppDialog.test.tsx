@@ -1,6 +1,7 @@
+import { AppAlert as Alert } from '../src/store/useAppDialogStore';
 import React from 'react';
 import Renderer, { act } from 'react-test-renderer';
-import { Alert, NativeModules, Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import { NavigationAppDialog } from '../src/components/NavigationAppDialog';
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, fallback?: string) => fallback || key }) }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));

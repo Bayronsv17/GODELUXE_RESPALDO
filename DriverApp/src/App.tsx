@@ -1,12 +1,14 @@
 import 'react-native-get-random-values';
 import 'react-native-url-polyfill/auto';
 import React, { useCallback } from 'react';
-import { Image, Modal, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Image, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import './i18n';
 import DriverShell from './app/DriverShell';
+import { AppDialog } from './components/ui/AppDialog';
+import { AppDialogHost } from './components/ui/AppDialogHost';
 import { AppButton } from './components/ui/AppButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineBanner } from './components/OfflineBanner';
@@ -22,6 +24,7 @@ export default function DriverApp() {
       <SafeAreaProvider>
         <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
         <AppContent />
+        <AppDialogHost />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
@@ -105,40 +108,38 @@ function AppContent() {
         {renderContent()}
       </View>
 
-      <Modal visible={!!alertConfig} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            {!!alertConfig?.title && (
-              <Text style={styles.modalTitle}>{alertConfig.title}</Text>
-            )}
-            <Text style={styles.modalMessage}>{alertConfig?.message}</Text>
-            <View style={styles.modalBtnRow}>
-              {alertConfig?.cancelText && (
-                <AppButton
-                  title={alertConfig.cancelText}
-                  variant="secondary"
-                  fullWidth
-                  style={styles.modalBtnHalf}
-                  onPress={() => {
-                    alertConfig.onCancel?.();
-                    setAlertConfig(null);
-                  }}
-                />
-              )}
-              <AppButton
-                title={alertConfig?.confirmText || t('app.accept', 'OK')}
-                variant={alertConfig?.isDestructive ? 'danger' : 'primary'}
-                fullWidth
-                style={alertConfig?.cancelText && styles.modalBtnHalf}
-                onPress={() => {
-                  void alertConfig?.onConfirm?.();
-                  setAlertConfig(null);
-                }}
-              />
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <AppDialog
+        visible={!!alertConfig}
+        title={alertConfig?.title}
+        message={alertConfig?.message}
+        icon={alertConfig?.icon}
+        tone={alertConfig?.isDestructive ? 'danger' : 'neutral'}
+        onDismiss={alertConfig?.cancelText ? () => {
+          const cancel = alertConfig.onCancel;
+          setAlertConfig(null);
+          cancel?.();
+        } : undefined}
+        actions={[
+          {
+            label: alertConfig?.confirmText || t('app.accept', 'OK'),
+            variant: alertConfig?.isDestructive ? 'danger' : 'primary',
+            onPress: () => {
+              const confirm = alertConfig?.onConfirm;
+              setAlertConfig(null);
+              void confirm?.();
+            },
+          },
+          ...(alertConfig?.cancelText ? [{
+            label: alertConfig.cancelText,
+            variant: 'secondary' as const,
+            onPress: () => {
+              const cancel = alertConfig.onCancel;
+              setAlertConfig(null);
+              cancel?.();
+            },
+          }] : []),
+        ]}
+      />
     </ErrorBoundary>
   );
 }
@@ -172,48 +173,5 @@ const styles = StyleSheet.create({
     color: '#1C1C1E',
     fontSize: 18,
     fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E5E5EA',
-    borderRadius: 24,
-    borderWidth: 1,
-    elevation: 8,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.1,
-    shadowRadius: 24,
-  },
-  modalTitle: {
-    color: '#1C1C1E',
-    fontSize: 22,
-    fontWeight: '700',
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  modalMessage: {
-    color: '#636366',
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 26,
-    textAlign: 'center',
-  },
-  modalBtnRow: {
-    flexDirection: 'row',
-    gap: 12,
-    width: '100%',
-  },
-  modalBtnHalf: {
-    flex: 1,
   },
 });

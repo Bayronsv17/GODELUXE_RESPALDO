@@ -1,6 +1,6 @@
+import { AppAlert as Alert } from '../../store/useAppDialogStore';
 import React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import type { Car } from '../../types';
 import { useTripActions } from '../useTripActions';
 import { claimDriverTrip, setDriverAvailability } from '../../services/driverApiService';

@@ -1,6 +1,7 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import { useEffect, useState } from 'react';
 import { validateRegistrationField, RegistrationFieldName } from '../utils/registrationValidation';
-import { Alert, Keyboard, Linking } from 'react-native';
+import { Keyboard, Linking } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useTranslation } from 'react-i18next';
 import { closeSession } from '../services/authService';

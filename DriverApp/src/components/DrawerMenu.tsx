@@ -1,7 +1,7 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import React, { memo, useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   Platform,
   ScrollView,

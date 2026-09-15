@@ -1,3 +1,4 @@
+import { AppDialog } from '../components/ui/AppDialog';
 import React, { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -787,41 +788,13 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
         windowSize={5}
       />
 
-      <Modal
-        animationType="fade"
-        onRequestClose={() => setIosDatePickerVisible(false)}
-        transparent
-        visible={iosDatePickerVisible}
-      >
-        <View
-          accessibilityViewIsModal
-          style={styles.dateModalBackdrop}
-          testID="performance-ios-date-modal"
-        >
-          <View pointerEvents="none" style={styles.dateModalScrim} />
-          <View style={[styles.dateModalCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-            <View style={styles.dateModalHeader}>
-              <Pressable
-                accessibilityLabel={t('performance.cancel', 'Cancel')}
-                accessibilityRole="button"
-                onPress={() => setIosDatePickerVisible(false)}
-                style={styles.modalAction}
-              >
-                <Text style={styles.modalActionText}>{t('performance.cancel', 'Cancel')}</Text>
-              </Pressable>
-              <Text style={styles.dateModalTitle}>{t('performance.selectDate', 'Select a date')}</Text>
-              <Pressable
-                accessibilityLabel={t('performance.done', 'Done')}
-                accessibilityRole="button"
-                onPress={() => {
-                  setIosDatePickerVisible(false);
-                  selectDate(iosDraftDate);
-                }}
-                style={styles.modalAction}
-              >
-                <Text style={[styles.modalActionText, styles.modalDoneText]}>{t('performance.done', 'Done')}</Text>
-              </Pressable>
-            </View>
+      <AppDialog visible={iosDatePickerVisible} icon="calendar-today"
+        title={t('performance.selectDate', 'Select a date')}
+        onDismiss={() => setIosDatePickerVisible(false)} testID="performance-ios-date-modal"
+        actions={[
+          { label: t('performance.done', 'Done'), onPress: () => { setIosDatePickerVisible(false); selectDate(iosDraftDate); } },
+          { label: t('performance.cancel', 'Cancel'), variant: 'secondary', onPress: () => setIosDatePickerVisible(false) },
+        ]}>
             <DateTimePicker
               display="spinner"
               locale={locale}
@@ -833,9 +806,7 @@ export default function AnalyticsDashboardScreen({ onClose }: Props) {
               testID="performance-ios-datepicker"
               value={iosDraftDate}
             />
-          </View>
-        </View>
-      </Modal>
+      </AppDialog>
 
       <Modal
         animationType="slide"
@@ -1117,22 +1088,4 @@ const styles = StyleSheet.create({
   skeletonTripRoute: { height: 12, marginBottom: 10, width: '88%' },
   skeletonTripRouteShort: { height: 12, width: '70%' },
   skeletonTripAmount: { height: 18, marginLeft: 12, marginTop: 20, width: 64 },
-  dateModalBackdrop: { flex: 1, justifyContent: 'flex-end' },
-  dateModalScrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: P.text,
-    opacity: 0.28,
-  },
-  dateModalCard: {
-    backgroundColor: P.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-  },
-  dateModalHeader: { alignItems: 'center', flexDirection: 'row', minHeight: 52 },
-  dateModalTitle: { color: P.text, flex: 1, fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  modalAction: { alignItems: 'center', justifyContent: 'center', minHeight: 48, minWidth: 64 },
-  modalActionText: { color: P.textSecondary, fontSize: 14, fontWeight: '600' },
-  modalDoneText: { color: P.text },
 });

@@ -1,5 +1,5 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import { useCallback } from 'react';
-import { Alert } from 'react-native';
 import { sendSOSAlert } from '../services/emergencyService';
 
 interface SOSLocation {

@@ -7,10 +7,10 @@ import {
   presentPaymentSheet,
   retrieveSetupIntent,
 } from '@stripe/stripe-react-native';
-import { ActivityIndicator, BackHandler, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Linking } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { DriverBackupSetupIntent } from '../../types';
-import { AppIcon } from '../ui/AppIcon';
+import { AppDialog } from '../ui/AppDialog';
 import { DRIVER_UI as P } from '../ui/driverUiTheme';
 
 export interface BackupCardSetupProps {
@@ -201,67 +201,14 @@ export default function BackupCardSetup({
 
   if (!visible || phase === 'presenting') return null;
 
-  return (
-      <View style={styles.backdrop} testID="wallet-backup-setup-loading">
-        <View style={styles.card} accessibilityViewIsModal accessibilityRole="alert">
-          <View style={styles.iconWrap}>
-            <AppIcon name="lock" size={26} color={P.success} />
-          </View>
-          <Text style={styles.title}>{phase === 'confirming'
-            ? t('wallet.backupConfirmingTitle', 'Confirming your backup card')
-            : t('wallet.backupPreparingTitle', 'Preparing secure card setup')}</Text>
-          <Text style={styles.message}>
-            {phase === 'confirming'
-              ? t('wallet.backupConfirmingMessage', 'Wait while we verify that your card was registered.')
-              : t('wallet.backupPreparingMessage', 'Stripe will open the card form inside GoDeluxe. Your full card number and security code stay with Stripe.')}
-          </Text>
-          <ActivityIndicator color={P.primary} size="small" />
-          {phase === 'preparing' && <Pressable
-            testID="wallet-backup-setup-cancel"
-            accessibilityRole="button"
-            accessibilityLabel={t('common.cancel', 'Cancel')}
-            onPress={() => { operationRef.current += 1; onCancel(); }}
-            style={({ pressed }) => [styles.cancel, pressed && styles.pressed]}
-          >
-            <Text style={styles.cancelText}>{t('common.cancel', 'Cancel')}</Text>
-          </Pressable>}
-        </View>
-      </View>
-  );
+  return <AppDialog visible presentation="overlay" icon="lock-outline"
+    overlayTestID="wallet-backup-setup-loading"
+    title={phase === 'confirming' ? t('wallet.backupConfirmingTitle', 'Confirming your backup card') : t('wallet.backupPreparingTitle', 'Preparing secure card setup')}
+    message={phase === 'confirming'
+      ? t('wallet.backupConfirmingMessage', 'Wait while we verify that your card was registered.')
+      : t('wallet.backupPreparingMessage', 'Stripe will open the card form inside GoDeluxe. Your full card number and security code stay with Stripe.')}
+    actions={phase === 'preparing' ? [{ label: t('common.cancel', 'Cancel'), variant: 'secondary',
+      testID: 'wallet-backup-setup-cancel', onPress: () => { operationRef.current += 1; onCancel(); } }] : []}>
+    <ActivityIndicator color={P.primary} size="small" />
+  </AppDialog>;
 }
-
-const styles = StyleSheet.create({
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: 'rgba(28,27,31,0.62)',
-  },
-  card: {
-    width: '100%',
-    maxWidth: 390,
-    alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 26,
-    borderRadius: 24,
-    backgroundColor: P.surface,
-    borderWidth: 1,
-    borderColor: P.outlineVariant,
-  },
-  iconWrap: {
-    width: 58,
-    height: 58,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 20,
-    backgroundColor: P.successContainer,
-    marginBottom: 14,
-  },
-  title: { color: P.text, fontSize: 18, lineHeight: 24, fontWeight: '800', textAlign: 'center' },
-  message: { color: P.textSecondary, fontSize: 13, lineHeight: 19, marginTop: 8, textAlign: 'center' },
-  cancel: { minHeight: 44, minWidth: 120, alignItems: 'center', justifyContent: 'center', marginTop: 18, borderRadius: 13, borderWidth: 1, borderColor: P.outline, paddingHorizontal: 20 },
-  cancelText: { color: P.text, fontSize: 13, fontWeight: '800' },
-  pressed: { opacity: 0.65 },
-});

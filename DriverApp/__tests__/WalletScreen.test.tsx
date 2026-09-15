@@ -1,3 +1,4 @@
+import { AppButton } from '../src/components/ui/AppButton';
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { AccessibilityInfo, Linking, Text, useWindowDimensions } from 'react-native';
@@ -200,10 +201,10 @@ describe('WalletScreen', () => {
     ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'wallet-backup-method' }).props.onPress());
     expect(startBackupMethodSetupIntent).not.toHaveBeenCalled();
     expect(result.renderer.root.findByProps({ testID: 'wallet-backup-consent' })).toBeTruthy();
-    const actions = result.renderer.root.findByProps({ testID: 'wallet-backup-consent-confirm' });
-    expect(actions.props.accessibilityState.disabled).toBe(true);
+    const actions = result.renderer.root.findAllByType(AppButton).find(node => node.props.testID === 'wallet-backup-consent-confirm')!;
+    expect(actions.props.disabled).toBe(true);
     ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'wallet-backup-consent-checkbox' }).props.onPress());
-    expect(actions.props.accessibilityState.disabled).toBe(false);
+    expect(actions.props.disabled).toBe(false);
     await ReactTestRenderer.act(async () => { actions.props.onPress?.(); });
 
     await ReactTestRenderer.act(async () => {

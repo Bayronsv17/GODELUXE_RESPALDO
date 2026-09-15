@@ -1,5 +1,6 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ReactNativeBiometrics from 'react-native-biometrics';
 import { useTranslation } from 'react-i18next';
@@ -62,6 +63,7 @@ const warnPushBootstrap = (message: string, meta?: Record<string, unknown>) => {
 };
 
 export interface AppAlertConfig {
+  icon?: string;
   title: string;
   message: string;
   onConfirm?: () => void | Promise<void>;
@@ -407,6 +409,7 @@ export function useDriverBootstrap() {
     }
 
     setAlertConfig({
+      icon: 'logout',
       title: t('driverAlerts.signOutTitle', 'Sign out'),
       message: t('driverAlerts.signOutMessage', 'Are you sure you want to sign out?'),
       confirmText: t('driverAlerts.signOutTitle', 'Sign out'),
@@ -446,6 +449,7 @@ export function useDriverBootstrap() {
     }
 
     setAlertConfig({
+      icon: 'person-remove',
       title: t('driverAlerts.deleteTitle', 'Delete account'),
       message: t('driverAlerts.deleteMessage', 'Are you sure you want to permanently delete your account? This action cannot be undone and you will lose your history.'),
       confirmText: t('driverAlerts.deleteConfirm', 'Delete account'),

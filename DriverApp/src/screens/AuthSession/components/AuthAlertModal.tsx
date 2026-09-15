@@ -1,14 +1,8 @@
 import React from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { styles } from '../styles';
+import { AppDialog } from '../../../components/ui/AppDialog';
 import { AlertConfig } from '../types';
-
-type AuthAlertModalProps = {
-  alertConfig: AlertConfig | null;
-  onClose: () => void;
-};
-
+type AuthAlertModalProps = { alertConfig: AlertConfig | null; onClose: () => void };
 export function AuthAlertModal({ alertConfig, onClose }: AuthAlertModalProps) {
   const { t } = useTranslation();
   const handleClose = () => {
@@ -16,18 +10,7 @@ export function AuthAlertModal({ alertConfig, onClose }: AuthAlertModalProps) {
     onClose();
     callback?.();
   };
-
-  return (
-    <Modal visible={!!alertConfig} transparent animationType="fade">
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
-          {!!alertConfig?.title && <Text style={styles.modalTitle}>{alertConfig.title}</Text>}
-          <Text style={styles.modalMessage}>{alertConfig?.message}</Text>
-          <TouchableOpacity style={styles.modalBtn} onPress={handleClose}>
-            <Text style={styles.modalBtnText}>{alertConfig?.confirmText || t('app.accept', 'OK')}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
+  return <AppDialog visible={!!alertConfig} title={alertConfig?.title} message={alertConfig?.message}
+    icon="lock-outline" onDismiss={handleClose}
+    actions={[{ label: alertConfig?.confirmText || t('app.accept', 'OK'), onPress: handleClose }]} />;
 }

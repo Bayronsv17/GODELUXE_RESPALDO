@@ -1,3 +1,5 @@
+import { AppDialog } from '../components/ui/AppDialog';
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GOOGLE_MAPS_API_KEY } from '../config/env';
 import {
@@ -5,7 +7,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Alert,
   Modal,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -849,22 +850,10 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet
         phase={driverStatus === 'ARRIVED' ? 'atPickup' : 'beforePickup'}
       />
 
-      <Modal visible={financiallyBlocked === true} transparent animationType="fade">
-        <View style={styles.blockedOverlay}>
-          <View style={styles.blockedCard}>
-            <View style={styles.blockedIcon}>
-              <Icon name="lock-closed-outline" size={30} color="#FFFFFF" />
-            </View>
-            <Text style={styles.blockedTitle}>Cuenta restringida</Text>
-            <Text style={styles.blockedText}>
-              Tu balance de comisiones en efectivo superó el límite permitido. Regulariza tu cuenta para volver a recibir viajes.
-            </Text>
-            <TouchableOpacity style={styles.blockedButton} activeOpacity={0.85} onPress={onOpenDrawer}>
-              <Text style={styles.blockedButtonText}>Regularizar balance</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      <AppDialog visible={financiallyBlocked === true} icon="lock-outline" tone="warning"
+        title="Cuenta restringida"
+        message="Tu balance de comisiones en efectivo superó el límite permitido. Regulariza tu cuenta para volver a recibir viajes."
+        actions={[{ label: 'Regularizar balance', onPress: () => onOpenDrawer?.() }]} />
 
       <Modal
         visible={chatOrderId !== null}
@@ -882,43 +871,14 @@ export default function HomeScreen({ onSwitchAccount, onOpenDrawer, onOpenWallet
       </Modal>
 
       {/* Prominent location disclosure shown before the Android permission prompt. */}
-      <Modal
-        visible={showLocationDisclosure}
-        transparent
-        animationType="fade"
-      >
-        <View style={styles.disclosureOverlay}>
-          <View style={styles.disclosureCard}>
-            <View style={styles.disclosureIconContainer}>
-              <Icon name="location" size={30} color="#fbbf24" />
-            </View>
-            <Text style={styles.disclosureTitle}>{t('gpsModal.title', 'Activa tu ubicación')}</Text>
-            <Text style={styles.disclosureText}>
-              <Text style={{ fontWeight: '700', color: '#1c1c1e' }}>GO DELUXE</Text> {t('gpsModal.description', 'usa tu ubicación, incluso si la app está cerrada, para asignarte viajes, calcular rutas y ayudarte en una emergencia.')}
-            </Text>
-            <View style={styles.disclosureBtnRow}>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel={t('gpsModal.allowAccess', 'Activar ubicación')}
-                style={[styles.disclosureBtn, styles.disclosureBtnAccept]}
-                onPress={handleAcceptLocationDisclosure}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.disclosureBtnAcceptText}>{t('gpsModal.allowAccess', 'Activar ubicación')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel={t('gpsModal.maybeLater', 'Ahora no')}
-                style={[styles.disclosureBtn, styles.disclosureBtnDecline]}
-                onPress={handleDeclineLocationDisclosure}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.disclosureBtnDeclineText}>{t('gpsModal.maybeLater', 'Ahora no')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <AppDialog visible={showLocationDisclosure} icon="my-location"
+        title={t('gpsModal.title', 'Activa tu ubicación')}
+        message={'GO DELUXE ' + t('gpsModal.description', 'usa tu ubicación, incluso si la app está cerrada, para asignarte viajes, calcular rutas y ayudarte en una emergencia.')}
+        onDismiss={handleDeclineLocationDisclosure}
+        actions={[
+          { label: t('gpsModal.allowAccess', 'Activar ubicación'), onPress: handleAcceptLocationDisclosure },
+          { label: t('gpsModal.maybeLater', 'Ahora no'), onPress: handleDeclineLocationDisclosure, variant: 'secondary' },
+        ]} />
     </GestureHandlerRootView>
   );
 }
@@ -988,130 +948,6 @@ function RouteLayer({
 }
 
 const styles = StyleSheet.create({
-  blockedOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  blockedCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 24,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E5E5EA',
-  },
-  blockedIcon: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: '#FF3B30',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  blockedTitle: {
-    color: '#1C1C1E',
-    fontSize: 20,
-    fontWeight: '900',
-    marginBottom: 8,
-  },
-  blockedText: {
-    color: '#3C3C43',
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: 'center',
-    marginBottom: 18,
-  },
-  blockedButton: {
-    width: '100%',
-    backgroundColor: '#1C1C1E',
-    borderRadius: 12,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  blockedButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  disclosureOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-    zIndex: 9999,
-  },
-  disclosureCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 10,
-  },
-  disclosureIconContainer: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: 'rgba(251, 191, 36, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
-  },
-  disclosureTitle: {
-    color: '#1C1C1E',
-    fontSize: 20,
-    fontWeight: '800',
-    marginBottom: 8,
-    textAlign: 'center',
-    letterSpacing: -0.4,
-  },
-  disclosureText: {
-    color: '#636366',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-    marginBottom: 22,
-  },
-  disclosureBtnRow: {
-    flexDirection: 'column',
-    width: '100%',
-    gap: 12,
-  },
-  disclosureBtn: {
-    width: '100%',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  disclosureBtnDecline: {
-    backgroundColor: '#F8F9FA',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  disclosureBtnDeclineText: {
-    color: '#64748B',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  disclosureBtnAccept: {
-    backgroundColor: '#1C1C1E',
-  },
-  disclosureBtnAcceptText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
   container: {
     flex: 1,
     backgroundColor: '#000',

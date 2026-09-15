@@ -22,6 +22,7 @@ type Props = Omit<PressableProps, 'style'> & {
   fullWidth?: boolean;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
+  multiline?: boolean;
 };
 
 const variantStyles: Record<ButtonVariant, { base: ViewStyle; pressed: ViewStyle; text: TextStyle; disabled: ViewStyle }> = {
@@ -66,6 +67,7 @@ export function AppButton({
   disabled,
   style,
   textStyle,
+  multiline = false,
   ...pressableProps
 }: Props) {
   const isDisabled = Boolean(disabled || loading);
@@ -92,8 +94,8 @@ export function AppButton({
       ) : (
         <Text
           style={[styles.text, palette.text, textStyle]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
+          numberOfLines={multiline ? undefined : 1}
+          adjustsFontSizeToFit={!multiline}
           minimumFontScale={0.82}
         >
           {title}

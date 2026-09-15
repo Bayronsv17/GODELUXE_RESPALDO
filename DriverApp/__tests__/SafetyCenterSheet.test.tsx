@@ -1,6 +1,7 @@
+import { AppAlert as Alert } from '../src/store/useAppDialogStore';
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { AccessibilityInfo, Alert, Animated, Linking, Modal, ScrollView } from 'react-native';
+import { AccessibilityInfo, Animated, Linking, Modal, ScrollView } from 'react-native';
 import { SafetyCenterSheet } from '../src/components/home/SafetyCenterSheet';
 
 jest.mock('react-i18next', () => ({

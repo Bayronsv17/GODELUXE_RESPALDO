@@ -1,17 +1,13 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Alert,
   NativeModules,
   Linking,
-  Modal,
   Platform,
-  StyleSheet,
   Text,
-  View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { AppButton } from './ui/AppButton';
+import { AppDialog, DialogAction } from './ui/AppDialog';
 
 export function NavigationAppDialog({
   destination,
@@ -21,7 +17,6 @@ export function NavigationAppDialog({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
   const [failed, setFailed] = useState(false);
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
@@ -75,59 +70,14 @@ export function NavigationAppDialog({
     }
   };
   if (Platform.OS === 'android') return null;
-  return (
-    <Modal
-      visible={Boolean(destination)}
-      transparent
-      animationType="fade"
-      onRequestClose={onDismiss}
-    >
-      <View style={[styles.backdrop, { paddingBottom: insets.bottom + 24 }]}>
-        <View style={styles.card} accessibilityViewIsModal>
-          <Text style={styles.title}>{t('trip.chooseNavigationApp')}</Text>
-          <AppButton title="Google Maps" onPress={() => void open('google')} />
-          <AppButton
-            title="Waze"
-            variant="secondary"
-            onPress={() => void open('waze')}
-          />
-          {Platform.OS === 'ios' && (
-            <AppButton
-              title="Apple Maps"
-              variant="secondary"
-              onPress={() => void open('apple')}
-            />
-          )}
-          {failed && (
-            <Text accessibilityLiveRegion="polite">
-              {t('trip.navigationOpenError')}
-            </Text>
-          )}
-          <AppButton
-            title={t('app.cancel')}
-            variant="ghost"
-            onPress={onDismiss}
-          />
-        </View>
-      </View>
-    </Modal>
-  );
+  const actions: DialogAction[] = [
+    { label: 'Google Maps', onPress: () => void open('google') },
+    { label: 'Waze', onPress: () => void open('waze'), variant: 'secondary' },
+    ...(Platform.OS === 'ios' ? [{ label: 'Apple Maps', onPress: () => void open('apple'), variant: 'secondary' as const }] : []),
+    { label: t('app.cancel'), onPress: onDismiss, variant: 'secondary' },
+  ];
+  return <AppDialog visible={Boolean(destination)} title={t('trip.chooseNavigationApp')} icon="navigation"
+    onDismiss={onDismiss} actions={actions}>
+    {failed && <Text accessibilityLiveRegion="polite">{t('trip.navigationOpenError')}</Text>}
+  </AppDialog>;
 }
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    padding: 24,
-    backgroundColor: 'rgba(28,27,31,0.56)',
-  },
-  card: {
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    padding: 24,
-    gap: 14,
-    maxWidth: 440,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  title: { fontSize: 20, fontWeight: '700', color: '#1C1C1E' },
-});

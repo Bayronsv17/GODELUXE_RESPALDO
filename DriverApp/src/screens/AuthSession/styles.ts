@@ -239,42 +239,4 @@ export const styles = StyleSheet.create({
     height: 1,
     opacity: 0,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    width: '100%',
-    backgroundColor: C.bgPrimary,
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-  },
-  modalTitle: {
-    color: C.textPrimary,
-    ...T.h3,
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  modalMessage: {
-    color: C.textSecond,
-    ...T.body,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  modalBtn: {
-    backgroundColor: C.gold,
-    borderRadius: 12,
-    paddingVertical: 14,
-    width: '100%',
-    alignItems: 'center',
-  },
-  modalBtnText: {
-    color: C.textOnGold,
-    fontWeight: '700',
-    fontSize: 16,
-  },
 });

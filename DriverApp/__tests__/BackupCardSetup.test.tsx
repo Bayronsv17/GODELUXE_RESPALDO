@@ -1,3 +1,4 @@
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 20 }) }));
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Linking } from 'react-native';

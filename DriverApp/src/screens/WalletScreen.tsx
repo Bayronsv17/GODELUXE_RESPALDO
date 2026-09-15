@@ -1,3 +1,4 @@
+import { AppDialog } from '../components/ui/AppDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -5,7 +6,6 @@ import {
   Animated,
   FlatList,
   Linking,
-  Modal,
   Pressable,
   RefreshControl,
   StatusBar,
@@ -820,33 +820,9 @@ interface WalletModalConfig {
 
 function WalletAlertModal({ config, onDismiss }: { config: WalletModalConfig | null; onDismiss: () => void }) {
   if (!config) return null;
-  const success = config.tone === 'success';
-  const warning = config.tone === 'warning';
-  const iconColor = success ? P.success : warning ? P.warning : P.error;
-  return (
-    <Modal visible transparent animationType="fade" onRequestClose={onDismiss}>
-      <View style={styles.alertBackdrop}>
-        <View style={styles.alertCard} accessibilityViewIsModal accessibilityRole="alert">
-          <View style={[
-            styles.alertIcon,
-            success ? styles.alertIconSuccess : warning ? styles.alertIconWarning : styles.alertIconError,
-          ]}>
-            <WalletIcon name={config.icon} size={30} color={iconColor} />
-          </View>
-          <Text style={styles.alertTitle}>{config.title}</Text>
-          <Text style={styles.alertMessage}>{config.message}</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={config.primaryLabel}
-            onPress={onDismiss}
-            style={({ pressed }) => [styles.alertButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.alertButtonText}>{config.primaryLabel}</Text>
-          </Pressable>
-        </View>
-      </View>
-    </Modal>
-  );
+  return <AppDialog visible title={config.title} message={config.message} icon={config.icon}
+    tone={config.tone === 'error' ? 'danger' : config.tone} onDismiss={onDismiss}
+    actions={[{ label: config.primaryLabel, onPress: onDismiss }]} />;
 }
 
 function BackupCardConsentModal({
@@ -868,35 +844,16 @@ function BackupCardConsentModal({
   }, [visible]);
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={loading ? undefined : onCancel}
-    >
-      <View style={styles.consentBackdrop} testID="wallet-backup-consent-overlay">
-        <View
-          style={styles.consentCard}
-          accessibilityViewIsModal
-          accessibilityRole="alert"
-          accessibilityLabel={t('wallet.backupConsentTitle', 'Add a backup card')}
-          testID="wallet-backup-consent"
-        >
-          <View style={styles.consentHandle} />
-          <View style={styles.consentIcon}>
-            <WalletIcon name="credit-card" size={27} color={P.warning} />
-          </View>
-          <Text style={styles.consentEyebrow}>
-            {t('wallet.backupConsentEyebrow', 'SECURE CARD SETUP')}
-          </Text>
-          <Text style={styles.consentTitle}>
-            {t('wallet.backupConsentTitle', 'Add a backup card')}
-          </Text>
-          <Text style={styles.consentIntro}>
-            {t('wallet.backupConsentMessage', 'No charge is made while you set it up.')}
-          </Text>
-
+    <AppDialog visible={visible} onDismiss={loading ? undefined : onCancel}
+      icon="credit-card" title={t('wallet.backupConsentTitle', 'Add a backup card')}
+      message={t('wallet.backupConsentMessage', 'No charge is made while you set it up.')}
+      testID="wallet-backup-consent" overlayTestID="wallet-backup-consent-overlay"
+      actions={[
+        { label: t('wallet.backupConsentAccept', 'Continue securely'), onPress: onConfirm,
+          disabled: loading || !accepted, loading, testID: 'wallet-backup-consent-confirm' },
+        { label: t('common.cancel', 'Cancel'), onPress: onCancel, variant: 'secondary',
+          disabled: loading, testID: 'wallet-backup-consent-cancel' },
+      ]}>
           <View style={styles.consentSecurityPanel}>
             <View style={styles.consentSecurityRow}>
               <View style={styles.consentSecurityIcon}>
@@ -943,38 +900,7 @@ function BackupCardConsentModal({
             </Text>
           </Pressable>
 
-          <View style={styles.consentActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('common.cancel', 'Cancel')}
-              accessibilityState={{ disabled: loading }}
-              disabled={loading}
-              onPress={onCancel}
-              style={({ pressed }) => [styles.consentCancelButton, pressed && styles.pressed, loading && styles.disabled]}
-              testID="wallet-backup-consent-cancel"
-            >
-              <Text style={styles.consentCancelText}>{t('common.cancel', 'Cancel')}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('wallet.backupConsentAccept', 'Continue securely')}
-              accessibilityState={{ busy: loading, disabled: loading || !accepted }}
-              disabled={loading || !accepted}
-              onPress={onConfirm}
-              style={({ pressed }) => [styles.consentConfirmButton, pressed && styles.pressed, (loading || !accepted) && styles.disabled]}
-              testID="wallet-backup-consent-confirm"
-            >
-              {loading
-                ? <ActivityIndicator color={P.surface} />
-                : <WalletIcon name="lock" size={17} color={P.surface} />}
-              <Text style={styles.consentConfirmText}>
-                {t('wallet.backupConsentAccept', 'Continue securely')}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
+    </AppDialog>
   );
 }
 
@@ -1859,49 +1785,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
   },
   loadMoreText: { color: P.text, fontSize: 13, fontWeight: '800' },
-  alertBackdrop: { flex: 1, backgroundColor: 'rgba(28,27,31,0.56)', justifyContent: 'flex-end', padding: 16, paddingBottom: 32 },
-  alertCard: { alignItems: 'center', padding: 26, borderRadius: 24, backgroundColor: P.surface },
-  alertIcon: { width: 62, height: 62, borderRadius: 31, alignItems: 'center', justifyContent: 'center', marginBottom: 15 },
-  alertIconSuccess: { backgroundColor: P.successContainer },
-  alertIconWarning: { backgroundColor: P.warningContainer },
-  alertIconError: { backgroundColor: P.errorContainer },
-  alertTitle: { color: P.text, fontSize: 20, fontWeight: '800', textAlign: 'center' },
-  alertMessage: { color: P.textSecondary, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 8, marginBottom: 22 },
-  alertButton: { width: '100%', minHeight: 48, borderRadius: 14, backgroundColor: P.primary, alignItems: 'center', justifyContent: 'center' },
-  alertButtonText: { color: P.surface, fontSize: 14, fontWeight: '800' },
-  consentBackdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    paddingHorizontal: 14,
-    paddingBottom: 18,
-    backgroundColor: 'rgba(28,27,31,0.62)',
-  },
-  consentCard: {
-    width: '100%',
-    maxWidth: 520,
-    alignSelf: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 20,
-    borderRadius: 28,
-    backgroundColor: P.surface,
-    borderWidth: 1,
-    borderColor: P.outlineVariant,
-  },
-  consentHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', backgroundColor: P.outline, marginBottom: 14 },
-  consentIcon: {
-    width: 54,
-    height: 54,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    backgroundColor: P.warningContainer,
-    marginBottom: 10,
-  },
-  consentEyebrow: { color: P.warning, fontSize: 10, lineHeight: 14, fontWeight: '900', letterSpacing: 1.2, textAlign: 'center' },
-  consentTitle: { color: P.text, fontSize: 21, lineHeight: 27, fontWeight: '800', textAlign: 'center', marginTop: 3 },
-  consentIntro: { color: P.textSecondary, fontSize: 13, lineHeight: 19, fontWeight: '500', textAlign: 'center', marginTop: 5 },
   consentSecurityPanel: {
     marginTop: 16,
     paddingHorizontal: 14,
@@ -1921,31 +1804,6 @@ const styles = StyleSheet.create({
   consentCheckbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: P.outline, alignItems: 'center', justifyContent: 'center', marginTop: 1, backgroundColor: P.surface },
   consentCheckboxSelected: { borderColor: P.primary, backgroundColor: P.primary },
   consentTermsText: { flex: 1, color: P.textSecondary, fontSize: 10.5, lineHeight: 15, fontWeight: '500' },
-  consentActions: { flexDirection: 'row', gap: 10, marginTop: 17 },
-  consentCancelButton: {
-    minHeight: 50,
-    minWidth: 104,
-    paddingHorizontal: 16,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: P.surface,
-    borderWidth: 1,
-    borderColor: P.outline,
-  },
-  consentCancelText: { color: P.text, fontSize: 13, fontWeight: '800' },
-  consentConfirmButton: {
-    flex: 1,
-    minHeight: 50,
-    paddingHorizontal: 14,
-    borderRadius: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: P.primary,
-  },
-  consentConfirmText: { color: P.surface, fontSize: 13, fontWeight: '800', textAlign: 'center' },
   webViewShell: { flex: 1, backgroundColor: P.background },
   webViewHeader: { minHeight: 56, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: P.outlineVariant, backgroundColor: P.background, paddingHorizontal: 12 },
   webViewTitle: { flex: 1, color: P.text, fontSize: 16, fontWeight: '700', textAlign: 'center' },

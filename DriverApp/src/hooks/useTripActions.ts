@@ -1,5 +1,5 @@
+import { AppAlert as Alert } from '../store/useAppDialogStore';
 import { useCallback, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Car, DriverTripTransition, Order, VehicleTier } from '../types';
 import {

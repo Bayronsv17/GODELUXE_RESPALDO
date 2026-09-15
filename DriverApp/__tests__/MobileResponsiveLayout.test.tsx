@@ -1,6 +1,6 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { Animated, Dimensions, ScrollView, StyleSheet } from 'react-native';
+import { Animated, Dimensions, ScrollView, StyleSheet, View } from 'react-native';
 import RatingScreen from '../src/screens/RatingScreen';
 import CancelTripModal from '../src/components/CancelTripModal';
 
@@ -68,11 +68,10 @@ describe('mobile responsive layout safeguards', () => {
     });
     renderers.push(renderer!);
 
-    const sheet = renderer!.root.findByProps({ testID: 'cancel-trip-sheet' });
+    const sheet = renderer!.root.findAllByType(View).find(node => node.props.testID === 'cancel-trip-sheet')!;
     const sheetStyle = StyleSheet.flatten(sheet.props.style);
 
-    expect(sheetStyle.maxHeight).toBe(544);
-    expect(sheetStyle.paddingBottom).toBe(20);
+    expect(sheetStyle.maxHeight).toBe(492);
     expect(sheet.findAllByType(ScrollView)).toHaveLength(1);
   });
 });

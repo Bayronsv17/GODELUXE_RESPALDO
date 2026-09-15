@@ -1,7 +1,7 @@
+import { AppAlert as Alert } from '../../store/useAppDialogStore';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
-  Alert,
   Animated,
   Easing,
   Linking,
@@ -106,10 +106,10 @@ export const SafetyCenterSheet = React.memo(function SafetyCenterSheet({
     try {
       await Linking.openURL('tel:911');
     } catch {
-      Alert.alert(
+      dismissSheet(() => Alert.alert(
         t('safetyCenter.callErrorTitle', 'Could not open the dialer'),
         t('safetyCenter.callErrorMessage', 'Open your phone app and dial 911.'),
-      );
+      ));
     } finally {
       dialingRef.current = false;
     }
@@ -216,14 +216,18 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(17, 17, 17, 0.52)',
+    backgroundColor: 'rgba(12,14,16,0.45)',
   },
   sheet: {
-    backgroundColor: P.surface,
+    backgroundColor: P.background,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,
-    paddingTop: 24,
+    paddingTop: 20,
+    overflow: 'hidden',
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.1,
