@@ -416,7 +416,7 @@ const PaymentMethodsCard = React.memo(function PaymentMethodsCard({
             <WalletIcon name="account-balance" size={20} color="#00C853" />
           </View>
           <View style={styles.methodDetails}>
-            <Text style={styles.methodTitle}>{t('wallet.payoutMethod', 'Depósitos semanales')}</Text>
+            <Text style={styles.methodTitle}>{stripeAccount?.payoutsEnabled ? t('wallet.payoutMethod', 'Depósitos semanales') : 'Cuenta bancaria vinculada'}</Text>
             <View style={styles.methodValueRow}>
               {stripeAccount?.bankName ? (
                 <Text style={[styles.methodValue, styles.methodBankName]} numberOfLines={1} ellipsizeMode="tail">
@@ -428,7 +428,7 @@ const PaymentMethodsCard = React.memo(function PaymentMethodsCard({
               </Text>
             </View>
             <Text style={styles.methodSubtext} numberOfLines={1}>
-              {t('wallet.weeklyDepositSubtitle', 'Transferencias automáticas cada lunes')}
+              {stripeAccount?.payoutsEnabled ? t('wallet.weeklyDepositSubtitle', 'Transferencias automáticas cada lunes') : 'Depósitos pendientes de verificación'}
             </Text>
           </View>
           <Pressable
@@ -462,7 +462,7 @@ const PaymentMethodsCard = React.memo(function PaymentMethodsCard({
         accessibilityLabel={backupActive
           ? t('wallet.backupActive', 'Backup card ending in {{last4}}', { last4: backupMethod?.last4 ?? '••••' })
           : t('wallet.setupBackup', 'Add backup card')}
-        accessibilityState={{ busy: connectLoading, disabled: connectLoading || backupActive }}
+        accessibilityState={{ busy: false, disabled: connectLoading || backupActive }}
         disabled={connectLoading || backupActive}
         onPress={onBackupMethod}
         style={({ pressed }) => [
@@ -471,15 +471,11 @@ const PaymentMethodsCard = React.memo(function PaymentMethodsCard({
         ]}
       >
         <View style={[styles.methodIconBox, { backgroundColor: backupActive ? 'rgba(0, 200, 83, 0.12)' : P.surfaceVariant }]}>
-          {connectLoading ? (
-            <ActivityIndicator size="small" color={P.text} />
-          ) : (
             <WalletIcon
               name={backupActive ? 'credit-card' : 'add-card'}
               size={20}
               color={backupActive ? '#00C853' : P.textSecondary}
             />
-          )}
         </View>
         <View style={styles.methodDetails}>
           <Text style={styles.methodTitle}>{t('wallet.backupMethodTitle', 'Tarjeta de respaldo')}</Text>
@@ -612,6 +608,7 @@ const TransactionRow = React.memo(function TransactionRow({ item }: { item: Wall
 });
 
 interface StatItem {
+  id: string;
   icon: string;
   value: string;
   label: string;
@@ -630,7 +627,7 @@ const LoadedSummary = React.memo(function LoadedSummary({
   return (
     <View style={[styles.statsRow, narrow && styles.statsRowNarrow]} testID="wallet-loaded-summary">
       {items.map(item => (
-        <View key={item.label} style={[styles.statCard, narrow && styles.statCardNarrow]}>
+        <View key={item.id} style={[styles.statCard, narrow && styles.statCardNarrow]}>
           <WalletIcon name={item.icon} size={20} />
           {loading ? <SkeletonBlock opacity={opacity} style={styles.statValueSkeleton} /> : <Text style={styles.statValue}>{item.value}</Text>}
           <Text style={styles.statLabel}>{item.label}</Text>
@@ -979,18 +976,18 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
         .filter(transaction => transaction.paymentMethod === 'CASH')
         .reduce((sum, transaction) => sum + transaction.fee, 0);
       return [
-        { icon: 'trending-up', value: formatMXN(earnings), label: t('wallet.loadedEarnings', 'Loaded earnings') },
-        { icon: 'directions-car', value: String(settledTransactions.length), label: t('wallet.loadedTrips', 'Settled trips') },
-        { icon: 'receipt-long', value: formatMXN(fees), label: t('wallet.loadedFees', 'Loaded fees') },
+        { id: 'earnings', icon: 'trending-up', value: formatMXN(earnings), label: t('wallet.loadedEarnings', 'Loaded earnings') },
+        { id: 'trips', icon: 'directions-car', value: String(settledTransactions.length), label: t('wallet.loadedTrips', 'Settled trips') },
+        { id: 'fees', icon: 'receipt-long', value: formatMXN(fees), label: t('wallet.loadedFees', 'Loaded fees') },
       ];
     }
 
     const total = transactions.reduce((sum, transaction) => sum + Math.abs(transaction.amount), 0);
     const count = transactions.length;
     return [
-      { icon: 'account-balance', value: formatMXN(total), label: t('wallet.loadedDeposited', 'Loaded deposits') },
-      { icon: 'swap-horiz', value: String(count), label: t('wallet.loadedDepositCount', 'Deposits loaded') },
-      { icon: 'calculate', value: formatMXN(count ? Math.round(total / count) : 0), label: t('wallet.loadedAverage', 'Loaded average') },
+      { id: 'deposited', icon: 'account-balance', value: formatMXN(total), label: t('wallet.loadedDeposited', 'Loaded deposits') },
+      { id: 'deposit-count', icon: 'swap-horiz', value: String(count), label: t('wallet.loadedDepositCount', 'Deposits loaded') },
+      { id: 'average', icon: 'calculate', value: formatMXN(count ? Math.round(total / count) : 0), label: t('wallet.loadedAverage', 'Loaded average') },
     ];
   }, [activeTab, t, transactions]);
 
@@ -1046,9 +1043,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
         icon: 'check-circle',
         tone: 'success',
         title: t('wallet.accountLinkedTitle', 'Cuenta bancaria vinculada'),
-        message: t('wallet.accountLinkedSuccess', 'Tu cuenta bancaria (••{{last4}}) ha sido vinculada con éxito. Recibirás tus depósitos semanales directamente en esta cuenta.', {
-          last4: result?.clabeLast4 || clabe.slice(-4),
-        }),
+        message: `Tu cuenta bancaria (••${result?.clabeLast4 || clabe.slice(-4)}) quedó vinculada. Los depósitos dependen del estado de verificación de tu cuenta.`,
         primaryLabel: t('wallet.done', 'Listo'),
       });
       setClabe('');
@@ -1341,7 +1336,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
 
       <BackupCardConsentModal
         visible={backupConsentVisible}
-        loading={actionLoading}
+        loading={false}
         onCancel={() => setBackupConsentVisible(false)}
         onConfirm={handleBackupConsentConfirm}
       />

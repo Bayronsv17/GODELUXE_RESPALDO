@@ -374,7 +374,7 @@ test('onboarding creates and attaches one Connect account before returning a hos
   });
   assert.equal(result.url, 'https://connect.stripe.test/link');
   assert.equal(repository.provider.stripeAccountId, 'acct_new');
-  assert.equal(calls[0].input.idempotencyKey, 'connect-account-v2:driver-1');
+  assert.equal(calls[0].input.idempotencyKey, 'connect-custom-v1:driver-1');
   assert.deepEqual(calls[1], { operation: 'schedule', accountId: 'acct_new' });
   assert.equal(calls[2].input.accountId, 'acct_new');
 });
@@ -508,7 +508,7 @@ test('private driver profile is identity-bound and idempotent', async () => {
   };
   const first = await service.upsertDriverProfile('driver-1', input);
   const replay = await service.upsertDriverProfile('driver-1', input);
-  assert.equal(first.profile.driverSub, 'driver-1');
+  assert.equal(first.profile.userId, 'driver-1');
   assert.equal(replay.replayed, true);
   assert.deepEqual((await service.getDriverProfile('driver-1')).profile.documents, input.documents);
   await assert.rejects(
@@ -517,76 +517,24 @@ test('private driver profile is identity-bound and idempotent', async () => {
   );
 });
 
-test('attachBankAccount creates account with provider.id and attaches CLABE', async () => {
+test('bank linking preserves actual restricted Stripe state and existing driver identity', async () => {
   const repository = new MemoryRepository();
-  repository.provider = { ...repository.provider, email: 'driver@example.test' };
-  repository.profile = {
-    driverSub: 'driver-1', firstName: 'Ada', lastName: 'Lovelace', phone: '+521234567890',
-    city: 'Tepic', curp: 'LOAA000101HDFABC09',
-  };
-  const calls = [];
-  repository.attachStripeAccount = async (providerId, driverSub, accountId, now) => {
-    calls.push({ operation: 'attachStripeAccount', providerId, driverSub, accountId, now });
-    repository.provider = { ...repository.provider, stripeAccountId: accountId };
-    return repository.provider;
-  };
-  const service = new DriverService({
-    repository,
-    tables,
-    clock: () => new Date('2026-02-03T04:05:06.000Z'),
-    stripeConnect: {
-      async createAccount(input) {
-        calls.push({ operation: 'createAccount', input });
-        return { accountId: 'acct_new_bank' };
-      },
-      async attachBankAccount(input) {
-        calls.push({ operation: 'attachBankAccount', input });
-        return { accountId: input.accountId, bankAccountId: 'ba_123', last4: '1234', status: 'ACTIVE' };
-      },
-    },
-  });
-
-  const result = await service.attachBankAccount('driver-1', {
-    clabe: '012180015678901234',
-    clientIp: '192.168.1.5',
-    idempotencyKey: 'bank-test-1',
-  });
-
-  assert.equal(result.accountId, 'acct_new_bank');
-  assert.equal(result.bankAccountId, 'ba_123');
-  assert.equal(result.clabeLast4, '1234');
-  assert.equal(result.status, 'ACTIVE');
-  assert.deepEqual(calls[0], {
-    operation: 'createAccount',
-    input: {
-      driverSub: 'driver-1',
-      email: 'driver@example.test',
-      displayName: 'Ada Lovelace',
-      profile: {
-        driverSub: 'driver-1', firstName: 'Ada', lastName: 'Lovelace', phone: '+521234567890',
-        city: 'Tepic', curp: 'LOAA000101HDFABC09',
-      },
-      clientIp: '192.168.1.5',
-      idempotencyKey: 'connect-account-v2:driver-1',
-    },
-  });
-  assert.deepEqual(calls[1], {
-    operation: 'attachStripeAccount',
-    providerId: 'p-1',
-    driverSub: 'driver-1',
-    accountId: 'acct_new_bank',
-    now: '2026-02-03T04:05:06.000Z',
-  });
-  assert.deepEqual(calls[2], {
-    operation: 'attachBankAccount',
-    input: {
-      accountId: 'acct_new_bank',
-      clabe: '012180015678901234',
-      driverSub: 'driver-1',
-      clientIp: '192.168.1.5',
-      idempotencyKey: 'bank-account:driver-1:bank-test-1',
-    },
-  });
+  repository.provider = { ...repository.provider, status: 'APPROVED', email: 'driver@example.test', stripeAccountId: 'acct_existing' };
+  repository.profile = { userId: 'driver-1', financialProfile: { birthDate: '1990-01-01' }, stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1', version: 'connect-mx-2026-09-15' } };
+  let synced;
+  repository.syncStripeAccount = async (_provider, _driver, value) => { synced = value; return repository.provider; };
+  const service = new DriverService({ repository, tables, stripeConnect: {
+    async createAccount() { throw Error('must preserve existing account'); },
+    async updateDriverVerification(input) { assert.equal(input.profile, repository.profile); assert.equal(input.acceptance, repository.profile.stripeAgreementAcceptance); },
+    async attachBankAccount() { return { accountId: 'acct_existing', bankAccountId: 'ba_123', last4: '7897', status: 'LINKED' }; },
+    async getAccount() { return { accountId: 'acct_existing', status: 'RESTRICTED', chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, requirements: ['individual.verification.document'], disabledReason: 'requirements.past_due', currentDeadline: null, bankLast4: '7897', bankName: 'Stripe Test Bank' }; },
+  } });
+  const result = await service.attachBankAccount('driver-1', { clabe: '000000001234567897', idempotencyKey: 'bank-1' });
+  assert.equal(result.clabeLast4, '7897');
+  assert.equal(result.status, 'LINKED');
+  assert.equal(synced.payoutsEnabled, false);
+  assert.equal(synced.status, 'RESTRICTED');
+  assert.deepEqual(synced.requirements, ['individual.verification.document']);
 });
 
 

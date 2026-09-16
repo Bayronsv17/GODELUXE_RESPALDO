@@ -35,6 +35,14 @@ export function createDocumentStore(config, injectedClient, presign = getSignedU
   };
   return {
     metadata,
+    async readIdentityDocument(profile) {
+      const key = ownedDocumentKey(profile, 'ine');
+      const snapshot = await metadata(key);
+      const result = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key, IfMatch: snapshot.etag, ...(snapshot.versionId ? { VersionId: snapshot.versionId } : {}) }));
+      const bytes = await result.Body.transformToByteArray();
+      if (bytes.length !== snapshot.bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new AppError(422, 'DOCUMENT_INVALID', 'El documento de identidad no es un JPEG válido.');
+      return bytes;
+    },
     async preview(key, type) {
       const snapshot = await metadata(key);
       const header = await client.send(new GetObjectCommand({

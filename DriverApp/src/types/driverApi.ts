@@ -135,6 +135,7 @@ export interface DriverMessagePage {
 }
 
 export interface DriverPrivateProfile {
+  financialProfile?: import('./financialProfile').FinancialProfile;
   userId: string;
   phone: string;
   firstName: string;

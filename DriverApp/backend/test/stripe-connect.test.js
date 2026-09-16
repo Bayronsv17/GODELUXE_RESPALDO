@@ -173,60 +173,50 @@ test('Stripe onboarding rejects origins outside the configured callback host', a
   }), error => error.code === 'ONBOARDING_REDIRECT_NOT_ALLOWED');
 });
 
-test('creates one Accounts v2 recipient through a backend-only idempotent request', async () => {
+const financialProfile = { birthDate: '1990-12-25', rfc: 'GARC901225AB1', addressLine1: 'Calle de prueba 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' };
+const driverProfile = { firstName: 'Ana', lastName: 'Garcia', phone: '+523111234567', city: 'Tepic', financialProfile };
+test('creates new accounts only through v2 with application collection and no Express dashboard', async () => {
   const requests = [];
   const adapter = createStripeConnectAdapter(config, {
     secretsClient: { async send() { return { SecretString: 'sk_test_value' }; } },
-    fetchImpl: async (url, options) => {
-      requests.push({ url, options });
-      return { ok: true, async json() { return {
-        id: 'acct_created', object: 'v2.core.account', livemode: false,
-        applied_configurations: ['recipient'], metadata: { driver_sub: 'driver-sub' },
-      }; } };
-    },
+    fetchImpl: async (url, options) => { requests.push({ url, options }); return { ok: true, async json() { return { id: 'acct_created', object: 'v2.core.account', livemode: false, dashboard: 'none', applied_configurations: ['recipient'], defaults: { responsibilities: { requirements_collector: 'application' } }, metadata: { driver_sub: 'driver-sub' } }; } }; },
   });
-  const result = await adapter.createAccount({
-    driverSub: 'driver-sub', email: 'driver@example.test', idempotencyKey: 'connect-account-v2:driver-sub',
-  });
-  assert.deepEqual(result, { accountId: 'acct_created' });
+  assert.deepEqual(await adapter.createAccount({ driverSub: 'driver-sub', email: 'driver@example.test', profile: driverProfile, idempotencyKey: 'custom:driver-sub' }), { accountId: 'acct_created' });
+  assert.equal(requests.length, 1);
   assert.equal(requests[0].url, 'https://api.stripe.com/v2/core/accounts');
-  assert.equal(requests[0].options.headers['idempotency-key'], 'connect-account-v2:driver-sub');
-  assert.equal(requests[0].options.headers['stripe-version'], '2026-07-29.dahlia');
-  assert.equal(requests[0].options.headers['content-type'], 'application/json');
-  const accountBody = JSON.parse(requests[0].options.body);
-  assert.equal(accountBody.contact_email, 'driver@example.test');
-  assert.equal(accountBody.dashboard, 'express');
-  assert.equal(accountBody.identity.country, 'mx');
-  assert.equal(accountBody.identity.entity_type, 'individual');
-  assert.equal(accountBody.defaults.responsibilities.fees_collector, 'application');
-  assert.equal(accountBody.defaults.responsibilities.losses_collector, 'application');
-  assert.equal(accountBody.configuration.recipient.capabilities.stripe_balance.stripe_transfers.requested, true);
-  assert.deepEqual(accountBody.include, ['configuration.recipient', 'identity', 'requirements', 'defaults']);
-  assert.equal(accountBody.metadata.driver_sub, 'driver-sub');
-  assert.equal(requests[0].options.body.includes('sk_test_value'), false);
+  const body = JSON.parse(requests[0].options.body);
+  assert.equal(body.dashboard, 'none');
+  assert.equal(body.defaults.responsibilities.losses_collector, 'application');
+  assert.equal(body.defaults.responsibilities.fees_collector, 'application');
+  assert.equal(body.identity.country, 'mx');
+  assert.equal(body.contact_email, 'driver@example.test');
+  assert.equal(body.contact_phone, driverProfile.phone);
+  assert.equal(body.display_name, 'Ana Garcia');
+  assert.equal(requests[0].options.headers['idempotency-key'], 'custom:driver-sub');
+
+});
+test('rejects incomplete registration before contacting Stripe', async () => {
+  const adapter = createStripeConnectAdapter(config, { fetchImpl: async () => { throw Error('must not fetch'); } });
+  await assert.rejects(adapter.createAccount({ driverSub: 'driver-sub', email: 'driver@example.test', profile: {} }), error => error.code === 'FINANCIAL_PROFILE_REQUIRED');
 });
 
-test('falls back to Stripe v1 custom account when Accounts v2 creation fails', async () => {
-  const requests = [];
+test('v2 failure never falls back to blocked v1 creation', async () => {
+  const urls = [];
   const adapter = createStripeConnectAdapter(config, {
     secretsClient: { async send() { return { SecretString: 'sk_test_value' }; } },
-    fetchImpl: async (url, options) => {
-      requests.push({ url, options });
-      if (url.includes('/v2/core/accounts')) {
-        return { ok: false, status: 400, async json() { return { error: { message: 'v2 not supported' } }; } };
-      }
-      return { ok: true, async json() { return { id: 'acct_v1_fallback', object: 'account' }; } };
-    },
+    fetchImpl: async url => { urls.push(url); return { ok: false, status: 400, async json() { return { error: { code: 'invalid_request', message: 'Rejected' } }; } }; },
   });
-  const result = await adapter.createAccount({
-    driverSub: 'driver-sub-v1', email: 'driver@v1.test', idempotencyKey: 'connect-account-v2:driver-sub-v1',
+  await assert.rejects(adapter.createAccount({ driverSub: 'driver-sub', email: 'driver@example.test', profile: driverProfile, idempotencyKey: 'custom:driver-sub' }));
+  assert.deepEqual(urls, ['https://api.stripe.com/v2/core/accounts']);
+});
+test('does not silently convert existing Express account or accept terms on its behalf', async () => {
+  let calls = 0;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_value' }; } },
+    fetchImpl: async () => { calls++; return { ok: true, async json() { return { id: 'acct_old', controller: { requirement_collection: 'stripe', stripe_dashboard: { type: 'express' } }, metadata: { driver_sub: 'driver-sub' } }; } }; },
   });
-  assert.deepEqual(result, { accountId: 'acct_v1_fallback' });
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].url, 'https://api.stripe.com/v2/core/accounts');
-  assert.equal(requests[1].url, 'https://api.stripe.com/v1/accounts');
-  assert.match(requests[1].options.body, /type=custom/);
-  assert.match(requests[1].options.body, /country=MX/);
+  await assert.rejects(adapter.updateDriverVerification({ accountId: 'acct_old', driverSub: 'driver-sub', profile: driverProfile }), error => error.code === 'STRIPE_CUSTOM_MIGRATION_REQUIRED');
+  assert.equal(calls, 1);
 });
 
 test('creates a least-privilege embedded AccountSession without disabling Stripe authentication', async () => {
@@ -476,7 +466,7 @@ test('extractDobFromCurp extracts valid date of birth', () => {
   assert.equal(extractDobFromCurp('invalid'), null);
 });
 
-test('attachBankAccount attaches the 18-digit CLABE and accepts TOS', async () => {
+test('attaches CLABE without inventing activation or accepting terms', async () => {
   const requests = [];
   const adapter = createStripeConnectAdapter(config, {
     secretsClient: { async send() { return { SecretString: 'sk_test_bank' }; } },
@@ -501,8 +491,7 @@ test('attachBankAccount attaches the 18-digit CLABE and accepts TOS', async () =
 
   assert.equal(result.accountId, 'acct_driver');
   assert.equal(result.last4, '1234');
-  assert.equal(result.status, 'ACTIVE');
+  assert.equal(result.status, 'LINKED');
   assert.match(requests[0].options.body, /account_number%5D=012180015678901234/);
   assert.match(requests[0].options.body, /default_for_currency=true/);
 });
-

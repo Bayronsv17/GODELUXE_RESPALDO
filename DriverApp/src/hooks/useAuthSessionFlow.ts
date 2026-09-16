@@ -243,6 +243,11 @@ export function useAuthSessionFlow() {
       if (isPostConfirmationError(confirmationError)) {
         await finishConfirmedRegistration();
       } else {
+        const details = `${(confirmationError as { name?: string })?.name ?? ''} ${(confirmationError as { message?: string })?.message ?? ''}`.toLowerCase();
+        if (details.includes('expiredcode') || details.includes('codeexpired') || details.includes('código ha expirado') || details.includes('codigo ha expirado')) {
+          setRecoveryCode('');
+          setResendCooldownSeconds(0);
+        }
         showError(confirmationError);
       }
     } finally {

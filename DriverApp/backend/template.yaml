@@ -213,6 +213,7 @@ Globals:
         STRIPE_CONNECT_WEBHOOK_SECRET_ARN: !Ref StripeConnectWebhookSecretArn
         STRIPE_EXPECTED_LIVEMODE: !Ref StripeExpectedLivemode
         STRIPE_ONBOARDING_RETURN_ORIGINS: !Ref StripeOnboardingReturnOrigins
+        STRIPE_DRIVER_BUSINESS_URL: https://godeluxn.com/
         FCM_SERVICE_ACCOUNT_SECRET_ARN: !Ref FcmServiceAccountSecretArn
         ORDER_OFFER_TTL_SECONDS: !Ref OrderOfferTtlSeconds
         CANCELLATION_SWEEP_LIMIT: !Ref CancellationSweepLimit
@@ -443,6 +444,7 @@ Resources:
   DriverApiFunction:
     Type: AWS::Serverless::Function
     Properties:
+      Timeout: 28
       Handler: src/handler.handler
       Environment:
         Variables:
@@ -504,6 +506,8 @@ Resources:
         Wallet: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet, Method: GET } }
         WalletConnectSession: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/connect-session, Method: POST } }
         WalletBankAccount: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/bank-account, Method: POST } }
+        WalletIdentityStatus: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/identity, Method: GET } }
+        WalletIdentitySubmit: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/identity, Method: POST } }
         WalletOnboarding: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/onboarding-link, Method: POST } }
         WalletBackupSetupIntent: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-intent, Method: POST } }
         WalletBackupSetupConfirm: { Type: HttpApi, Properties: { ApiId: !Ref DriverApi, Path: /driver/wallet/backup-method/setup-confirm, Method: POST } }

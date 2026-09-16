@@ -9,10 +9,12 @@ import {
   ScrollView,
   Image,
   TextInput,
+  Linking,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { RegistrationField } from '../components/RegistrationField';
+import { FinancialProfileFields } from '../components/FinancialProfileFields';
 import { VEHICLE_YEARS } from '../utils/registrationValidation';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
 import type { VehicleTier } from '../types';
@@ -162,7 +164,7 @@ export default function DriverRegistrationScreen() {
   const {
     driverAccount, verifiedPhone, step, isSubmitting, submitProgressLabel, isExiting,
     footerHeight, setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms,
-    lastName, setLastName, firstName, setFirstName, city, setCity, curp, setCurp,
+    lastName, setLastName, firstName, setFirstName, city, setCity, curp, setCurp, financialProfile, setFinancialProfile, acceptedStripeTerms, setAcceptedStripeTerms,
     vehicleBrand, setVehicleBrand, vehicleModel, setVehicleModel, vehicleYear, setVehicleYear,
     vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, fieldsToCorrect, fieldErrors,
     setSelectedTier, canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen,
@@ -259,12 +261,17 @@ export default function DriverRegistrationScreen() {
             <View style={styles.stepBlock}>
               <RegistrationField field="lastName" label={t('registration.lastNamePlural', 'Last name(s)')} value={lastName} onChangeText={setLastName} autoCapitalize="words" />
               <RegistrationField field="firstName" label={t('registration.firstNamePlural', 'First name(s)')} value={firstName} onChangeText={setFirstName} autoCapitalize="words" />
-              <RegistrationField field="city" label={t('registration.city', 'City')} value={city} onChangeText={setCity} autoCapitalize="words" />
               <RegistrationField field="curp" label="CURP" value={curp} onChangeText={text => setCurp(text.toUpperCase())} autoCapitalize="characters" placeholder="ABCD123456HXXXXX00">
                 <TouchableOpacity activeOpacity={0.7} onPress={openCurpLookup}>
                   <Text style={styles.linkText}>{t('registration.curpHelper')}</Text>
                 </TouchableOpacity>
               </RegistrationField>
+              <FinancialProfileFields value={financialProfile} onChange={setFinancialProfile} city={city} onCityChange={setCity} />
+              <TouchableOpacity testID="registration-stripe-consent" accessibilityRole="checkbox" accessibilityState={{ checked: acceptedStripeTerms }} style={styles.termsRow} onPress={() => setAcceptedStripeTerms(!acceptedStripeTerms)}>
+                <View style={[styles.checkbox, acceptedStripeTerms && styles.checkboxActive]}>{acceptedStripeTerms && <Icon name="checkmark" size={14} color="#FFF" />}</View>
+                <Text style={styles.termsText}>Autorizo enviar mis datos a Stripe para verificar mi identidad y recibir depósitos. Acepto el acuerdo de cuenta conectada.</Text>
+              </TouchableOpacity>
+              <TouchableOpacity accessibilityRole="link" onPress={() => { Linking.openURL('https://stripe.com/mx/connect-account/legal'); }}><Text style={styles.linkText}>Leer las condiciones de Stripe</Text></TouchableOpacity>
             </View>
           )}
 

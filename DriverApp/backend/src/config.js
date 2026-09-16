@@ -131,6 +131,7 @@ export function loadConfig(env = process.env, options = {}) {
       webhookSecretArn: stripeWebhookSecretArn,
       expectedLivemode: expectedLivemodeRaw === 'true',
       onboardingReturnOrigins,
+      driverBusinessUrl: env.STRIPE_DRIVER_BUSINESS_URL?.trim() || null,
     },
     fcm: {
       serviceAccountSecretArn: env.FCM_SERVICE_ACCOUNT_SECRET_ARN?.trim() || null,

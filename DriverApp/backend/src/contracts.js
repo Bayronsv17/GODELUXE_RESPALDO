@@ -1,4 +1,16 @@
 import { badRequest } from './errors.js';
+import { decodeIdentityImage } from './stripe/identity-document.js';
+
+export function parseIdentityDocumentBody(value) {
+  const body = objectBody(value);
+  exactKeys(body, ['front', 'back', 'consent', 'idempotencyKey']);
+  if (body.consent !== true) throw badRequest('IDENTITY_CONSENT_REQUIRED', 'Autoriza el envío de tu INE a Stripe.');
+  const front = decodeIdentityImage(body.front);
+  const back = decodeIdentityImage(body.back);
+  return { front, back, idempotencyKey: requiredString(body.idempotencyKey, 'idempotencyKey', 128) };
+}
+import { parseFinancialProfile, STRIPE_AGREEMENT_VERSION } from './stripe/driver-verification.js';
+
 import { DRIVER_TRANSITION_TARGETS } from './state-machine.js';
 
 const objectBody = value => {
@@ -370,8 +382,9 @@ export function parseDriverProfileBody(value) {
   exactKeys(body, [
     'phone', 'firstName', 'lastName', 'city', 'curp', 'vehicleBrand',
     'vehicleModel', 'vehicleYear', 'vehiclePlate', 'vehicleTier',
-    'licenseNumberText', 'autoColor', 'documents', 'createdAt', 'idempotencyKey',
+    'licenseNumberText', 'autoColor', 'documents', 'createdAt', 'idempotencyKey', 'financialProfile', 'stripeTermsVersion',
   ]);
+  if (body.financialProfile && body.stripeTermsVersion !== STRIPE_AGREEMENT_VERSION) throw badRequest('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los dep?sitos.');
   const documents = objectBody(body.documents);
   exactKeys(documents, [
     'profilePhotoUri', 'licensePhotoUri', 'inePhotoUri', 'circulationCardPhotoUri',
@@ -386,6 +399,7 @@ export function parseDriverProfileBody(value) {
     lastName: requiredString(body.lastName, 'lastName', 100),
     city: requiredString(body.city, 'city', 120),
     curp: requiredString(body.curp, 'curp', 18).toUpperCase(),
+    ...(body.financialProfile ? { financialProfile: parseFinancialProfile(body.financialProfile), stripeTermsVersion: body.stripeTermsVersion } : {}),
     vehicleBrand: requiredString(body.vehicleBrand, 'vehicleBrand', 100),
     vehicleModel: requiredString(body.vehicleModel, 'vehicleModel', 100),
     vehicleYear: requiredString(body.vehicleYear, 'vehicleYear', 4),

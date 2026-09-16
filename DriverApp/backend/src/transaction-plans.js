@@ -417,6 +417,8 @@ export function buildDriverProfilePlan({ tables, driverSub, input, idempotencyKe
     lastName: input.lastName,
     city: input.city,
     curp: input.curp,
+    ...(input.financialProfile ? { financialProfile: input.financialProfile } : {}),
+    ...(input.stripeAgreementAcceptance ? { stripeAgreementAcceptance: input.stripeAgreementAcceptance } : {}),
     vehicleBrand: input.vehicleBrand,
     vehicleModel: input.vehicleModel,
     vehicleYear: input.vehicleYear,
@@ -428,7 +430,8 @@ export function buildDriverProfilePlan({ tables, driverSub, input, idempotencyKe
     createdAt: input.createdAt,
     updatedAt: now,
   };
-  const result = { profile };
+  const { stripeAgreementAcceptance, driverSub: storedSub, ...publicProfile } = profile;
+  const result = { profile: publicProfile };
   return {
     operation: 'UPSERT_DRIVER_PROFILE',
     result,

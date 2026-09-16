@@ -1,4 +1,5 @@
 import { AppAlert as Alert } from '../store/useAppDialogStore';
+import { emptyFinancialProfile, isFinancialProfileComplete } from '../types/financialProfile';
 import { useEffect, useState } from 'react';
 import { validateRegistrationField, RegistrationFieldName } from '../utils/registrationValidation';
 import { Keyboard, Linking } from 'react-native';
@@ -43,10 +44,12 @@ export const useDriverRegistration = () => {
   const [footerHeight, setFooterHeight] = useState(0);
   const [cellphone, setCellphone] = useState(verifiedCellphone);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [acceptedStripeTerms, setAcceptedStripeTerms] = useState(false);
   const [lastName, setLastName] = useState('');
   const [firstName, setFirstName] = useState('');
   const [city, setCity] = useState('');
   const [curp, setCurp] = useState('');
+  const [financialProfile, setFinancialProfile] = useState(emptyFinancialProfile);
   const [vehicleBrand, setVehicleBrand] = useState('');
   const [vehicleModel, setVehicleModel] = useState('');
   const [vehicleYear, setVehicleYear] = useState('');
@@ -74,7 +77,7 @@ export const useDriverRegistration = () => {
   const personalFields: RegistrationFieldName[] = ['lastName', 'firstName', 'city', 'curp'];
   const vehicleFields: RegistrationFieldName[] = ['vehicleYear', 'vehicleBrand', 'vehicleModel', 'vehiclePlate', 'licenseNumberText', 'autoColor'];
   const isStep1Valid = !fieldErrors.cellphone && acceptedTerms;
-  const isStep2Valid = personalFields.every(field => !fieldErrors[field]);
+  const isStep2Valid = personalFields.every(field => !fieldErrors[field]) && isFinancialProfileComplete(financialProfile) && acceptedStripeTerms;
   const isStep3Valid = vehicleFields.every(field => !fieldErrors[field]);
   const isStep4Valid = Boolean(selectedTier);
   const isStep5Valid = uploadedDocsCount === 4;
@@ -104,6 +107,7 @@ export const useDriverRegistration = () => {
           setFirstName(driverAccount.firstName || '');
           setCity(driverAccount.city || '');
           setCurp(driverAccount.curp || '');
+          setFinancialProfile(driverAccount.financialProfile || emptyFinancialProfile());
           setVehicleBrand(driverAccount.vehicleBrand || '');
           setVehicleModel(driverAccount.vehicleModel || '');
           setVehicleYear(driverAccount.vehicleYear || '');
@@ -124,6 +128,7 @@ export const useDriverRegistration = () => {
           setFirstName(localData.firstName || '');
           setCity(localData.city || '');
           setCurp(localData.curp || '');
+          setFinancialProfile(localData.financialProfile || emptyFinancialProfile());
           setVehicleBrand(localData.vehicleBrand || '');
           setVehicleModel(localData.vehicleModel || '');
           setVehicleYear(localData.vehicleYear || '');
@@ -136,6 +141,7 @@ export const useDriverRegistration = () => {
           if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
           if (localData.selectedTier) setSelectedTier(normalizeServiceType(localData.selectedTier) ?? 'Go Taxi');
           if (localData.step) setStep(localData.step);
+          setAcceptedStripeTerms(localData.stripeTermsVersion === 'connect-mx-2026-09-15');
         }
       } catch {
         // Invalid or unavailable local drafts never block a fresh registration.
@@ -146,7 +152,8 @@ export const useDriverRegistration = () => {
 
   useEffect(() => {
     const draft = {
-      cellphone, lastName, firstName, city, curp,
+      cellphone, lastName, firstName, city, curp, financialProfile,
+      stripeTermsVersion: acceptedStripeTerms ? 'connect-mx-2026-09-15' : null,
       vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
       licenseNumberText, autoColor, inePhotoUri,
       licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
@@ -155,7 +162,7 @@ export const useDriverRegistration = () => {
     };
     if (registrationDraftKey) saveSecureData(registrationDraftKey, JSON.stringify(draft)).catch(() => undefined);
   }, [
-    autoColor, canonicalSelectedTier, cellphone, circulationCardPhotoUri, city, curp,
+    autoColor, canonicalSelectedTier, cellphone, circulationCardPhotoUri, city, curp, financialProfile, acceptedStripeTerms,
     firstName, inePhotoUri, lastName, licenseNumberText, licensePhotoUri, profilePhotoUri,
     registrationDraftKey, step, vehicleBrand, vehicleModel, vehiclePlate, vehicleYear,
   ]);
@@ -219,6 +226,7 @@ export const useDriverRegistration = () => {
         lastName: lastName.trim(),
         city: city.trim(),
         curp: curp.trim(),
+        financialProfile,
         serviceType: 'AUTO',
         vehicleBrand: vehicleBrand.trim(),
         vehicleModel: vehicleModel.trim(),
@@ -242,6 +250,7 @@ export const useDriverRegistration = () => {
       });
       setSubmitProgressLabel(t('registration.savingRegistration', 'Saving registration...'));
       await upsertDriverPrivateProfile({
+        stripeTermsVersion: 'connect-mx-2026-09-15',
         profile: {
           userId: authUser.userId,
           phone: accountWithS3Links.phone,
@@ -249,6 +258,7 @@ export const useDriverRegistration = () => {
           lastName: accountWithS3Links.lastName,
           city: accountWithS3Links.city,
           curp: accountWithS3Links.curp,
+          financialProfile: accountWithS3Links.financialProfile,
           vehicleBrand: accountWithS3Links.vehicleBrand || '',
           vehicleModel: accountWithS3Links.vehicleModel,
           vehicleYear: accountWithS3Links.vehicleYear || '',
@@ -279,7 +289,7 @@ export const useDriverRegistration = () => {
   return {
     driverAccount, verifiedPhone, step, isSubmitting, submitProgressLabel, isExiting, footerHeight,
     setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms, lastName, setLastName,
-    firstName, setFirstName, city, setCity, curp, setCurp, vehicleBrand, setVehicleBrand,
+    firstName, setFirstName, city, setCity, curp, setCurp, financialProfile, setFinancialProfile, acceptedStripeTerms, setAcceptedStripeTerms, vehicleBrand, setVehicleBrand,
     vehicleModel, setVehicleModel, vehicleYear, setVehicleYear, vehiclePlate, setVehiclePlate,
     licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier, fieldsToCorrect, fieldErrors,
     canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, licensePhotoUri,

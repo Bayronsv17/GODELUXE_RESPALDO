@@ -1,7 +1,7 @@
 import { AppButton } from '../src/components/ui/AppButton';
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import { AccessibilityInfo, Linking, Text, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Linking, Text, useWindowDimensions } from 'react-native';
 import {
   initPaymentSheet,
   initStripe,
@@ -185,6 +185,28 @@ describe('WalletScreen', () => {
     expect(refreshStripe).toHaveBeenCalledWith(true);
     expect(result.renderer.root.findAllByProps({ testID: 'wallet-stripe-connect-embedded' })).toHaveLength(0);
     expect(result.renderer.root.findAllByProps({ testID: 'mock-connect-account-onboarding' })).toHaveLength(0);
+  });
+
+  it('keeps the backup card idle while CLABE linking is pending', async () => {
+    let resolveLink!: (value: any) => void;
+    const attachBankAccount = jest.fn(() => new Promise(resolve => { resolveLink = resolve; }));
+    const result = renderWallet({
+      stripeAccount: { status: 'NOT_CONNECTED', chargesEnabled: false, payoutsEnabled: false },
+      backupMethod: { status: 'ACTIVE', brand: 'visa', last4: '4242' },
+      attachBankAccount,
+    });
+    renderers.push(result.renderer);
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'wallet-clabe-input' }).props.onChangeText('000000001234567897'));
+    let pending: Promise<void>;
+    ReactTestRenderer.act(() => { pending = result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).props.onPress(); });
+    const backup = result.renderer.root.findByProps({ testID: 'wallet-backup-method' });
+    expect(backup.props.accessibilityState.busy).toBe(false);
+    expect(backup.findAllByType(ActivityIndicator)).toHaveLength(0);
+    expect(result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).findAllByType(ActivityIndicator).length).toBeGreaterThan(0);
+    await ReactTestRenderer.act(async () => {
+      resolveLink({ clabeLast4: '7897' });
+      await pending;
+    });
   });
 
   it('shows designed consent and opens native PaymentSheet for backup-card setup', async () => {

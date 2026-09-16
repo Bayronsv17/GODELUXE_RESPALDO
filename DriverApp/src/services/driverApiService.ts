@@ -27,6 +27,7 @@ import type {
 type QueryValue = string | number | boolean | null | undefined;
 
 interface DriverApiRequestOptions {
+  timeoutMs?: number;
   method?: 'GET' | 'POST' | 'PUT';
   query?: Record<string, QueryValue>;
   body?: Record<string, unknown>;
@@ -126,7 +127,7 @@ const request = async <T>(path: string, options: DriverApiRequestOptions = {}): 
     : options.body;
   const controller = new AbortController();
   const relayAbort = () => controller.abort();
-  const timeoutId = setTimeout(() => controller.abort(), APP_CONFIG.REST_API.TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs ?? APP_CONFIG.REST_API.TIMEOUT_MS);
   options.signal?.addEventListener('abort', relayAbort);
 
   try {
@@ -553,14 +554,16 @@ export const getDriverPrivateProfile = async (): Promise<DriverPrivateProfile | 
 
 export const upsertDriverPrivateProfile = async ({
   profile,
+  stripeTermsVersion,
   idempotencyKey,
 }: {
   profile: DriverPrivateProfile;
+  stripeTermsVersion?: string;
   idempotencyKey: string;
 }): Promise<DriverPrivateProfile> => {
   const payload = await request<{ profile?: unknown }>('/driver/profile', {
     method: 'PUT',
-    body: { ...profile, userId: undefined, updatedAt: undefined, idempotencyKey },
+    body: { ...profile, userId: undefined, updatedAt: undefined, stripeTermsVersion, idempotencyKey },
   });
   if (!isPrivateDriverProfile(payload.profile) || payload.profile.userId !== profile.userId) {
     throw new DriverApiError('El backend no confirmo el perfil privado del conductor.', {
@@ -837,7 +840,7 @@ export const createDriverConnectSession = async ({
 
 export const attachDriverBankAccount = async ({ clabe, idempotencyKey }: { clabe: string; idempotencyKey: string }) => {
   const payload = await request<{ accountId: string; bankAccountId: string; clabeLast4: string; status: string }>('/driver/wallet/bank-account', {
-    method: 'POST', requireDriverSession: true, body: { clabe, idempotencyKey },
+    method: 'POST', requireDriverSession: true, timeoutMs: 28000, body: { clabe, idempotencyKey },
   });
   if (!payload.accountId || !payload.bankAccountId || !/^\d{4}$/.test(payload.clabeLast4)) throw new DriverApiError('La cuenta bancaria no fue confirmada.', { code: 'INVALID_BANK_ACCOUNT_RESPONSE' });
   return payload;

@@ -139,6 +139,8 @@ describe('DriverRegistrationScreen responsive layout', () => {
       firstName: 'Ada',
       city: 'CDMX',
       curp: 'LOAA000101HDFABC09',
+      financialProfile: { birthDate: '1990-01-01', rfc: 'LOAA900101AB1', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' },
+      stripeTermsVersion: 'connect-mx-2026-09-15',
       vehicleBrand: 'Tesla',
       vehicleModel: 'Model 3',
       vehicleYear: '2024',

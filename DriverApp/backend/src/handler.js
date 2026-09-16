@@ -13,7 +13,7 @@ let routerPromise;
 async function buildRouter() {
   const config = loadConfig();
   const repository = await createDynamoRepository(config);
-  const service = new DriverService({ repository, nearbyRepository: createNearbyRepository(config, repository), messagePublisher: createAppSyncMessagePublisher(config), stripeConnect: createStripeConnectAdapter(config), tables: config.tables, declineTtlSeconds: config.declineTtlSeconds, offerTtlSeconds: config.fcm.offerTtlSeconds, cashDebtLimitCents: config.cashDebtLimitCents, financialLedgerCutoverAt: config.financialLedgerCutoverAt });
+  const service = new DriverService({ repository, documents: createDocumentStore(config), nearbyRepository: createNearbyRepository(config, repository), messagePublisher: createAppSyncMessagePublisher(config), stripeConnect: createStripeConnectAdapter(config), tables: config.tables, declineTtlSeconds: config.declineTtlSeconds, offerTtlSeconds: config.fcm.offerTtlSeconds, cashDebtLimitCents: config.cashDebtLimitCents, financialLedgerCutoverAt: config.financialLedgerCutoverAt });
   const adminService = new AdminDriverService({
     repository: createAdminRepository(config), driverRepository: repository,
     documents: createDocumentStore(config), tables: config.tables,

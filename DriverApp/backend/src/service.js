@@ -65,11 +65,12 @@ const normalizedRatingSummary = summary => {
 };
 
 export class DriverService {
-  constructor({ repository, nearbyRepository, messagePublisher, stripeConnect, tables, declineTtlSeconds = 300, offerTtlSeconds = 60, cashDebtLimitCents = 50000, financialLedgerCutoverAt = null, clock = () => new Date() }) {
+  constructor({ repository, nearbyRepository, messagePublisher, stripeConnect, documents, tables, declineTtlSeconds = 300, offerTtlSeconds = 60, cashDebtLimitCents = 50000, financialLedgerCutoverAt = null, clock = () => new Date() }) {
     this.repository = repository;
     this.nearbyRepository = nearbyRepository;
     this.messagePublisher = messagePublisher;
     this.stripeConnect = stripeConnect;
+    this.documents = documents;
     this.tables = tables;
     this.declineTtlSeconds = declineTtlSeconds;
     this.offerTtlSeconds = offerTtlSeconds;
@@ -449,10 +450,17 @@ export class DriverService {
   }
 
   async getDriverProfile(driverSub) {
-    return { profile: await this.repository.getDriverProfile(driverSub) };
+    const stored = await this.repository.getDriverProfile(driverSub);
+    if (!stored) return { profile: null };
+    const { stripeAgreementAcceptance, driverSub: storedSub, ...profile } = stored;
+    return { profile };
   }
 
   async upsertDriverProfile(driverSub, input) {
+    if (input.financialProfile) {
+      if (!input.clientIp) throw badRequest('CLIENT_IP_REQUIRED', 'No se pudo registrar la aceptación. Intenta nuevamente.');
+      input = { ...input, stripeAgreementAcceptance: { version: input.stripeTermsVersion, date: Math.floor(this.clock().getTime() / 1000), ip: input.clientIp } };
+    }
     const vehicleTier = normalizeServiceType(input.vehicleTier);
     if (!vehicleTier) throw badRequest('INVALID_VEHICLE_TIER', 'Driver profile has an unsupported vehicle tier');
     const expectedPathSegment = `/providers/${driverSub}/`;
@@ -555,7 +563,7 @@ export class DriverService {
         profile,
         // One Connect account per stable Cognito subject. A retried request
         // must resolve to the same Stripe account, not create an orphan.
-        idempotencyKey: `connect-account-v2:${driverSub}`,
+        idempotencyKey: `connect-custom-v1:${driverSub}`,
       });
       const attached = await this.repository.attachStripeAccount(
         provider.id,
@@ -596,7 +604,7 @@ export class DriverService {
         email: provider.email ?? null,
         displayName,
         profile,
-        idempotencyKey: `connect-account-v2:${driverSub}`,
+        idempotencyKey: `connect-custom-v1:${driverSub}`,
       });
       const attached = await this.repository.attachStripeAccount(
         provider.id,
@@ -625,32 +633,17 @@ export class DriverService {
     if (!this.stripeConnect) throw unavailable('STRIPE_NOT_CONFIGURED', 'Stripe Connect is not configured');
     let provider = await this.repository.getProvider(driverSub);
     if (!provider) throw notFound('PROVIDER_NOT_FOUND', 'Driver provider profile was not found');
+    const profile = await this.repository.getDriverProfile(driverSub);
+    if (!profile?.financialProfile || !profile.stripeAgreementAcceptance) throw conflict('DRIVER_VERIFICATION_REQUIRED', 'Faltan los nuevos datos del registro en tu expediente. GO DELUXE debe completar tu registro antes de habilitar depósitos.');
+    if (provider.status !== 'APPROVED') throw conflict('DRIVER_NOT_APPROVED', 'Tu expediente aún está en revisión.');
     let accountId = provider.stripeAccountId;
     if (!accountId) {
-      const profile = await this.repository.getDriverProfile(driverSub);
-      const displayName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ');
-      const created = await this.stripeConnect.createAccount({
-        driverSub,
-        email: provider.email ?? null,
-        displayName,
-        profile,
-        clientIp: input.clientIp,
-        idempotencyKey: `connect-account-v2:${driverSub}`,
-      });
-      const attached = await this.repository.attachStripeAccount(
-        provider.id,
-        driverSub,
-        created.accountId,
-        this.clock().toISOString(),
-      );
-      if (attached?.stripeAccountId) {
-        provider = attached;
-        accountId = attached.stripeAccountId;
-      } else {
-        provider = await this.repository.getProvider(driverSub);
-        accountId = provider?.stripeAccountId ?? created.accountId;
-      }
+      const created = await this.stripeConnect.createAccount({ driverSub, email: provider.email, profile, idempotencyKey: `connect-custom-v1:${driverSub}` });
+      const attached = await this.repository.attachStripeAccount(provider.id, driverSub, created.accountId, this.clock().toISOString());
+      accountId = attached?.stripeAccountId ?? (await this.repository.getProvider(driverSub))?.stripeAccountId;
+      if (!accountId) throw conflict('STRIPE_ACCOUNT_ATTACH_CONFLICT', 'No se pudo asociar la cuenta al conductor.');
     }
+    await this.stripeConnect.updateDriverVerification({ accountId, driverSub, email: provider.email, profile, acceptance: profile.stripeAgreementAcceptance, idempotencyKey: `verify:${driverSub}:${input.idempotencyKey}` });
     const result = await this.stripeConnect.attachBankAccount({
       accountId,
       clabe: input.clabe,
@@ -658,22 +651,29 @@ export class DriverService {
       clientIp: input.clientIp,
       idempotencyKey: `bank-account:${driverSub}:${input.idempotencyKey}`,
     });
-    if (typeof this.repository.syncStripeAccount === 'function') {
-      await this.repository.syncStripeAccount(provider.id, driverSub, {
-        accountId,
-        status: 'ACTIVE',
-        chargesEnabled: false,
-        payoutsEnabled: true,
-        detailsSubmitted: true,
-        requirements: [],
-        disabledReason: null,
-        currentDeadline: null,
-        bankLast4: result.last4,
-        bankName: 'STP / SPEI',
-        refreshedAt: this.clock().toISOString(),
-      });
-    }
+    const account = await this.stripeConnect.getAccount(accountId);
+    const synced = await this.repository.syncStripeAccount(provider.id, driverSub, {
+      ...account, refreshedAt: this.clock().toISOString(),
+    });
+    if (!synced) throw conflict('STRIPE_ACCOUNT_SYNC_CONFLICT', 'La cuenta bancaria se envió; actualiza la billetera para confirmar su estado.');
     return { ...result, clabeLast4: result.last4 };
+  }
+
+  async getDriverIdentityStatus(driverSub) {
+    if (!this.stripeConnect) throw unavailable('STRIPE_NOT_CONFIGURED', 'La verificación no está disponible.');
+    const provider = await this.repository.getProvider(driverSub);
+    if (!provider?.stripeAccountId) return { status: 'NOT_REQUIRED', payoutsEnabled: false, correctionRequired: false };
+    return this.stripeConnect.getIdentityStatus({ accountId: provider.stripeAccountId, driverSub });
+  }
+
+  async submitDriverIdentityDocument(driverSub, input) {
+    if (!this.stripeConnect) throw unavailable('STRIPE_NOT_CONFIGURED', 'La verificación no está disponible.');
+    const provider = await this.repository.getProvider(driverSub);
+    if (!provider?.stripeAccountId || !provider.stripeExternalAccountLast4) throw conflict('BANK_ACCOUNT_REQUIRED', 'Vincula tu CLABE antes de enviar la INE.');
+    if (provider.status !== 'APPROVED') throw forbidden('DRIVER_NOT_APPROVED', 'Tu registro aún está en revisión.');
+    // Images are passed in memory to Stripe. Never persist them in idempotency,
+    // audit records, Provider, the registration documents, or S3.
+    return this.stripeConnect.submitIdentityDocument({ accountId: provider.stripeAccountId, driverSub, front: input.front, back: input.back, idempotencyKey: `identity:${driverSub}:${input.idempotencyKey}` });
   }
 
   async createBackupMethodLink(driverSub, input) {

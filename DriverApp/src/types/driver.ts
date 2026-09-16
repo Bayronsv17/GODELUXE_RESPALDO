@@ -20,6 +20,7 @@ export interface DriverDocuments {
 export type DriverDocumentKey = keyof DriverDocuments;
 
 export interface DriverAccount {
+  financialProfile?: import('./financialProfile').FinancialProfile;
   userId: string;
   phone: string;
   firstName: string;
