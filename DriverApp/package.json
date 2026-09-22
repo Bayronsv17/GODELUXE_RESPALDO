@@ -3,9 +3,9 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "preandroid": "node scripts/patch-whatwg-fetch.mjs",
-    "preandroid:debug": "node scripts/patch-whatwg-fetch.mjs",
-    "preandroid:release": "node scripts/patch-whatwg-fetch.mjs",
+    "preandroid": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
+    "preandroid:debug": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
+    "preandroid:release": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
     "android": "react-native run-android",
     "android:debug": "react-native run-android",
     "android:release": "react-native run-android --mode release",

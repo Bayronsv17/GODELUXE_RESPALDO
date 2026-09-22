@@ -1,2 +1,10 @@
 *.apk
 .main-security/
+
+# Grabaciones locales y archivos multimedia
+GRABACION DETALLES FINALES/
+*.m4a
+*.mp4
+
+# Volcados locales de CloudFormation / SAM
+**/stack-actual.yaml

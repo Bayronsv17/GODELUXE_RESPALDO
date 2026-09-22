@@ -10,3 +10,4 @@ config-report.json
 .verification/
 package-realtime-temp/
 verify-realtime/
+stack-actual.yaml
