@@ -20,6 +20,7 @@ import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
 import type { VehicleTier } from '../types';
 import { CANONICAL_DRIVER_SERVICES, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { useDriverRegistration } from '../hooks/useDriverRegistration';
+import type { DocumentField } from '../hooks/useDriverRegistration';
 
 const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
   'Go Taxi': 'registration.serviceDescriptions.goTaxi',
@@ -158,6 +159,30 @@ function VehicleYearPicker({ value, placeholder, isOpen, onToggle, onSelect }: V
   );
 }
 
+type DocumentPhotoRowProps = {
+  field: DocumentField;
+  rowTestID: string;
+  title: string;
+  hint: string;
+  loadedText: string;
+  isLoaded: boolean;
+  icon?: string;
+  onSelect: (field: DocumentField) => Promise<void>;
+};
+
+function DocumentPhotoRow({ field, rowTestID, title, hint, loadedText, isLoaded, icon = 'document-text', onSelect }: DocumentPhotoRowProps) {
+  return (
+    <TouchableOpacity style={styles.docItemRow} onPress={() => { void onSelect(field); }}
+      accessibilityLabel={`${title}. Elegir de galería`} testID={rowTestID}>
+      <View style={styles.docItemIconBox}><Icon name={icon} size={20} color="#8E8E93" /></View>
+      <View style={styles.docItemInfo}>
+        <Text style={styles.docItemTitle} numberOfLines={2}>{title}</Text>
+        <Text style={isLoaded ? styles.docItemSuccess : styles.docItemNeutral}>{isLoaded ? loadedText : hint}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 
 export default function DriverRegistrationScreen() {
   const { t } = useTranslation();
@@ -168,9 +193,9 @@ export default function DriverRegistrationScreen() {
     vehicleBrand, setVehicleBrand, vehicleModel, setVehicleModel, vehicleYear, setVehicleYear,
     vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, fieldsToCorrect, fieldErrors,
     setSelectedTier, canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen,
-    inePhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount,
+    inePhotoUri, ineBackPhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount,
     isStep1Valid, isStep2Valid, isStep3Valid, isStep4Valid, isStep5Valid,
-    handleNext, handleBack, openCurpLookup, handleExit, pickDocumentImage, submitRegistration,
+    handleNext, handleBack, openCurpLookup, handleExit, selectDocumentImage, submitRegistration,
   } = useDriverRegistration();
 
   const TopHeader = () => (
@@ -350,45 +375,27 @@ export default function DriverRegistrationScreen() {
                  <Text style={styles.docMainTitle} numberOfLines={2}>{t('registration.requiredDocuments', 'Required documents')}</Text>
                  <View style={{ flex: 1, minWidth: 10 }} />
                  <Text style={styles.docCounterText} numberOfLines={1}>
-                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 4 {t('registration.files', 'files')}
+                    <Text style={{ fontWeight: '800', color: '#1C1C1E' }}>{uploadedDocsCount}</Text> / 5 {t('registration.files', 'files')}
                  </Text>
               </View>
 
-              <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('ine')}>
-                <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
-                <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.officialId', 'Official ID (INE/IFE)')}</Text>
-                  {!inePhotoUri ? <Text style={styles.docItemPending}>{t('registration.uploadFirst', 'We suggest uploading this first.')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
-                </View>
-                <Icon name="chevron-forward" size={18} color="#C7C7CC" />
-              </TouchableOpacity>
+               <Text style={styles.docGuidance}>Sube dos fotos separadas de la INE, con la credencial completa y sin reflejos.</Text>
 
-              <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('license')}>
-                <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
-                <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.license', 'Driver license')}</Text>
-                  {!licensePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
-                </View>
-                <Icon name="chevron-forward" size={18} color="#C7C7CC" />
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('profile')}>
-                <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
-                <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.profilePhotoTitle', 'Profile photo')}</Text>
-                  {!profilePhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
-                </View>
-                <Icon name="chevron-forward" size={18} color="#C7C7CC" />
-              </TouchableOpacity>
-
-              <TouchableOpacity style={styles.docItemRow} onPress={() => pickDocumentImage('circulation')}>
-                <View style={styles.docItemIconBox}><Icon name="document-text" size={20} color="#8E8E93" /></View>
-                <View style={styles.docItemInfo}>
-                  <Text style={styles.docItemTitle} numberOfLines={2}>{t('registration.circulationCard', 'Valid vehicle registration card')}</Text>
-                  {!circulationCardPhotoUri ? <Text style={styles.docItemNeutral}>{t('registration.tapUpload', 'Tap here to upload a document')}</Text> : <Text style={styles.docItemSuccess}>{t('registration.documentUploaded', 'Document uploaded')}</Text>}
-                </View>
-                <Icon name="chevron-forward" size={18} color="#C7C7CC" />
-              </TouchableOpacity>
+              <DocumentPhotoRow field="ine" rowTestID="registration-ine-front" title="INE · Frente (1 de 2)"
+                hint="Elegir de galería" loadedText="Frente cargado · Toca para cambiarlo"
+                isLoaded={Boolean(inePhotoUri)} onSelect={selectDocumentImage} />
+              <DocumentPhotoRow field="ineBack" rowTestID="registration-ine-back" title="INE · Reverso (2 de 2)"
+                hint="Elegir de galería" loadedText="Reverso cargado · Toca para cambiarlo"
+                isLoaded={Boolean(ineBackPhotoUri)} icon="card-outline" onSelect={selectDocumentImage} />
+              <DocumentPhotoRow field="license" rowTestID="registration-license-photo" title={t('registration.license', 'Driver license')}
+                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                isLoaded={Boolean(licensePhotoUri)} onSelect={selectDocumentImage} />
+              <DocumentPhotoRow field="profile" rowTestID="registration-profile-photo" title={t('registration.profilePhotoTitle', 'Profile photo')}
+                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                isLoaded={Boolean(profilePhotoUri)} onSelect={selectDocumentImage} />
+              <DocumentPhotoRow field="circulation" rowTestID="registration-circulation-photo" title={t('registration.circulationCard', 'Valid vehicle registration card')}
+                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                isLoaded={Boolean(circulationCardPhotoUri)} onSelect={selectDocumentImage} />
               
               <Text style={styles.disclaimerText}>
                 {t('registration.documentsDisclaimer', 'Note\nThe documents you upload will be saved. Your data will be handled according to the Privacy Notice terms.')}
@@ -759,7 +766,7 @@ const styles = StyleSheet.create({
   radioActive: { borderColor: '#1C1C1E' },
   radioInner: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#1C1C1E' },
 
-  docHeaderTitleRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 20 },
+  docHeaderTitleRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 12 },
   docMainTitle: { fontSize: 20, fontWeight: '700', color: '#1C1C1E', flex: 1, minWidth: 0 },
   docCounterText: { fontSize: 16, fontWeight: '600', color: '#6b7280', flexShrink: 0 },
   
@@ -767,8 +774,8 @@ const styles = StyleSheet.create({
   docItemIconBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F3F4F6', alignItems: 'center', justifyContent: 'center', marginRight: 16 },
   docItemInfo: { flex: 1, minWidth: 0 },
   docItemTitle: { color: '#1C1C1E', fontSize: 16, fontWeight: '700', marginBottom: 2 },
-  docItemNeutral: { color: '#8E8E93', fontSize: 14 },
-  docItemPending: { color: '#FF6A00', fontSize: 14 },
+  docGuidance: { color: '#6B7280', fontSize: 14, lineHeight: 20, marginBottom: 6 },
+  docItemNeutral: { color: '#6B7280', fontSize: 14 },
   docItemSuccess: { color: '#34C759', fontSize: 14 },
   inlineColorInput: { padding: 0, margin: 0, fontSize: 14, color: '#1C1C1E', marginTop: 2 },
   

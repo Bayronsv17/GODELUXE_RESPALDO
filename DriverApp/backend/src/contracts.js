@@ -3,11 +3,17 @@ import { decodeIdentityImage } from './stripe/identity-document.js';
 
 export function parseIdentityDocumentBody(value) {
   const body = objectBody(value);
-  exactKeys(body, ['front', 'back', 'consent', 'idempotencyKey']);
+  exactKeys(body, ['front', 'back', 'saved', 'consent', 'idempotencyKey']);
   if (body.consent !== true) throw badRequest('IDENTITY_CONSENT_REQUIRED', 'Autoriza el envío de tu INE a Stripe.');
+  const idempotencyKey = requiredString(body.idempotencyKey, 'idempotencyKey', 128);
+  if (body.saved === true) {
+    if (body.front !== undefined || body.back !== undefined) throw badRequest('INVALID_FIELD', 'Selecciona una sola fuente para la INE.');
+    return { saved: true, idempotencyKey };
+  }
+  if (body.saved !== undefined) throw badRequest('INVALID_FIELD', 'saved must be true when provided');
   const front = decodeIdentityImage(body.front);
   const back = decodeIdentityImage(body.back);
-  return { front, back, idempotencyKey: requiredString(body.idempotencyKey, 'idempotencyKey', 128) };
+  return { front, back, idempotencyKey };
 }
 import { parseFinancialProfile, STRIPE_AGREEMENT_VERSION } from './stripe/driver-verification.js';
 
@@ -387,7 +393,7 @@ export function parseDriverProfileBody(value) {
   if (body.financialProfile && body.stripeTermsVersion !== STRIPE_AGREEMENT_VERSION) throw badRequest('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los dep?sitos.');
   const documents = objectBody(body.documents);
   exactKeys(documents, [
-    'profilePhotoUri', 'licensePhotoUri', 'inePhotoUri', 'circulationCardPhotoUri',
+    'profilePhotoUri', 'licensePhotoUri', 'inePhotoUri', 'ineBackPhotoUri', 'circulationCardPhotoUri',
   ]);
   const createdAt = requiredString(body.createdAt, 'createdAt', 64);
   if (!Number.isFinite(Date.parse(createdAt))) {
@@ -411,6 +417,7 @@ export function parseDriverProfileBody(value) {
       profilePhotoUri: requiredString(documents.profilePhotoUri, 'documents.profilePhotoUri', 2048),
       licensePhotoUri: requiredString(documents.licensePhotoUri, 'documents.licensePhotoUri', 2048),
       inePhotoUri: requiredString(documents.inePhotoUri, 'documents.inePhotoUri', 2048),
+      ineBackPhotoUri: requiredString(documents.ineBackPhotoUri, 'documents.ineBackPhotoUri', 2048),
       circulationCardPhotoUri: requiredString(documents.circulationCardPhotoUri, 'documents.circulationCardPhotoUri', 2048),
     },
     createdAt,
@@ -426,6 +433,12 @@ export function parseDriverProfileBody(value) {
     if (!profile.documents[field].startsWith('private/')) {
       throw badRequest('INVALID_FIELD', `${field} must use private storage`, { field: `documents.${field}` });
     }
+  }
+  if (!profile.documents.ineBackPhotoUri.startsWith('private/')) {
+    throw badRequest('INVALID_FIELD', 'ineBackPhotoUri must use private storage', { field: 'documents.ineBackPhotoUri' });
+  }
+  if (profile.documents.inePhotoUri === profile.documents.ineBackPhotoUri) {
+    throw badRequest('INVALID_FIELD', 'INE front and back must be separate photos', { field: 'documents.ineBackPhotoUri' });
   }
   return {
     ...profile,

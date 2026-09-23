@@ -92,6 +92,8 @@ export interface DriverPayoutPage {
     paidAt?: string | null;
     estimatedArrivalAt?: string | null;
     failureReason?: string | null;
+    destinationLast4?: string | null;
+    destinationBankName?: string | null;
   }>;
   nextToken: string | null;
 }
@@ -152,4 +154,17 @@ export interface DriverPrivateProfile {
   documents: DriverDocuments;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface DriverProviderSnapshot {
+  userId: string;
+  status: import('./driver').ProviderStatus;
+  rejectionReason: string | null;
+  earningsMultiplier: number | null;
+  createdAt: string | null;
+}
+
+export interface DriverAccountSnapshot {
+  profile: DriverPrivateProfile | null;
+  provider: DriverProviderSnapshot | null;
 }

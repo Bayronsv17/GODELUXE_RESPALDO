@@ -315,7 +315,8 @@ export function createStripeConnectAdapter(config, injected = {}) {
     },
     async submitIdentityDocument({ accountId, driverSub, front, back, idempotencyKey }) {
       const current = await this.getIdentityStatus({ accountId, driverSub });
-      if (current.status !== 'REQUIRED') return current;
+      // Stripe rejects re-submitting the same document after a review failure.
+      if (current.status !== 'REQUIRED' || current.documentAttached || current.documentRejected) return { ...current, submitted: false };
       const uploadSide = async (side, bytes) => {
         const upload = new FormData();
         upload.set('purpose', 'identity_document');
@@ -448,6 +449,26 @@ export function createStripeConnectAdapter(config, injected = {}) {
       // the subsequent bank-arrival timing.
       return { accountId, interval: 'stripe_managed' };
     },
+    async ensurePlatformManagedPayouts(accountId) {
+      const form = new URLSearchParams({
+        'payments[payouts][schedule][interval]': 'manual',
+      });
+      const payload = await stripeRequest('https://api.stripe.com/v1/balance_settings', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'stripe-account': accountId,
+        },
+        body: form.toString(),
+      }, 'STRIPE_PAYOUT_SCHEDULE_FAILED', 'Stripe did not enable platform-managed bank payouts');
+      const interval = payload.payments?.payouts?.schedule?.interval
+        ?? payload.payouts?.schedule?.interval
+        ?? null;
+      if (interval !== 'manual') {
+        throw unavailable('STRIPE_PAYOUT_SCHEDULE_FAILED', 'Stripe returned an invalid bank payout schedule');
+      }
+      return { accountId, interval };
+    },
     async getAccount(accountId) {
       const include = new URLSearchParams({
         'include[0]': 'configuration.recipient',
@@ -562,6 +583,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
     async listPayouts({ accountId, limit = 20, nextToken }) {
       const boundedLimit = Math.max(1, Math.min(100, Number.isInteger(limit) ? limit : 20));
       const query = new URLSearchParams({ limit: String(boundedLimit) });
+      query.append('expand[]', 'data.destination');
       if (nextToken) query.set('starting_after', nextToken);
       const payload = await stripeRequest(
         `https://api.stripe.com/v1/payouts?${query.toString()}`,
@@ -581,6 +603,9 @@ export function createStripeConnectAdapter(config, injected = {}) {
         const estimatedArrivalAt = Number.isFinite(item.arrival_date)
           ? new Date(item.arrival_date * 1000).toISOString()
           : null;
+        const destination = item.destination && typeof item.destination === 'object'
+          ? item.destination
+          : null;
         return [{
           id: item.id,
           amountCents: item.amount,
@@ -592,6 +617,12 @@ export function createStripeConnectAdapter(config, injected = {}) {
           failureReason: typeof item.failure_message === 'string'
             ? item.failure_message
             : typeof item.failure_code === 'string' ? item.failure_code : null,
+          destinationLast4: typeof destination?.last4 === 'string' && /^\d{4}$/.test(destination.last4)
+            ? destination.last4
+            : typeof item.metadata?.destination_last4 === 'string' && /^\d{4}$/.test(item.metadata.destination_last4)
+              ? item.metadata.destination_last4
+              : null,
+          destinationBankName: typeof destination?.bank_name === 'string' ? destination.bank_name : null,
         }];
       });
       return {
@@ -616,6 +647,94 @@ export function createStripeConnectAdapter(config, injected = {}) {
         availableCents: amountFor(payload.available),
         pendingCents: amountFor(payload.pending),
         currency: normalizedCurrency.toUpperCase(),
+      };
+    },
+    async getPlatformBalance(currency = 'MXN') {
+      const payload = await stripeRequest(
+        'https://api.stripe.com/v1/balance',
+        { method: 'GET' },
+        'STRIPE_PLATFORM_BALANCE_READ_FAILED',
+        'Stripe platform balance could not be refreshed',
+      );
+      const normalizedCurrency = String(currency).trim().toLowerCase();
+      const availableCents = (Array.isArray(payload.available) ? payload.available : [])
+        .filter(item => item?.currency === normalizedCurrency && Number.isSafeInteger(item.amount))
+        .reduce((sum, item) => sum + item.amount, 0);
+      return { availableCents, currency: normalizedCurrency.toUpperCase() };
+    },
+    async findPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId }) {
+      const payload = await stripeRequest(
+        'https://api.stripe.com/v1/payouts?limit=100',
+        { method: 'GET', headers: { 'stripe-account': accountId } },
+        'STRIPE_PAYOUT_RECONCILIATION_FAILED',
+        'Stripe bank payout state could not be reconciled',
+      );
+      if (!Array.isArray(payload.data) || payload.has_more === true) {
+        throw unavailable('STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Stripe returned an incomplete bank payout reconciliation');
+      }
+      const matches = payload.data.filter(item => item?.metadata?.canonical_payout_id === canonicalPayoutId);
+      if (matches.length > 1) {
+        throw unavailable('STRIPE_PAYOUT_DUPLICATE', 'Stripe contains multiple bank payouts for one canonical payout');
+      }
+      if (!matches.length) return null;
+      const payout = matches[0];
+      const expectedCurrency = String(currency).trim().toLowerCase();
+      if (payout.amount !== amountCents || payout.currency !== expectedCurrency) {
+        throw unavailable('STRIPE_PAYOUT_CONFLICT', 'Stripe bank payout amount conflicts with the canonical payout');
+      }
+      if (payout.status === 'failed' || payout.status === 'canceled') {
+        throw unavailable('STRIPE_PAYOUT_FAILED', 'Stripe bank payout failed and requires reconciliation');
+      }
+      return {
+        payoutId: payout.id,
+        accountId,
+        amountCents: payout.amount,
+        currency: payout.currency.toUpperCase(),
+        status: payout.status,
+        reconciled: true,
+      };
+    },
+    async createPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId, transferId, destinationLast4, idempotencyKey }) {
+      if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+        throw unavailable('STRIPE_PAYOUT_INVALID', 'Stripe bank payout amount must be a positive integer');
+      }
+      const form = new URLSearchParams({
+        amount: String(amountCents),
+        currency: String(currency).trim().toLowerCase(),
+        source_type: 'card',
+        'metadata[canonical_payout_id]': canonicalPayoutId,
+        'metadata[transfer_id]': transferId,
+      });
+      if (typeof destinationLast4 === 'string' && /^\d{4}$/.test(destinationLast4)) {
+        form.set('metadata[destination_last4]', destinationLast4);
+      }
+      const payload = await stripeRequest('https://api.stripe.com/v1/payouts', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'idempotency-key': idempotencyKey,
+          'stripe-account': accountId,
+        },
+        body: form.toString(),
+      }, 'STRIPE_PAYOUT_FAILED', 'Stripe did not create the driver bank payout');
+      const expectedCurrency = String(currency).trim().toLowerCase();
+      if (typeof payload.id !== 'string'
+        || !payload.id.startsWith('po_')
+        || payload.amount !== amountCents
+        || payload.currency !== expectedCurrency
+        || payload.metadata?.canonical_payout_id !== canonicalPayoutId
+        || payload.metadata?.transfer_id !== transferId
+        || payload.status === 'failed'
+        || payload.status === 'canceled') {
+        throw unavailable('STRIPE_PAYOUT_FAILED', 'Stripe returned an invalid driver bank payout');
+      }
+      return {
+        payoutId: payload.id,
+        accountId,
+        amountCents: payload.amount,
+        currency: payload.currency.toUpperCase(),
+        status: payload.status,
+        reconciled: false,
       };
     },
     async findTransfer({ accountId, amountCents, currency = 'MXN', transferGroup }) {

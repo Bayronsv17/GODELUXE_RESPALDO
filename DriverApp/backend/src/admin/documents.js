@@ -15,6 +15,17 @@ export function ownedDocumentKey(profile, type) {
   return path;
 }
 
+function ownedIneBackKey(profile) {
+  const path = profile?.documents?.ineBackPhotoUri;
+  if (!path) throw conflict('IDENTITY_BACK_REQUIRED', 'Carga una foto del reverso de la INE para completar la verificación de Stripe.');
+  const parts = path.split('/');
+  if (parts.length !== 5 || parts[0] !== 'private' || !/^[a-z0-9-]+:[a-f0-9-]{36}$/.test(parts[1])
+    || parts[2] !== 'providers' || parts[3] !== profile.userId || !/^ine-back-[A-Za-z0-9_-]+\.jpg$/.test(parts[4])) {
+    throw conflict('DOCUMENT_NOT_OWNED', 'El reverso de la INE no pertenece a este conductor.');
+  }
+  return path;
+}
+
 export function createDocumentStore(config, injectedClient, presign = getSignedUrl) {
   const client = injectedClient ?? new S3Client({ region: config.region });
   const bucket = () => {
@@ -35,12 +46,13 @@ export function createDocumentStore(config, injectedClient, presign = getSignedU
   };
   return {
     metadata,
-    async readIdentityDocument(profile) {
-      const key = ownedDocumentKey(profile, 'ine');
+    async readIdentityDocument(profile, side = 'front') {
+      if (side !== 'front' && side !== 'back') throw conflict('IDENTITY_SIDE_INVALID', 'El lado de la INE no es válido.');
+      const key = side === 'front' ? ownedDocumentKey(profile, 'ine') : ownedIneBackKey(profile);
       const snapshot = await metadata(key);
       const result = await client.send(new GetObjectCommand({ Bucket: bucket(), Key: key, IfMatch: snapshot.etag, ...(snapshot.versionId ? { VersionId: snapshot.versionId } : {}) }));
       const bytes = await result.Body.transformToByteArray();
-      if (bytes.length !== snapshot.bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new AppError(422, 'DOCUMENT_INVALID', 'El documento de identidad no es un JPEG válido.');
+      if (bytes.length !== snapshot.bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff || bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) throw new AppError(422, 'DOCUMENT_INVALID', 'El documento de identidad no es un JPEG válido.');
       return bytes;
     },
     async preview(key, type) {
@@ -55,7 +67,7 @@ export function createDocumentStore(config, injectedClient, presign = getSignedU
         Bucket: bucket(), Key: key, ...(snapshot.versionId ? { VersionId: snapshot.versionId } : {}),
         ResponseContentType: 'image/jpeg', ResponseCacheControl: 'private, no-store',
         ResponseContentDisposition: `inline; filename="${type}.jpg"`,
-      }), { expiresIn: 3600 });
+      }), { expiresIn: 300 });
       return { snapshot, url };
     },
   };

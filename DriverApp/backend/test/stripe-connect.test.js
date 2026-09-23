@@ -317,6 +317,24 @@ test('keeps weekly platform transfers compatible with Stripe-managed Accounts v2
   assert.equal(contacted, false);
 });
 
+test('switches a connected account to platform-managed bank payouts', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_schedule' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return { payments: { payouts: { schedule: { interval: 'manual' } } } }; } };
+    },
+  });
+
+  assert.deepEqual(await adapter.ensurePlatformManagedPayouts('acct_driver'), {
+    accountId: 'acct_driver', interval: 'manual',
+  });
+  assert.equal(request.url, 'https://api.stripe.com/v1/balance_settings');
+  assert.equal(request.options.headers['stripe-account'], 'acct_driver');
+  assert.match(request.options.body, /interval%5D=manual/);
+});
+
 test('lists actual connected-account bank payouts with a Stripe cursor', async () => {
   let request;
   const adapter = createStripeConnectAdapter(config, {
@@ -325,7 +343,7 @@ test('lists actual connected-account bank payouts with a Stripe cursor', async (
       request = { url, options };
       return { ok: true, async json() { return {
         data: [
-          { id: 'po_paid', amount: 8800, currency: 'mxn', status: 'paid', created: 1_800_000_000, arrival_date: 1_800_086_400 },
+          { id: 'po_paid', amount: 8800, currency: 'mxn', status: 'paid', created: 1_800_000_000, arrival_date: 1_800_086_400, destination: { id: 'ba_1', last4: '7897', bank_name: 'STRIPE TEST BANK' } },
           { id: 'po_usd', amount: 5000, currency: 'usd', status: 'paid', created: 1_800_050_000 },
           { id: 'po_failed', amount: 7000, currency: 'mxn', status: 'failed', created: 1_800_100_000, failure_code: 'account_closed' },
         ],
@@ -338,11 +356,14 @@ test('lists actual connected-account bank payouts with a Stripe cursor', async (
   assert.equal(request.options.headers['stripe-account'], 'acct_driver');
   assert.match(request.url, /limit=2/);
   assert.match(request.url, /starting_after=po_before/);
+  assert.match(request.url, /expand%5B%5D=data.destination/);
   assert.equal(result.nextToken, 'po_failed');
   assert.equal(result.items.length, 2);
   assert.equal(result.items[0].status, 'PAID');
   assert.equal(result.items[0].paidAt, null);
   assert.equal(result.items[0].estimatedArrivalAt, new Date(1_800_086_400 * 1000).toISOString());
+  assert.equal(result.items[0].destinationLast4, '7897');
+  assert.equal(result.items[0].destinationBankName, 'STRIPE TEST BANK');
   assert.equal(result.items[1].failureReason, 'account_closed');
 });
 
@@ -369,6 +390,59 @@ test('creates an idempotent transfer without exposing the backend secret in its 
   assert.match(request.options.body, /destination=acct_driver/);
   assert.match(request.options.body, /transfer_group=payout-1/);
   assert.equal(request.options.body.includes('sk_test_transfer'), false);
+});
+
+test('creates an idempotent connected-account bank payout with canonical evidence', async () => {
+  let request;
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_payout' }; } },
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return { ok: true, async json() { return {
+        id: 'po_weekly', amount: 8800, currency: 'mxn', status: 'pending',
+        metadata: { canonical_payout_id: 'WEEKLY#2026-09-07#driver-1', transfer_id: 'tr_weekly' },
+      }; } };
+    },
+  });
+
+  const result = await adapter.createPayout({
+    accountId: 'acct_driver', amountCents: 8800, currency: 'MXN',
+    canonicalPayoutId: 'WEEKLY#2026-09-07#driver-1', transferId: 'tr_weekly',
+    destinationLast4: '7897',
+    idempotencyKey: 'weekly-bank-payout:WEEKLY#2026-09-07#driver-1',
+  });
+
+  assert.deepEqual(result, {
+    payoutId: 'po_weekly', accountId: 'acct_driver', amountCents: 8800,
+    currency: 'MXN', status: 'pending', reconciled: false,
+  });
+  assert.equal(request.url, 'https://api.stripe.com/v1/payouts');
+  assert.equal(request.options.headers['stripe-account'], 'acct_driver');
+  assert.equal(request.options.headers['idempotency-key'], 'weekly-bank-payout:WEEKLY#2026-09-07#driver-1');
+  assert.match(request.options.body, /source_type=card/);
+  assert.match(request.options.body, /destination_last4%5D=7897/);
+  assert.equal(request.options.body.includes('sk_test_payout'), false);
+});
+
+test('reconciles an existing connected-account bank payout before retrying', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_payout' }; } },
+    fetchImpl: async () => ({ ok: true, async json() { return {
+      data: [{
+        id: 'po_existing', amount: 8800, currency: 'mxn', status: 'in_transit',
+        metadata: { canonical_payout_id: 'WEEKLY#2026-09-07#driver-1' },
+      }],
+      has_more: false,
+    }; } }),
+  });
+
+  assert.deepEqual(await adapter.findPayout({
+    accountId: 'acct_driver', amountCents: 8800, currency: 'MXN',
+    canonicalPayoutId: 'WEEKLY#2026-09-07#driver-1',
+  }), {
+    payoutId: 'po_existing', accountId: 'acct_driver', amountCents: 8800,
+    currency: 'MXN', status: 'in_transit', reconciled: true,
+  });
 });
 
 test('reconciles a transfer by its unique group before any retry can create money movement', async () => {
@@ -424,6 +498,20 @@ test('reads only the requested currency from the connected Stripe balance', asyn
   });
   assert.equal(request.url, 'https://api.stripe.com/v1/balance');
   assert.equal(request.options.headers['stripe-account'], 'acct_driver');
+});
+
+test('reads the net platform balance before reserving a weekly transfer', async () => {
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_balance' }; } },
+    fetchImpl: async () => ({ ok: true, async json() { return {
+      available: [
+        { amount: 61_809, currency: 'mxn' },
+        { amount: 50_000, currency: 'usd' },
+      ],
+    }; } }),
+  });
+
+  assert.deepEqual(await adapter.getPlatformBalance('MXN'), { availableCents: 61_809, currency: 'MXN' });
 });
 
 test('keeps the cached Stripe secret scoped to one adapter instance', async () => {
@@ -494,4 +582,74 @@ test('attaches CLABE without inventing activation or accepting terms', async () 
   assert.equal(result.status, 'LINKED');
   assert.match(requests[0].options.body, /account_number%5D=012180015678901234/);
   assert.match(requests[0].options.body, /default_for_currency=true/);
+});
+
+test('uploads separate INE sides and attaches both Stripe file IDs to the connected account', async () => {
+  const requests = [];
+  let fileNumber = 0;
+  const account = (verificationStatus = undefined) => ({
+    id: 'acct_driver', country: 'MX', business_type: 'individual',
+    metadata: { driver_sub: 'driver-1' },
+    controller: { requirement_collection: 'application' },
+    requirements: verificationStatus
+      ? { pending_verification: ['individual.verification.document'] }
+      : { currently_due: ['individual.verification.document'] },
+    individual: verificationStatus ? { verification: { status: verificationStatus } } : undefined,
+    payouts_enabled: false,
+  });
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_identity' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      if (url === 'https://files.stripe.com/v1/files') {
+        fileNumber += 1;
+        const fileId = `file_${fileNumber}`;
+        return { ok: true, async json() { return { object: 'file', purpose: 'identity_document', id: fileId }; } };
+      }
+      if (options.method === 'POST') return { ok: true, async json() { return account('pending'); } };
+      return { ok: true, async json() { return account(); } };
+    },
+  });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+
+  const result = await adapter.submitIdentityDocument({
+    accountId: 'acct_driver', driverSub: 'driver-1',
+    front: jpeg, back: jpeg, idempotencyKey: 'identity-1',
+  });
+
+  assert.equal(result.submitted, true);
+  assert.equal(result.status, 'PENDING');
+  const uploads = requests.filter(request => request.url === 'https://files.stripe.com/v1/files');
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(uploads.map(request => request.options.headers['idempotency-key']), ['identity-1:front', 'identity-1:back']);
+  assert.deepEqual(uploads.map(request => request.options.body.get('file').name), ['identity-front.jpg', 'identity-back.jpg']);
+  const attached = requests.find(request => request.options.method === 'POST' && request.url.includes('/v1/accounts/'));
+  const form = new URLSearchParams(attached.options.body);
+  assert.equal(form.get('individual[verification][document][front]'), 'file_1');
+  assert.equal(form.get('individual[verification][document][back]'), 'file_2');
+});
+
+test('does not upload the same saved ID after Stripe already has a document', async () => {
+  const requests = [];
+  const adapter = createStripeConnectAdapter(config, {
+    secretsClient: { async send() { return { SecretString: 'sk_test_identity' }; } },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, options });
+      return { ok: true, async json() { return {
+        id: 'acct_driver', country: 'MX', business_type: 'individual',
+        metadata: { driver_sub: 'driver-1' }, controller: { requirement_collection: 'application' },
+        requirements: { currently_due: ['individual.verification.document'] },
+        individual: { verification: { document: { front: 'file_existing_front', back: 'file_existing_back' } } },
+      }; } };
+    },
+  });
+  const result = await adapter.submitIdentityDocument({
+    accountId: 'acct_driver', driverSub: 'driver-1',
+    front: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), back: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    idempotencyKey: 'identity-repeat',
+  });
+  assert.equal(result.submitted, false);
+  assert.equal(result.documentAttached, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.method, 'GET');
 });

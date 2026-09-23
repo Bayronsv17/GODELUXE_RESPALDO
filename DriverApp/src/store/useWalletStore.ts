@@ -35,6 +35,11 @@ export const getWalletHistoryQueryKey = (tab: WalletTabType, filter: WalletDateF
 
 export const getWalletCacheKey = (ownerId: string) => `wallet-cache:${ownerId}`;
 
+// Wallet is presented as an overlay and is commonly closed/reopened in the
+// same app session. Keep the already-decrypted snapshot in memory so reopening
+// does not wait on Android Keychain before it can paint useful information.
+const memorySnapshots = new Map<string, WalletCacheSnapshot>();
+
 const isWalletCacheSnapshot = (value: unknown): value is WalletCacheSnapshot => {
   const snapshot = value as Partial<WalletCacheSnapshot> | null;
   return Boolean(
@@ -56,6 +61,16 @@ export const readWalletCacheSnapshot = async (
   options?: { maxAgeMs?: number; now?: number },
 ): Promise<WalletCacheSnapshot | null> => {
   try {
+    const memorySnapshot = memorySnapshots.get(ownerId);
+    if (memorySnapshot) {
+      if (
+        typeof options?.maxAgeMs === 'number' &&
+        !isWalletCacheFresh(memorySnapshot, options.now, options.maxAgeMs)
+      ) {
+        return null;
+      }
+      return memorySnapshot;
+    }
     const raw = await getSecureData(getWalletCacheKey(ownerId));
     if (!raw) return null;
 
@@ -71,6 +86,7 @@ export const readWalletCacheSnapshot = async (
       return null;
     }
 
+    memorySnapshots.set(ownerId, parsed);
     return parsed;
   } catch {
     return null;
@@ -82,13 +98,15 @@ export const writeWalletCacheSnapshot = async (
   snapshot: Omit<WalletCacheSnapshot, 'version' | 'ownerId'>,
 ): Promise<void> => {
   try {
+    const completeSnapshot: WalletCacheSnapshot = {
+      ...snapshot,
+      version: WALLET_CACHE_VERSION,
+      ownerId,
+    };
+    memorySnapshots.set(ownerId, completeSnapshot);
     await saveSecureData(
       getWalletCacheKey(ownerId),
-      JSON.stringify({
-        ...snapshot,
-        version: WALLET_CACHE_VERSION,
-        ownerId,
-      }),
+      JSON.stringify(completeSnapshot),
     );
   } catch {
     // Cache writes should never block wallet rendering.
@@ -97,6 +115,7 @@ export const writeWalletCacheSnapshot = async (
 
 export const clearWalletCacheSnapshot = async (ownerId: string): Promise<void> => {
   try {
+    memorySnapshots.delete(ownerId);
     await removeSecureData(getWalletCacheKey(ownerId));
   } catch {
     // Cache cleanup is best-effort.

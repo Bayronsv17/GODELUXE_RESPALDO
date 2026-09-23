@@ -16,6 +16,7 @@ describe('driver bootstrap authorization policy', () => {
 
     expect(decision.account?.status).toBe('PENDING_APPROVAL');
     expect(decision.mayProvisionVehicle).toBe(false);
+    expect(decision.requiresRemoteRetry).toBe(true);
   });
 
   it('uses a completed remote revocation instead of a stale approved cache', () => {
@@ -24,6 +25,7 @@ describe('driver bootstrap authorization policy', () => {
 
     expect(decision.account).toBe(rejected);
     expect(decision.mayProvisionVehicle).toBe(false);
+    expect(decision.requiresRemoteRetry).toBe(false);
   });
 
   it('provisions only after the remote Provider confirms approval', () => {
@@ -31,5 +33,22 @@ describe('driver bootstrap authorization policy', () => {
 
     expect(decision.account).toBe(approved);
     expect(decision.mayProvisionVehicle).toBe(true);
+    expect(decision.requiresRemoteRetry).toBe(false);
+  });
+
+  it('does not classify a failed remote lookup as a new driver', () => {
+    const decision = resolveDriverBootstrapAccount(null, { completed: false, account: null });
+
+    expect(decision.account).toBeNull();
+    expect(decision.mayProvisionVehicle).toBe(false);
+    expect(decision.requiresRemoteRetry).toBe(true);
+  });
+
+  it('allows onboarding only after a completed lookup confirms no provider', () => {
+    const decision = resolveDriverBootstrapAccount(null, { completed: true, account: null });
+
+    expect(decision.account).toBeNull();
+    expect(decision.mayProvisionVehicle).toBe(false);
+    expect(decision.requiresRemoteRetry).toBe(false);
   });
 });

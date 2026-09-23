@@ -3,6 +3,10 @@ import { badRequest } from '../errors.js';
 export const isIdentityRequirement = field => typeof field === 'string' && /^individual\.verification\.document(?:\.(front|back))?$/.test(field);
 export function identityStatus(account) {
   const requirements = account.requirements ?? {};
+  const document = account.individual?.verification?.document ?? {};
+  const documentAttached = Boolean(document.front || document.back);
+  const documentRejected = (requirements.errors ?? []).some(error =>
+    isIdentityRequirement(error.requirement) && /^verification_document_/.test(error.code ?? ''));
   const due = [...(requirements.currently_due ?? []), ...(requirements.past_due ?? []), ...(requirements.eventually_due ?? [])].some(isIdentityRequirement);
   const pending = (requirements.pending_verification ?? []).some(isIdentityRequirement) || account.individual?.verification?.status === 'pending';
   const verified = account.individual?.verification?.status === 'verified';
@@ -10,6 +14,8 @@ export function identityStatus(account) {
     status: pending ? 'PENDING' : due ? 'REQUIRED' : verified ? 'VERIFIED' : 'NOT_REQUIRED',
     payoutsEnabled: account.payouts_enabled === true,
     correctionRequired: due && (requirements.errors ?? []).some(error => isIdentityRequirement(error.requirement)),
+    documentAttached,
+    documentRejected,
   };
 }
 

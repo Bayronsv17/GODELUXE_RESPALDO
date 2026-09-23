@@ -595,6 +595,11 @@ const TransactionRow = React.memo(function TransactionRow({ item }: { item: Wall
             </View>
           ) : null}
         </View>
+        {item.type === 'PAYOUT' && item.destinationLast4 ? (
+          <Text style={styles.destinationAccount} numberOfLines={1}>
+            {t('wallet.depositedToAccount', 'Deposited to •••• {{last4}}', { last4: item.destinationLast4 })}
+          </Text>
+        ) : null}
         {pending ? <Text style={styles.pendingText}>{t('wallet.pending', 'Pending')}</Text> : null}
       </View>
       <View style={styles.transactionAmountColumn}>
@@ -1049,11 +1054,19 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
       setClabe('');
       setEditingClabe(false);
     } catch (error) {
+      const invalidPostalCode = error instanceof Error && (
+        /invalid\s+MX\s+postal\s+code/i.test(error.message)
+        || (error as Error & { details?: { stripeCode?: unknown } }).details?.stripeCode === 'invalid_address_city_state_postal_code'
+      );
       setAlertConfig({
         icon: 'error-outline',
         tone: 'error',
-        title: t('wallet.linkErrorTitle', 'Error al vincular cuenta'),
-        message: error instanceof Error ? error.message : t('wallet.paymentServerError', 'No se pudo conectar con el servidor de pagos.'),
+        title: invalidPostalCode
+          ? t('wallet.postalCodeErrorTitle', 'Código postal no válido')
+          : t('wallet.linkErrorTitle', 'Error al vincular cuenta'),
+        message: invalidPostalCode
+          ? t('wallet.postalCodeErrorMessage', 'El código postal de tu domicilio no fue aceptado. Contacta a soporte.')
+          : error instanceof Error ? error.message : t('wallet.paymentServerError', 'No se pudo conectar con el servidor de pagos.'),
         primaryLabel: t('auth.understood', 'Entendido'),
       });
     } finally {
@@ -1317,7 +1330,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
           maxToRenderPerBatch={8}
           updateCellsBatchingPeriod={32}
           windowSize={5}
-          removeClippedSubviews
+          removeClippedSubviews={false}
         />
       )}
 
@@ -1747,6 +1760,7 @@ const styles = StyleSheet.create({
   transactionDescription: { color: P.text, fontSize: 13, lineHeight: 17, fontWeight: '700' },
   transactionMeta: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
   transactionDate: { color: P.textSecondary, fontSize: 10 },
+  destinationAccount: { color: P.textSecondary, fontSize: 10, lineHeight: 14, fontWeight: '700', marginTop: 4 },
   methodBadge: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: P.surfaceVariant },
   methodText: { color: P.textSecondary, fontSize: 10, fontWeight: '700' },
   pendingText: { alignSelf: 'flex-start', color: P.warning, fontSize: 9, fontWeight: '800', marginTop: 5, textTransform: 'uppercase' },

@@ -3,6 +3,7 @@ import type { DriverAccount } from '../types';
 export interface DriverBootstrapDecision {
   account: DriverAccount | null;
   mayProvisionVehicle: boolean;
+  requiresRemoteRetry: boolean;
 }
 
 /**
@@ -17,14 +18,18 @@ export const resolveDriverBootstrapAccount = (
     return {
       account: remoteCheck.account,
       mayProvisionVehicle: remoteCheck.account?.status === 'APPROVED',
+      requiresRemoteRetry: false,
     };
   }
 
-  if (!cachedAccount) return { account: null, mayProvisionVehicle: false };
+  if (!cachedAccount) {
+    return { account: null, mayProvisionVehicle: false, requiresRemoteRetry: true };
+  }
   return {
     account: cachedAccount.status === 'APPROVED'
       ? { ...cachedAccount, status: 'PENDING_APPROVAL' }
       : cachedAccount,
     mayProvisionVehicle: false,
+    requiresRemoteRetry: true,
   };
 };

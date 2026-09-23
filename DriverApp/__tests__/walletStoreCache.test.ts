@@ -72,6 +72,8 @@ const baseSnapshot = {
 
 describe('wallet persistent cache', () => {
   beforeEach(async () => {
+    await clearWalletCacheSnapshot('driver-a');
+    await clearWalletCacheSnapshot('driver-b');
     jest.clearAllMocks();
     mockSecureValues.clear();
     await AsyncStorage.clear();
@@ -79,6 +81,7 @@ describe('wallet persistent cache', () => {
 
   it('stores and reads resource and query data per driver', async () => {
     await writeWalletCacheSnapshot('driver-a', baseSnapshot);
+    mockSecureValues.clear();
     const snapshot = await readWalletCacheSnapshot('driver-a');
 
     expect(snapshot?.ownerId).toBe('driver-a');

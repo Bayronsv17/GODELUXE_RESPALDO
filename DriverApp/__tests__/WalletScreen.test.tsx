@@ -1,4 +1,5 @@
 import { AppButton } from '../src/components/ui/AppButton';
+import { AppDialog } from '../src/components/ui/AppDialog';
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { AccessibilityInfo, ActivityIndicator, Linking, Text, useWindowDimensions } from 'react-native';
@@ -209,6 +210,28 @@ describe('WalletScreen', () => {
     });
   });
 
+  it('explains a rejected Mexican postal code without exposing Stripe technical text', async () => {
+    const attachBankAccount = jest.fn().mockRejectedValue(Object.assign(
+      new Error('No se pudieron enviar tus datos de verificación: Invalid MX postal code'),
+      { code: 'STRIPE_VERIFICATION_FAILED' },
+    ));
+    const result = renderWallet({
+      stripeAccount: { status: 'NOT_CONNECTED', chargesEnabled: false, payoutsEnabled: false },
+      attachBankAccount,
+    });
+    renderers.push(result.renderer);
+
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'wallet-clabe-input' }).props.onChangeText('000000001234567897'));
+    await ReactTestRenderer.act(async () => {
+      await result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).props.onPress();
+    });
+
+    const dialog = result.renderer.root.findAllByType(AppDialog).find(node => node.props.visible);
+    expect(dialog?.props.title).toBe('Código postal no válido');
+    expect(dialog?.props.message).toBe('El código postal de tu domicilio no fue aceptado. Contacta a soporte.');
+    expect(dialog?.props.message).not.toContain('Invalid MX postal code');
+  });
+
   it('shows designed consent and opens native PaymentSheet for backup-card setup', async () => {
     const startBackupMethodSetupIntent = jest.fn().mockResolvedValue({
       setupIntentId: 'seti_test_backup',
@@ -280,6 +303,27 @@ describe('WalletScreen', () => {
 
     expect(result.renderer.root.findByProps({ testID: 'wallet-transaction-trip-1' })).toBeTruthy();
     expect(text).toContain('Ganancias cargadas');
+  });
+
+  it('shows the masked destination account on a deposit row', () => {
+    const result = renderWallet({
+      activeTab: 'PAYOUTS',
+      transactions: [{
+        id: 'po_1',
+        type: 'PAYOUT',
+        status: 'COMPLETED',
+        amount: -41608,
+        net: -41608,
+        fee: 0,
+        description: 'Depósito semanal',
+        createdAt: new Date().toISOString(),
+        destinationLast4: '7897',
+      }],
+    });
+    renderers.push(result.renderer);
+    const text = result.renderer.root.findAllByType(Text).map(node => String(node.props.children));
+
+    expect(text).toContain('Depositado a •••• 7897');
   });
 
   it('provides an explicit retry for a failed history', () => {

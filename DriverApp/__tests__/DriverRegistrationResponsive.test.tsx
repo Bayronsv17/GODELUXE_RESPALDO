@@ -2,6 +2,7 @@ import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import { StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
 import DriverRegistrationScreen from '../src/screens/DriverRegistrationScreen';
+import { useAppDialogStore } from '../src/store/useAppDialogStore';
 
 let mockDriverAccount: any = null;
 let mockAuthUser: any = { userId: 'driver-1', email: 'driver@example.com' };
@@ -64,12 +65,17 @@ jest.mock('../src/utils/secureStorage', () => ({
   purgeLegacyInsecureData: jest.fn(async () => undefined),
 }));
 
+jest.mock('react-native-image-picker', () => ({
+  launchImageLibrary: jest.fn(),
+}));
+
 describe('DriverRegistrationScreen responsive layout', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockDriverAccount = null;
     mockAuthUser = { userId: 'driver-1', email: 'driver@example.com' };
     mockRegistrationDraft = null;
+    useAppDialogStore.setState({ queue: [] });
   });
 
   it('does not derive a verified phone number from digits in an email or username', () => {
@@ -149,6 +155,7 @@ describe('DriverRegistrationScreen responsive layout', () => {
       autoColor: 'Black',
       selectedTier: 'Go Deluxe',
       inePhotoUri: 'file:///ine.jpg',
+      ineBackPhotoUri: 'file:///ine-back.jpg',
       licensePhotoUri: 'file:///license.jpg',
       profilePhotoUri: 'file:///profile.jpg',
       circulationCardPhotoUri: 'file:///circulation.jpg',
@@ -156,7 +163,7 @@ describe('DriverRegistrationScreen responsive layout', () => {
     });
 
     uploadProviderDocumentsIfNeeded.mockImplementation(async (_user: any, account: any, options: any) => {
-      options.onProgress({ completed: 1, total: 4 });
+      options.onProgress({ completed: 1, total: 5 });
       return new Promise((resolve) => {
         resolveUpload = (uploaded: any) => resolve({ ...account, ...uploaded });
       });
@@ -171,6 +178,12 @@ describe('DriverRegistrationScreen responsive layout', () => {
     });
 
     const root = renderer!.root;
+    expect(root.findByProps({ testID: 'registration-ine-front' })).toBeTruthy();
+    expect(root.findByProps({ testID: 'registration-ine-back' })).toBeTruthy();
+    const documentCopy = root.findAllByType(Text).map((node) => node.props.children);
+    expect(documentCopy).toContain('Sube dos fotos separadas de la INE, con la credencial completa y sin reflejos.');
+    expect(documentCopy).toContain('Frente cargado · Toca para cambiarlo');
+    expect(documentCopy).toContain('Reverso cargado · Toca para cambiarlo');
     const submitButton = root
       .findByProps({ testID: 'registration-footer' })
       .findAllByType(TouchableOpacity)
@@ -186,7 +199,7 @@ describe('DriverRegistrationScreen responsive layout', () => {
 
     const hasProgressLabel = root
       .findAllByType(Text)
-      .some((node) => node.props.children === 'Uploading 1/4');
+      .some((node) => node.props.children === 'Uploading 1/5');
     const hasLegacyUploadingLabel = root
       .findAllByType(Text)
       .some((node) => node.props.children === 'Uploading documents...');
@@ -198,6 +211,7 @@ describe('DriverRegistrationScreen responsive layout', () => {
       resolveUpload?.({
         documents: {
           inePhotoUri: 'private/identity/providers/driver-1/ine.jpg',
+          ineBackPhotoUri: 'private/identity/providers/driver-1/ine-back.jpg',
           licensePhotoUri: 'private/identity/providers/driver-1/license.jpg',
           profilePhotoUri: 'protected/providers/driver-1/profile.jpg',
           circulationCardPhotoUri: 'private/identity/providers/driver-1/circulation.jpg',
@@ -206,6 +220,43 @@ describe('DriverRegistrationScreen responsive layout', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+  });
+
+  it('opens the native gallery from each document row without camera controls', async () => {
+    const { launchImageLibrary } = require('react-native-image-picker');
+    mockRegistrationDraft = JSON.stringify({ step: 5 });
+    launchImageLibrary.mockResolvedValue({ assets: [{ uri: 'file:///gallery-back.jpg' }] });
+
+    let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(<DriverRegistrationScreen />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const root = renderer!.root;
+    for (const testID of [
+      'registration-ine-front', 'registration-ine-back', 'registration-license-photo',
+      'registration-profile-photo', 'registration-circulation-photo',
+    ]) {
+      expect(root.findByProps({ testID })).toBeTruthy();
+      expect(root.findAllByProps({ testID: `${testID}-camera` })).toHaveLength(0);
+    }
+
+    await ReactTestRenderer.act(async () => {
+      root.findByProps({ testID: 'registration-ine-front' }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(launchImageLibrary).toHaveBeenCalledWith({ mediaType: 'photo', selectionLimit: 1 });
+    expect(useAppDialogStore.getState().queue).toHaveLength(0);
+    expect(root.findAllByType(Text).some(node => node.props.children === 'Frente cargado · Toca para cambiarlo')).toBe(true);
+    expect(root.findAllByType(Text).some(node => node.props.children === 'Elegir de galería')).toBe(true);
+
+    await ReactTestRenderer.act(async () => {
+      root.findByProps({ testID: 'registration-ine-back' }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(launchImageLibrary).toHaveBeenCalledTimes(2);
+    expect(root.findAllByType(Text).some(node => node.props.children === 'Reverso cargado · Toca para cambiarlo')).toBe(true);
   });
 
   it('clears previously stored document paths after a rejection and requires four new files', async () => {

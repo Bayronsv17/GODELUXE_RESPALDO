@@ -31,6 +31,8 @@ export interface WalletTransaction {
   createdAt: string;
   availableAt?: string;
   paymentMethod?: 'CASH' | 'CARD' | 'PENDING';
+  destinationLast4?: string;
+  destinationBankName?: string;
 }
 
 export interface StripeConnectAccount {

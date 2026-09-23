@@ -15,6 +15,7 @@ import type {
   DriverOfferPage,
   DriverPayoutPage,
   DriverPrivateProfile,
+  DriverAccountSnapshot,
   DriverSOSAlertResult,
   DriverTripMutationResult,
   DriverTripHistoryPage,
@@ -537,19 +538,49 @@ const isPrivateDriverProfile = (value: unknown): value is DriverPrivateProfile =
     typeof documents.profilePhotoUri === 'string' &&
     typeof documents.licensePhotoUri === 'string' &&
     typeof documents.inePhotoUri === 'string' &&
+    (documents.ineBackPhotoUri === undefined || typeof documents.ineBackPhotoUri === 'string') &&
     typeof documents.circulationCardPhotoUri === 'string'
   );
 };
 
-export const getDriverPrivateProfile = async (): Promise<DriverPrivateProfile | null> => {
-  const payload = await request<{ profile?: unknown }>('/driver/profile');
-  if (payload.profile === null) return null;
-  if (!isPrivateDriverProfile(payload.profile)) {
+const isDriverProviderSnapshot = (value: unknown): value is DriverAccountSnapshot['provider'] => {
+  if (!value || typeof value !== 'object') return false;
+  const provider = value as Record<string, unknown>;
+  return (
+    typeof provider.userId === 'string' &&
+    ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'].includes(String(provider.status)) &&
+    (provider.rejectionReason === null || typeof provider.rejectionReason === 'string') &&
+    (provider.earningsMultiplier === null || typeof provider.earningsMultiplier === 'number') &&
+    (provider.createdAt === null || typeof provider.createdAt === 'string')
+  );
+};
+
+export const getDriverAccountSnapshot = async (): Promise<DriverAccountSnapshot> => {
+  const payload = await request<{ profile?: unknown; provider?: unknown }>('/driver/profile');
+  const profile = payload.profile === null
+    ? null
+    : isPrivateDriverProfile(payload.profile) ? payload.profile : undefined;
+  if (profile === undefined) {
     throw new DriverApiError('El perfil privado no cumple el contrato del backend.', {
       code: 'INVALID_DRIVER_PROFILE_RESPONSE',
     });
   }
-  return payload.profile;
+
+  // Older sandbox versions returned only `profile`. Keep the response readable
+  // so the caller can fall back while the authenticated provider projection is deployed.
+  const provider = payload.provider === undefined || payload.provider === null
+    ? null
+    : isDriverProviderSnapshot(payload.provider) ? payload.provider : undefined;
+  if (provider === undefined) {
+    throw new DriverApiError('El estado del conductor no cumple el contrato del backend.', {
+      code: 'INVALID_DRIVER_PROVIDER_RESPONSE',
+    });
+  }
+  return { profile, provider };
+};
+
+export const getDriverPrivateProfile = async (): Promise<DriverPrivateProfile | null> => {
+  return (await getDriverAccountSnapshot()).profile;
 };
 
 export const upsertDriverPrivateProfile = async ({
@@ -846,6 +877,17 @@ export const attachDriverBankAccount = async ({ clabe, idempotencyKey }: { clabe
   return payload;
 };
 
+export const submitSavedDriverIdentityDocument = async () => {
+  const payload = await request<{ status: string; submitted: boolean; documentAttached?: boolean }>('/driver/wallet/identity', {
+    method: 'POST', requireDriverSession: true, timeoutMs: 28000,
+    body: { saved: true, consent: true, idempotencyKey: `saved-identity-${Date.now()}` },
+  });
+  if (!['NOT_REQUIRED', 'REQUIRED', 'PENDING', 'VERIFIED'].includes(payload.status) || typeof payload.submitted !== 'boolean') {
+    throw new DriverApiError('Stripe no confirmó el estado de la identificación.', { code: 'INVALID_IDENTITY_RESPONSE' });
+  }
+  return payload;
+};
+
 export const listDriverPayouts = async (nextToken?: string | null): Promise<DriverPayoutPage> => {
   const payload = await request<DriverPayoutPage>('/driver/payouts', { query: { nextToken } });
   const payoutStatuses = new Set(['PENDING', 'IN_TRANSIT', 'PAID', 'FAILED', 'CANCELED']);
@@ -863,7 +905,9 @@ export const listDriverPayouts = async (nextToken?: string | null): Promise<Driv
       validDate(payout.scheduledAt) &&
       validDate(payout.paidAt) &&
       validDate(payout.estimatedArrivalAt) &&
-      (payout.failureReason === undefined || payout.failureReason === null || typeof payout.failureReason === 'string'),
+      (payout.failureReason === undefined || payout.failureReason === null || typeof payout.failureReason === 'string') &&
+      (payout.destinationLast4 === undefined || payout.destinationLast4 === null || /^\d{4}$/.test(payout.destinationLast4)) &&
+      (payout.destinationBankName === undefined || payout.destinationBankName === null || typeof payout.destinationBankName === 'string'),
     );
   };
   if (!Array.isArray(payload.items) || !payload.items.every(validPayout)) {

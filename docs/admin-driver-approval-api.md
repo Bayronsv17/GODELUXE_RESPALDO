@@ -59,7 +59,7 @@ No se implementa /suspend: requiere otro flujo para vehículos y viajes activos.
 Listado/auditoría responden { items: [], nextToken: null }.
 Cada fila del listado incluye driverId, id, userId, nombre/correo disponibles en Provider, estado y resumen de vehículo.
 El detalle contiene { driverId, userId, version, provider, profile, user, cars, documents }.
-profile contiene identidad y vehículo declarado, sin claves S3. documents indica la presencia de los cuatro tipos.
+profile contiene identidad y vehículo declarado, sin claves S3. documents indica cuatro tipos en expedientes antiguos y cinco en registros nuevos con reverso de INE.
 cars: [] es válido antes de aprobar: DriverApp provisiona su vehículo después y lo deja inactivo.
 
 Se usa una sola página de Scan acotada a 1–50 registros evaluados, porque no hay un índice de estado/auditoría configurado en estas tablas.
@@ -69,8 +69,8 @@ Para gran volumen, un índice específico requiere una mejora de infraestructura
 
 ## Abrir documentos
 
-Tipos: profilePhoto, license, ine, circulationCard.
-Corresponden a profilePhotoUri, licensePhotoUri, inePhotoUri, circulationCardPhotoUri del perfil privado.
+Tipos: profilePhoto, license, ine, circulationCard; ineBack aparece cuando el expediente incluye el reverso.
+Corresponden a profilePhotoUri, licensePhotoUri, inePhotoUri, circulationCardPhotoUri e ineBackPhotoUri del perfil privado.
 
 GET /admin/drivers/{driverId}/documents/license/url devuelve:
 
@@ -85,6 +85,7 @@ GET /admin/drivers/{driverId}/documents/license/url devuelve:
 
 Mostrar url en un visor de imagen. Expira a los 300 segundos; solicitar otra si vence.
 El backend valida pertenencia, tamaño, MIME y encabezado JPEG. Usa solo el bucket configurado y la clave del perfil.
+El panel debe construir la lista desde `documents` del detalle, no fijarla en cuatro tarjetas. Mostrar `ine` como "INE (frente)" y `ineBack` como "INE (reverso)"; cada tipo tiene su propia vista y su propio `reviewToken`.
 Se registra DOCUMENT_URL_ISSUED: acredita la emisión del acceso, no que una persona leyó la imagen.
 No guardar URLs ni tokens en logs/base de datos del panel. Los tokens duran 30 minutos y vinculan revisor, conductor, tipo, expediente y objeto.
 Si S3 tiene versionado se firma la versión concreta; al aprobar se compara de nuevo el objeto.
@@ -92,7 +93,8 @@ La auditoría conserva ETag/versionId y huella de la clave; no archiva copias de
 
 ## Aprobar
 
-Abrir expediente y los cuatro documentos con el mismo administrador. Enviar los tokens reales:
+Abrir expediente y todos los documentos indicados en `documents` con el mismo administrador. Para registros nuevos son cinco, incluido `ineBack`; los expedientes antiguos mantienen cuatro.
+El backend de registro exige cinco referencias privadas/protegidas para expedientes nuevos y rechaza usar la misma foto en ambos lados de la INE.
 
 ~~~http
 POST /admin/drivers/{driverId}/approve
@@ -108,7 +110,8 @@ Content-Type: application/json
   "checks": { "identityMatches": true, "licenseValid": true, "vehicleMatches": true },
   "documentReviewTokens": {
     "profilePhoto": "<token de profilePhoto>", "license": "<token de license>",
-    "ine": "<token de ine>", "circulationCard": "<token de circulationCard>"
+    "ine": "<token de ine>", "ineBack": "<token de ineBack si figura en documents>",
+    "circulationCard": "<token de circulationCard>"
   }
 }
 ~~~
@@ -117,7 +120,7 @@ El revisor confirma visualmente identidad, vigencia de licencia y vehículo.
 No existe OCR ni fecha de vencimiento estructurada en el registro actual.
 La transacción compara el expediente observado, cambia Provider.status/statusIndex a APPROVED,
 limpia rejectionReason y guarda reviewedAt/reviewedBy, auditoría e idempotencia.
-Solo acepta pendientes, perfil completo, los cuatro documentos revisados y conductor no bloqueado.
+Solo acepta pendientes, perfil completo, todos los documentos del expediente revisados y conductor no bloqueado.
 No activa Car ni mueve dinero; mantiene los controles financieros/provisión de DriverApp.
 
 Respuesta:

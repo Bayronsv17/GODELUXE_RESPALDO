@@ -59,7 +59,7 @@ export class AdminDriverService {
   }
   async approvedDocuments(actorSub, provider, profile, version, tokens) {
     const snapshots = {};
-    for (const type of Object.keys(DOCUMENT_FIELDS)) {
+    for (const type of Object.keys(DOCUMENT_FIELDS).filter(type => type !== 'ineBack' || Boolean(profile?.documents?.ineBackPhotoUri))) {
       const key = ownedDocumentKey(profile, type);
       const receipt = await this.repository.getReceipt(tokens[type]);
       if (!receipt || receipt.actorSub !== actorSub || receipt.providerId !== provider.id || receipt.type !== type

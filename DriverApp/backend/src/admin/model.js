@@ -15,5 +15,7 @@ export function assertIdentity(provider, profile) {
   }
 }
 export function documentList(profile) {
-  return Object.entries(DOCUMENT_FIELDS).map(([type, field]) => ({ type, present: Boolean(profile?.documents?.[field]) }));
+  return Object.entries(DOCUMENT_FIELDS)
+    .filter(([type]) => type !== 'ineBack' || Boolean(profile?.documents?.ineBackPhotoUri))
+    .map(([type, field]) => ({ type, present: Boolean(profile?.documents?.[field]) }));
 }

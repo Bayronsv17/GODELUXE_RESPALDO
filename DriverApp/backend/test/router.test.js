@@ -29,6 +29,17 @@ test('dispatches strict driver routes with the authenticated sub', async () => {
   assert.equal(payload.args[1], 'order-1');
 });
 
+test('dispatches saved INE command through the existing authenticated Stripe route', async () => {
+  const response = await router(base('POST', '/driver/wallet/identity', command({
+    saved: true, consent: true, idempotencyKey: 'identity-saved-1',
+  })));
+  assert.equal(response.statusCode, 200);
+  const payload = JSON.parse(response.body);
+  assert.equal(payload.operation, 'submitDriverIdentityDocument');
+  assert.equal(payload.args[0], 'sub-1');
+  assert.deepEqual(payload.args[1], { saved: true, idempotencyKey: 'identity-saved-1' });
+});
+
 test('serves nearby drivers publicly without requiring JWT claims', async () => {
   const request = base('GET', '/drivers/nearby', undefined, { lat: '21.5', lng: '-104.9', radius: '8', limit: '25' });
   delete request.requestContext.authorizer;
@@ -188,10 +199,13 @@ test('dispatches authenticated private profile reads and writes', async () => {
     curp: 'LOAA000101HDFABC09', vehicleBrand: 'Tesla', vehicleModel: 'Model 3',
     vehicleYear: '2024', vehiclePlate: 'ABC1234', vehicleTier: 'Go Deluxe',
     licenseNumberText: 'LIC12345', autoColor: 'Negro', createdAt: '2026-01-01T00:00:00.000Z',
+    financialProfile: { birthDate: '1990-01-01', rfc: 'LOAA900101AB1', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' },
+    stripeTermsVersion: 'connect-mx-2026-09-15',
     documents: {
       profilePhotoUri: 'protected/identity/providers/sub-1/profile.jpg',
       licensePhotoUri: 'private/identity/providers/sub-1/license.jpg',
       inePhotoUri: 'private/identity/providers/sub-1/ine.jpg',
+      ineBackPhotoUri: 'private/identity/providers/sub-1/ine-back.jpg',
       circulationCardPhotoUri: 'private/identity/providers/sub-1/circulation.jpg',
     },
     idempotencyKey: 'profile-1',

@@ -1,4 +1,5 @@
 import { cancellationFromOrder, PassengerCancellationReconciler } from './reconciliation/passenger-cancellation.js';
+import { createHash } from 'node:crypto';
 import { withinPickupRadius } from './pickup-radius.js';
 import { badRequest, conflict, forbidden, notFound, unavailable } from './errors.js';
 import { assertTransitionAllowed } from './state-machine.js';
@@ -450,10 +451,20 @@ export class DriverService {
   }
 
   async getDriverProfile(driverSub) {
-    const stored = await this.repository.getDriverProfile(driverSub);
-    if (!stored) return { profile: null };
+    const [stored, provider] = await Promise.all([
+      this.repository.getDriverProfile(driverSub),
+      this.repository.getProvider(driverSub),
+    ]);
+    const providerSnapshot = provider ? {
+      userId: provider.userId,
+      status: provider.status,
+      rejectionReason: provider.rejectionReason ?? null,
+      earningsMultiplier: provider.earningsMultiplier ?? null,
+      createdAt: provider.createdAt ?? null,
+    } : null;
+    if (!stored) return { profile: null, provider: providerSnapshot };
     const { stripeAgreementAcceptance, driverSub: storedSub, ...profile } = stored;
-    return { profile };
+    return { profile, provider: providerSnapshot };
   }
 
   async upsertDriverProfile(driverSub, input) {
@@ -651,12 +662,49 @@ export class DriverService {
       clientIp: input.clientIp,
       idempotencyKey: `bank-account:${driverSub}:${input.idempotencyKey}`,
     });
-    const account = await this.stripeConnect.getAccount(accountId);
-    const synced = await this.repository.syncStripeAccount(provider.id, driverSub, {
+    let account = await this.stripeConnect.getAccount(accountId);
+    let synced = await this.repository.syncStripeAccount(provider.id, driverSub, {
       ...account, refreshedAt: this.clock().toISOString(),
     });
     if (!synced) throw conflict('STRIPE_ACCOUNT_SYNC_CONFLICT', 'La cuenta bancaria se envió; actualiza la billetera para confirmar su estado.');
+    // Legacy approved profiles had only four documents. Keep their bank link
+    // intact; Stripe remains restricted until the missing reverse is supplied.
+    if (profile.documents?.ineBackPhotoUri) await this.sendSavedIdentityDocument(driverSub, provider, profile);
     return { ...result, clabeLast4: result.last4 };
+  }
+
+  async sendSavedIdentityDocument(driverSub, provider, profile) {
+    const accountId = provider.stripeAccountId;
+    if (!accountId) return { status: 'NOT_REQUIRED', submitted: false };
+    if (profile?.userId !== driverSub || !profile.stripeAgreementAcceptance) {
+      throw forbidden('DRIVER_IDENTITY_MISMATCH', 'El expediente no corresponde al conductor autorizado.');
+    }
+    const identity = await this.stripeConnect.getIdentityStatus({ accountId, driverSub });
+    if (!profile.documents?.inePhotoUri || !profile.documents.ineBackPhotoUri) {
+      return { ...identity, submitted: false, missingSavedDocument: true };
+    }
+    if (identity.status !== 'REQUIRED' || identity.documentAttached || identity.documentRejected) {
+      return { ...identity, submitted: false };
+    }
+    if (!this.documents?.readIdentityDocument) throw unavailable('IDENTITY_DOCUMENT_STORAGE_UNAVAILABLE', 'No se pudo consultar la INE guardada.');
+    const [front, back] = await Promise.all([
+      this.documents.readIdentityDocument(profile, 'front'),
+      this.documents.readIdentityDocument(profile, 'back'),
+    ]);
+    const version = createHash('sha256').update(JSON.stringify([
+      accountId, profile.documents.inePhotoUri, profile.documents.ineBackPhotoUri,
+    ])).digest('hex').slice(0, 32);
+    const submitted = await this.stripeConnect.submitIdentityDocument({
+      accountId, driverSub, front, back, idempotencyKey: `identity:${driverSub}:${version}`,
+    });
+    if (submitted.submitted) {
+      const account = await this.stripeConnect.getAccount(accountId);
+      const synced = await this.repository.syncStripeAccount(provider.id, driverSub, {
+        ...account, refreshedAt: this.clock().toISOString(),
+      });
+      if (!synced) throw conflict('STRIPE_ACCOUNT_SYNC_CONFLICT', 'La verificación se envió; actualiza la billetera para confirmar su estado.');
+    }
+    return submitted;
   }
 
   async getDriverIdentityStatus(driverSub) {
@@ -671,6 +719,10 @@ export class DriverService {
     const provider = await this.repository.getProvider(driverSub);
     if (!provider?.stripeAccountId || !provider.stripeExternalAccountLast4) throw conflict('BANK_ACCOUNT_REQUIRED', 'Vincula tu CLABE antes de enviar la INE.');
     if (provider.status !== 'APPROVED') throw forbidden('DRIVER_NOT_APPROVED', 'Tu registro aún está en revisión.');
+    if (input.saved === true) {
+      const profile = await this.repository.getDriverProfile(driverSub);
+      return this.sendSavedIdentityDocument(driverSub, provider, profile);
+    }
     // Images are passed in memory to Stripe. Never persist them in idempotency,
     // audit records, Provider, the registration documents, or S3.
     return this.stripeConnect.submitIdentityDocument({ accountId: provider.stripeAccountId, driverSub, front: input.front, back: input.back, idempotencyKey: `identity:${driverSub}:${input.idempotencyKey}` });

@@ -502,6 +502,7 @@ test('private driver profile is identity-bound and idempotent', async () => {
       profilePhotoUri: 'protected/identity/providers/driver-1/profile.jpg',
       licensePhotoUri: 'private/identity/providers/driver-1/license.jpg',
       inePhotoUri: 'private/identity/providers/driver-1/ine.jpg',
+      ineBackPhotoUri: 'private/identity/providers/driver-1/ine-back.jpg',
       circulationCardPhotoUri: 'private/identity/providers/driver-1/circulation.jpg',
     },
     idempotencyKey: 'profile-1',
@@ -528,12 +529,124 @@ test('bank linking preserves actual restricted Stripe state and existing driver 
     async updateDriverVerification(input) { assert.equal(input.profile, repository.profile); assert.equal(input.acceptance, repository.profile.stripeAgreementAcceptance); },
     async attachBankAccount() { return { accountId: 'acct_existing', bankAccountId: 'ba_123', last4: '7897', status: 'LINKED' }; },
     async getAccount() { return { accountId: 'acct_existing', status: 'RESTRICTED', chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false, requirements: ['individual.verification.document'], disabledReason: 'requirements.past_due', currentDeadline: null, bankLast4: '7897', bankName: 'Stripe Test Bank' }; },
+    async getIdentityStatus() { return { status: 'NOT_REQUIRED' }; },
   } });
   const result = await service.attachBankAccount('driver-1', { clabe: '000000001234567897', idempotencyKey: 'bank-1' });
   assert.equal(result.clabeLast4, '7897');
   assert.equal(result.status, 'LINKED');
   assert.equal(synced.payoutsEnabled, false);
   assert.equal(synced.status, 'RESTRICTED');
+  assert.deepEqual(synced.requirements, ['individual.verification.document']);
+});
+
+test('bank linking sends the saved front and back of INE only when Stripe requires identity', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, status: 'APPROVED', email: 'driver@example.test', stripeAccountId: 'acct_existing' };
+  repository.profile = {
+    userId: 'driver-1', financialProfile: { birthDate: '1990-01-01' },
+    stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1', version: 'connect-mx-2026-09-15' },
+    documents: { inePhotoUri: 'private/front', ineBackPhotoUri: 'private/back' },
+  };
+  repository.syncStripeAccount = async () => repository.provider;
+  const reads = [];
+  let submitted;
+  let accountReads = 0;
+  const service = new DriverService({ repository, tables,
+    documents: { async readIdentityDocument(profile, side) {
+      assert.equal(profile, repository.profile);
+      reads.push(side);
+      return Buffer.from(side);
+    } },
+    stripeConnect: {
+      async updateDriverVerification() {},
+      async attachBankAccount() { return { accountId: 'acct_existing', bankAccountId: 'ba_123', last4: '7897', status: 'LINKED' }; },
+      async getAccount() { accountReads += 1; return { accountId: 'acct_existing', status: 'PENDING_VERIFICATION', payoutsEnabled: false }; },
+      async getIdentityStatus() { return { status: 'REQUIRED' }; },
+      async submitIdentityDocument(input) { submitted = input; return { status: 'PENDING', submitted: true }; },
+    },
+  });
+
+  await service.attachBankAccount('driver-1', { clabe: '000000001234567897', idempotencyKey: 'bank-1' });
+
+  assert.deepEqual(reads.sort(), ['back', 'front']);
+  assert.equal(submitted.front.toString(), 'front');
+  assert.equal(submitted.back.toString(), 'back');
+  assert.equal(submitted.accountId, 'acct_existing');
+  assert.equal(accountReads, 2);
+});
+
+test('saved INE is submitted after a delayed Stripe requirement without changing the bank', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, status: 'APPROVED', stripeAccountId: 'acct_existing', stripeExternalAccountLast4: '7897' };
+  repository.profile = {
+    userId: 'driver-1', stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1' },
+    documents: { inePhotoUri: 'private/front', ineBackPhotoUri: 'private/back' },
+  };
+  const reads = [];
+  const uploads = [];
+  let due = false;
+  const service = new DriverService({ repository, tables,
+    documents: { async readIdentityDocument(_profile, side) { reads.push(side); return Buffer.from(side); } },
+    stripeConnect: {
+      async getIdentityStatus() { return { status: due ? 'REQUIRED' : 'NOT_REQUIRED', documentAttached: false }; },
+      async submitIdentityDocument(input) { uploads.push(input); return { status: 'PENDING', submitted: true }; },
+      async getAccount() { return { accountId: 'acct_existing', status: 'PENDING_VERIFICATION' }; },
+    },
+  });
+  repository.syncStripeAccount = async () => repository.provider;
+
+  assert.equal((await service.submitDriverIdentityDocument('driver-1', { saved: true, idempotencyKey: 'first' })).submitted, false);
+  assert.equal(reads.length, 0);
+  due = true;
+  assert.equal((await service.submitDriverIdentityDocument('driver-1', { saved: true, idempotencyKey: 'second' })).submitted, true);
+  assert.deepEqual(reads.sort(), ['back', 'front']);
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].front.toString(), 'front');
+  assert.equal(uploads[0].back.toString(), 'back');
+  assert.match(uploads[0].idempotencyKey, /^identity:driver-1:[a-f0-9]{32}$/);
+});
+
+test('saved INE is not read or re-uploaded after Stripe already has a document', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, status: 'APPROVED', stripeAccountId: 'acct_existing', stripeExternalAccountLast4: '7897' };
+  repository.profile = {
+    userId: 'driver-1', stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1' },
+    documents: { inePhotoUri: 'private/front', ineBackPhotoUri: 'private/back' },
+  };
+  const service = new DriverService({ repository, tables,
+    documents: { async readIdentityDocument() { throw Error('must not read an already submitted ID'); } },
+    stripeConnect: {
+      async getIdentityStatus() { return { status: 'REQUIRED', documentAttached: true, documentRejected: true }; },
+      async submitIdentityDocument() { throw Error('must not re-upload'); },
+    },
+  });
+  assert.equal((await service.submitDriverIdentityDocument('driver-1', { saved: true, idempotencyKey: 'repeat' })).submitted, false);
+});
+
+test('bank linking keeps a legacy four-document profile linked while Stripe requires the missing reverse', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, status: 'APPROVED', stripeAccountId: 'acct_existing' };
+  repository.profile = {
+    userId: 'driver-1', financialProfile: { birthDate: '1990-01-01' },
+    stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1', version: 'connect-mx-2026-09-15' },
+    documents: { inePhotoUri: 'private/front' },
+  };
+  let accountReads = 0;
+  let synced;
+  repository.syncStripeAccount = async (_provider, _driver, value) => { synced = value; return repository.provider; };
+  const service = new DriverService({ repository, tables, stripeConnect: {
+    async updateDriverVerification() {},
+    async attachBankAccount() { return { accountId: 'acct_existing', bankAccountId: 'ba_123', last4: '7897', status: 'LINKED' }; },
+    async getAccount() { accountReads += 1; return { accountId: 'acct_existing', status: 'RESTRICTED', payoutsEnabled: false, requirements: ['individual.verification.document'] }; },
+    async getIdentityStatus() { return { status: 'REQUIRED' }; },
+    async submitIdentityDocument() { throw Error('legacy profile has no reverse'); },
+  } });
+
+  const result = await service.attachBankAccount('driver-1', { clabe: '000000001234567897', idempotencyKey: 'bank-1' });
+
+  assert.equal(result.status, 'LINKED');
+  assert.equal(accountReads, 1);
+  assert.equal(synced.payoutsEnabled, false);
   assert.deepEqual(synced.requirements, ['individual.verification.document']);
 });
 

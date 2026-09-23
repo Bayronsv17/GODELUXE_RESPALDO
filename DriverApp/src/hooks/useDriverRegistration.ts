@@ -18,7 +18,7 @@ import { getSecureData, purgeLegacyInsecureData, removeSecureData, saveSecureDat
 
 const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
 const REGISTRATION_DRAFT_KEY = '@registration_draft';
-type DocumentField = 'ine' | 'license' | 'profile' | 'circulation';
+export type DocumentField = 'ine' | 'ineBack' | 'license' | 'profile' | 'circulation';
 
 const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
   for (const candidate of candidates) {
@@ -59,6 +59,7 @@ export const useDriverRegistration = () => {
   const [selectedTier, setSelectedTier] = useState<VehicleTier>('Go Taxi');
   const [isYearPickerOpen, setIsYearPickerOpen] = useState(false);
   const [inePhotoUri, setInePhotoUri] = useState('');
+  const [ineBackPhotoUri, setIneBackPhotoUri] = useState('');
   const [licensePhotoUri, setLicensePhotoUri] = useState('');
   const [profilePhotoUri, setProfilePhotoUri] = useState('');
   const [circulationCardPhotoUri, setCirculationCardPhotoUri] = useState('');
@@ -66,6 +67,7 @@ export const useDriverRegistration = () => {
   const canonicalSelectedTier = normalizeServiceType(selectedTier) ?? 'Go Taxi';
   const uploadedDocsCount = [
     inePhotoUri,
+    ineBackPhotoUri,
     licensePhotoUri,
     profilePhotoUri,
     circulationCardPhotoUri,
@@ -80,7 +82,7 @@ export const useDriverRegistration = () => {
   const isStep2Valid = personalFields.every(field => !fieldErrors[field]) && isFinancialProfileComplete(financialProfile) && acceptedStripeTerms;
   const isStep3Valid = vehicleFields.every(field => !fieldErrors[field]);
   const isStep4Valid = Boolean(selectedTier);
-  const isStep5Valid = uploadedDocsCount === 4;
+  const isStep5Valid = uploadedDocsCount === 5;
   const labels: Record<RegistrationFieldName, string> = {
     cellphone: 'registration.enterPhone', firstName: 'registration.firstNamePlural', lastName: 'registration.lastNamePlural',
     city: 'registration.city', curp: 'registration.curp', vehicleYear: 'registration.vehicleYear', vehicleBrand: 'registration.vehicleBrand',
@@ -115,6 +117,7 @@ export const useDriverRegistration = () => {
           setLicenseNumberText(driverAccount.licenseNumberText || '');
           setVehiclePlate(driverAccount.vehiclePlate || '');
           setInePhotoUri('');
+          setIneBackPhotoUri('');
           setLicensePhotoUri('');
           setProfilePhotoUri('');
           setCirculationCardPhotoUri('');
@@ -136,6 +139,7 @@ export const useDriverRegistration = () => {
           setLicenseNumberText(localData.licenseNumberText || '');
           setAutoColor(localData.autoColor || '');
           if (localData.inePhotoUri) setInePhotoUri(localData.inePhotoUri);
+          if (localData.ineBackPhotoUri) setIneBackPhotoUri(localData.ineBackPhotoUri);
           if (localData.licensePhotoUri) setLicensePhotoUri(localData.licensePhotoUri);
           if (localData.profilePhotoUri) setProfilePhotoUri(localData.profilePhotoUri);
           if (localData.circulationCardPhotoUri) setCirculationCardPhotoUri(localData.circulationCardPhotoUri);
@@ -155,7 +159,7 @@ export const useDriverRegistration = () => {
       cellphone, lastName, firstName, city, curp, financialProfile,
       stripeTermsVersion: acceptedStripeTerms ? 'connect-mx-2026-09-15' : null,
       vehicleBrand, vehicleModel, vehicleYear, vehiclePlate,
-      licenseNumberText, autoColor, inePhotoUri,
+      licenseNumberText, autoColor, inePhotoUri, ineBackPhotoUri,
       licensePhotoUri, profilePhotoUri, circulationCardPhotoUri,
       selectedTier: canonicalSelectedTier,
       step,
@@ -163,7 +167,7 @@ export const useDriverRegistration = () => {
     if (registrationDraftKey) saveSecureData(registrationDraftKey, JSON.stringify(draft)).catch(() => undefined);
   }, [
     autoColor, canonicalSelectedTier, cellphone, circulationCardPhotoUri, city, curp, financialProfile, acceptedStripeTerms,
-    firstName, inePhotoUri, lastName, licenseNumberText, licensePhotoUri, profilePhotoUri,
+    firstName, inePhotoUri, ineBackPhotoUri, lastName, licenseNumberText, licensePhotoUri, profilePhotoUri,
     registrationDraftKey, step, vehicleBrand, vehicleModel, vehiclePlate, vehicleYear,
   ]);
 
@@ -201,14 +205,20 @@ export const useDriverRegistration = () => {
     }
   };
 
-  const pickDocumentImage = async (field: DocumentField) => {
-    const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
-    const uri = result.assets?.[0]?.uri;
-    if (result.didCancel || !uri) return;
-    if (field === 'ine') setInePhotoUri(uri);
-    else if (field === 'license') setLicensePhotoUri(uri);
-    else if (field === 'profile') setProfilePhotoUri(uri);
-    else setCirculationCardPhotoUri(uri);
+  const selectDocumentImage = async (field: DocumentField) => {
+    try {
+      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
+      if (result.didCancel) return;
+      const uri = result.assets?.[0]?.uri;
+      if (result.errorCode || !uri) throw new Error(result.errorMessage || 'No se pudo obtener la foto. Inténtalo de nuevo.');
+      if (field === 'ine') setInePhotoUri(uri);
+      else if (field === 'ineBack') setIneBackPhotoUri(uri);
+      else if (field === 'license') setLicensePhotoUri(uri);
+      else if (field === 'profile') setProfilePhotoUri(uri);
+      else setCirculationCardPhotoUri(uri);
+    } catch (error) {
+      Alert.alert('No se pudo agregar la foto', error instanceof Error ? error.message : 'Inténtalo de nuevo.');
+    }
   };
 
   const submitRegistration = async () => {
@@ -236,7 +246,7 @@ export const useDriverRegistration = () => {
         licenseNumberText: licenseNumberText.trim(),
         autoColor: autoColor.trim(),
         earningsMultiplier: SERVICE_TIER_CONFIG[canonicalSelectedTier].multiplier,
-        documents: { profilePhotoUri, licensePhotoUri, inePhotoUri, circulationCardPhotoUri },
+        documents: { profilePhotoUri, licensePhotoUri, inePhotoUri, ineBackPhotoUri, circulationCardPhotoUri },
         createdAt: new Date().toISOString(),
         status: 'PENDING_APPROVAL',
       };
@@ -292,9 +302,9 @@ export const useDriverRegistration = () => {
     firstName, setFirstName, city, setCity, curp, setCurp, financialProfile, setFinancialProfile, acceptedStripeTerms, setAcceptedStripeTerms, vehicleBrand, setVehicleBrand,
     vehicleModel, setVehicleModel, vehicleYear, setVehicleYear, vehiclePlate, setVehiclePlate,
     licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier, fieldsToCorrect, fieldErrors,
-    canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, licensePhotoUri,
+    canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, ineBackPhotoUri, licensePhotoUri,
     profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isStep1Valid, isStep2Valid,
     isStep3Valid, isStep4Valid, isStep5Valid, handleNext, handleBack, openCurpLookup, handleExit,
-    pickDocumentImage, submitRegistration,
+    selectDocumentImage, submitRegistration,
   };
 };

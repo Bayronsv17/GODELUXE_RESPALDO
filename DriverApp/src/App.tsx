@@ -43,6 +43,8 @@ function AppContent() {
     isHydrating,
     isLoadingProfile,
     isUnlocked,
+    profileLoadFailed,
+    retryProfileLoad,
     setAlertConfig,
     setShowOnboarding,
     showOnboarding,
@@ -68,6 +70,29 @@ function AppContent() {
     if (isHydrating || authUser === undefined) return renderSplashScreen();
     if (!authUser) return <AuthSessionScreen />;
     if (isLoadingProfile) return renderSplashScreen();
+    if (profileLoadFailed) {
+      return (
+        <View style={styles.accountLoadError}>
+          <Text style={styles.accountLoadErrorTitle}>
+            {t('app.accountLoadErrorTitle', 'No pudimos cargar tu cuenta')}
+          </Text>
+          <Text style={styles.accountLoadErrorMessage}>
+            {t('app.accountLoadErrorMessage', 'Tu registro sigue guardado. Revisa tu conexión e inténtalo de nuevo.')}
+          </Text>
+          <View style={styles.accountLoadErrorActions}>
+            <AppButton
+              title={t('app.retry', 'Reintentar')}
+              onPress={() => void retryProfileLoad()}
+            />
+            <AppButton
+              title={t('app.switchAccount', 'Cambiar de cuenta')}
+              onPress={handleSignOut}
+              variant="secondary"
+            />
+          </View>
+        </View>
+      );
+    }
     if (!driverAccount || driverAccount.status === 'REJECTED') return <DriverRegistrationScreen />;
     if (!isUnlocked) {
       return (
@@ -173,5 +198,32 @@ const styles = StyleSheet.create({
     color: '#1C1C1E',
     fontSize: 18,
     fontWeight: '600',
+  },
+  accountLoadError: {
+    flex: 1,
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  accountLoadErrorTitle: {
+    color: '#1C1C1E',
+    fontSize: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  accountLoadErrorMessage: {
+    color: '#636366',
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 10,
+    maxWidth: 360,
+    textAlign: 'center',
+  },
+  accountLoadErrorActions: {
+    gap: 10,
+    marginTop: 24,
+    maxWidth: 360,
+    width: '100%',
   },
 });

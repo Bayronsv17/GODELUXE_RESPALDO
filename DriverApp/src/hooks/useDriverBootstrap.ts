@@ -48,7 +48,9 @@ import { resolveDriverBootstrapAccount } from './driverBootstrapPolicy';
 const rnBiometrics = new ReactNativeBiometrics();
 const DRIVER_ACCOUNT_STORAGE_KEY = '@godeluxe_driver_account';
 const BIOMETRICS_VERIFIED_KEY = '@godeluxe_last_biometric_verify';
-const STARTUP_HYDRATION_TIMEOUT_MS = 10000;
+const LOCAL_ACCOUNT_TIMEOUT_MS = 5000;
+const REMOTE_ACCOUNT_TIMEOUT_MS = 15000;
+const STARTUP_HYDRATION_TIMEOUT_MS = 25000;
 const ENABLE_BIOMETRICS_LOCK = false;
 const DRIVER_SESSION_HEARTBEAT_MS = 45000;
 
@@ -94,6 +96,7 @@ export function useDriverBootstrap() {
   const [alertConfig, setAlertConfig] = useState<AppAlertConfig | null>(null);
   const [isHydrating, setIsHydrating] = useState(true);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   const provisionApprovedDriverCar = useCallback(async (userId: string, account: DriverAccount) => {
@@ -134,7 +137,7 @@ export function useDriverBootstrap() {
     let cachedAccount: DriverAccount | null = null;
     const raw = await withTimeout(
       getSecureData(`${DRIVER_ACCOUNT_STORAGE_KEY}:${session.userId}`),
-      STARTUP_HYDRATION_TIMEOUT_MS,
+      LOCAL_ACCOUNT_TIMEOUT_MS,
     );
 
     if (raw) {
@@ -149,7 +152,7 @@ export function useDriverBootstrap() {
     // Provider record before provisioning a Car or opening DriverShell.
     const remoteResult = await withTimeout(
       fetchFullProviderAccount(session.userId, session.email).then(value => ({ value })),
-      STARTUP_HYDRATION_TIMEOUT_MS,
+      REMOTE_ACCOUNT_TIMEOUT_MS,
     );
     if (!isCurrentSession()) return;
     if (remoteResult) {
@@ -165,6 +168,7 @@ export function useDriverBootstrap() {
       account: remoteResult?.value ?? null,
     });
     account = decision.account;
+    setProfileLoadFailed(decision.requiresRemoteRetry);
 
     if (!isCurrentSession()) return;
     if (account) {
@@ -399,6 +403,16 @@ export function useDriverBootstrap() {
     void loadProfileAndData();
   }, [authUser, driverAccount, hydrateDriverData]);
 
+  const retryProfileLoad = useCallback(async () => {
+    if (!authUser) return;
+    setIsLoadingProfile(true);
+    try {
+      await hydrateDriverData(authUser);
+    } finally {
+      setIsLoadingProfile(false);
+    }
+  }, [authUser, hydrateDriverData]);
+
   const handleSignOut = useCallback(() => {
     if (activeOrder) {
       Alert.alert(
@@ -553,7 +567,9 @@ export function useDriverBootstrap() {
     isHydrating,
     isLoadingProfile,
     isUnlocked,
+    profileLoadFailed,
     refreshPendingStatus,
+    retryProfileLoad,
     setAlertConfig,
     setShowOnboarding,
     showOnboarding,

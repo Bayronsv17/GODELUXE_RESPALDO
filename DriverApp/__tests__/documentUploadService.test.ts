@@ -122,6 +122,17 @@ describe('documentUploadService', () => {
     expect(progress[progress.length - 1]).toEqual({ completed: 4, total: 4 });
   });
 
+  it('stores the INE reverse as a separate private JPEG', async () => {
+    const result = await uploadProviderDocumentsIfNeeded(sessionUser, createAccount({
+      ...localDocuments,
+      ineBackPhotoUri: 'file:///ine-back.jpg',
+    }));
+
+    expect(mockUploadData).toHaveBeenCalledTimes(5);
+    expect(result.documents.ineBackPhotoUri).toMatch(/^private\/us-east-1:identity-1\/providers\/driver-user-1\/ine-back-/);
+    expect(result.documents.ineBackPhotoUri).not.toEqual(result.documents.inePhotoUri);
+  });
+
   it('rejects the registration when S3 returns an invalid JPEG header', async () => {
     mockDownloadData.mockImplementation(() => ({
       result: Promise.resolve({ body: { blob: async () => createBlob(invalidBytes) } }),

@@ -7,6 +7,7 @@ const DOCUMENT_FIELDS: DriverDocumentKey[] = [
   'profilePhotoUri',
   'licensePhotoUri',
   'inePhotoUri',
+  'ineBackPhotoUri',
   'circulationCardPhotoUri',
 ];
 
@@ -18,6 +19,7 @@ const mapFieldToPrefix = (field: DriverDocumentKey): string => {
     case 'profilePhotoUri': return 'profile';
     case 'licensePhotoUri': return 'license';
     case 'inePhotoUri': return 'ine';
+    case 'ineBackPhotoUri': return 'ine-back';
     case 'circulationCardPhotoUri': return 'circulation';
     default: return 'doc';
   }

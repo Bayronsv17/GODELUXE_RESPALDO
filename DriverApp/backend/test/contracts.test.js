@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAvailabilityBody, parseBackupMethodSetupConfirmBody, parseBackupMethodSetupIntentBody, parseConnectSessionBody, parseDriverCarProvisionBody, parseDriverCommandBody, parseDriverOnboardingBody, parseDriverProfileBody, parseLocationBody, parseOffersQuery, parseOnboardingLinkBody, parseSessionBody, parseSOSBody, parseTransitionBody, parseWalletQuery } from '../src/contracts.js';
+import { parseAvailabilityBody, parseBackupMethodSetupConfirmBody, parseBackupMethodSetupIntentBody, parseConnectSessionBody, parseDriverCarProvisionBody, parseDriverCommandBody, parseDriverOnboardingBody, parseDriverProfileBody, parseIdentityDocumentBody, parseLocationBody, parseOffersQuery, parseOnboardingLinkBody, parseSessionBody, parseSOSBody, parseTransitionBody, parseWalletQuery } from '../src/contracts.js';
+
+test('saved identity command selects stored photos and still requires consent', () => {
+  assert.deepEqual(parseIdentityDocumentBody({ saved: true, consent: true, idempotencyKey: 'identity-1' }),
+    { saved: true, idempotencyKey: 'identity-1' });
+  assert.throws(() => parseIdentityDocumentBody({ saved: true, idempotencyKey: 'identity-1' }), error => error.code === 'IDENTITY_CONSENT_REQUIRED');
+  assert.throws(() => parseIdentityDocumentBody({ saved: true, front: 'abc', consent: true, idempotencyKey: 'identity-1' }), error => error.code === 'INVALID_FIELD');
+});
 
 test('requires both valid coordinates for a location update', () => {
   assert.throws(() => parseLocationBody({ carId: 'c', latitude: 20, timestamp: new Date().toISOString(), idempotencyKey: 'k' }), error => error.code === 'INCOMPLETE_LOCATION');
@@ -130,11 +137,21 @@ test('private driver profile rejects public or foreign regulatory documents', ()
       profilePhotoUri: 'protected/identity/providers/driver-1/profile.jpg',
       licensePhotoUri: 'private/identity/providers/driver-1/license.jpg',
       inePhotoUri: 'private/identity/providers/driver-1/ine.jpg',
+      ineBackPhotoUri: 'private/identity/providers/driver-1/ine-back.jpg',
       circulationCardPhotoUri: 'private/identity/providers/driver-1/circulation.jpg',
     },
     idempotencyKey: 'profile-1',
   };
   assert.equal(parseDriverProfileBody(profile).curp, profile.curp);
+  const { ineBackPhotoUri, ...fourDocuments } = profile.documents;
+  assert.throws(
+    () => parseDriverProfileBody({ ...profile, documents: fourDocuments }),
+    error => error.code === 'INVALID_FIELD',
+  );
+  assert.throws(
+    () => parseDriverProfileBody({ ...profile, documents: { ...profile.documents, ineBackPhotoUri: profile.documents.inePhotoUri } }),
+    error => error.code === 'INVALID_FIELD',
+  );
   assert.throws(
     () => parseDriverProfileBody({ ...profile, documents: { ...profile.documents, inePhotoUri: 'public/ine.jpg' } }),
     error => error.code === 'INVALID_FIELD',

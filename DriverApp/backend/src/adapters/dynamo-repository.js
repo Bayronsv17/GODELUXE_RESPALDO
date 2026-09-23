@@ -458,6 +458,18 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
       }));
       return { items: response.Items ?? [], nextToken: encodeToken(response.LastEvaluatedKey) };
     },
+    async listPendingPayoutInitiations({ limit = 25, nextToken } = {}) {
+      const response = await send(new ScanCommand({
+        TableName: config.tables.payout,
+        FilterExpression: '#status = :inTransit AND attribute_exists(transferId) AND attribute_not_exists(stripePayoutId)',
+        ExpressionAttributeNames: { '#status': 'status' },
+        ExpressionAttributeValues: { ':inTransit': 'IN_TRANSIT' },
+        ProjectionExpression: 'id, providerUserId, destinationAccountId, amountCents, currency, #status, scheduledAt, transferId',
+        Limit: Math.max(1, Math.min(100, limit)),
+        ExclusiveStartKey: decodeToken(nextToken),
+      }));
+      return { items: response.Items ?? [], nextToken: encodeToken(response.LastEvaluatedKey) };
+    },
     async getWeeklyPayoutCursor(scope) {
       const item = (await send(new GetCommand({
         TableName: config.tables.runtime,
@@ -622,6 +634,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
         id: payoutId,
         providerUserId: provider.userId,
         destinationAccountId: provider.stripeAccountId,
+        destinationLast4: provider.stripeExternalAccountLast4 ?? null,
         amountCents,
         currency,
         status: 'PENDING',
@@ -831,6 +844,79 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
           return { ...existing, replayed: true };
         }
         throw new AppError(409, 'PAYOUT_TRANSFER_CONFLICT', 'Weekly payout transfer evidence conflicts with the canonical payout');
+      }
+    },
+    async markPayoutInitiated(payoutId, transferId, stripePayoutId, payoutInitiatedAt) {
+      const before = (await send(new GetCommand({
+        TableName: config.tables.payout,
+        Key: { id: payoutId },
+        ConsistentRead: true,
+      }))).Item;
+      if (before?.transferId === transferId
+        && before?.stripePayoutId === stripePayoutId
+        && ['IN_TRANSIT', 'PAID'].includes(before.status)) {
+        return { ...before, replayed: true };
+      }
+      if (!before
+        || before.status !== 'IN_TRANSIT'
+        || before.transferId !== transferId
+        || before.stripePayoutId
+        || !stripePayoutId?.startsWith('po_')) {
+        throw new AppError(409, 'PAYOUT_INITIATION_CONFLICT', 'Weekly bank payout evidence conflicts with the canonical transfer');
+      }
+      try {
+        await send(new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: config.tables.payout,
+                Key: { id: payoutId },
+                UpdateExpression: 'SET stripePayoutId = :stripePayoutId, payoutInitiatedAt = :payoutInitiatedAt',
+                ConditionExpression: '#status = :inTransit AND transferId = :transferId AND attribute_not_exists(stripePayoutId)',
+                ExpressionAttributeNames: { '#status': 'status' },
+                ExpressionAttributeValues: {
+                  ':inTransit': 'IN_TRANSIT',
+                  ':transferId': transferId,
+                  ':stripePayoutId': stripePayoutId,
+                  ':payoutInitiatedAt': payoutInitiatedAt,
+                },
+              },
+            },
+            {
+              Put: {
+                TableName: config.tables.audit,
+                Item: {
+                  id: `WEEKLY_PAYOUT_BANK_INITIATED#${payoutId}`,
+                  actorRole: 'SYSTEM',
+                  operation: 'WEEKLY_PAYOUT_BANK_INITIATED',
+                  driverSub: before.providerUserId,
+                  payoutId,
+                  transferId,
+                  stripePayoutId,
+                  amountCents: before.amountCents,
+                  currency: before.currency,
+                  occurredAt: payoutInitiatedAt,
+                },
+                ConditionExpression: 'attribute_not_exists(#id)',
+                ExpressionAttributeNames: { '#id': 'id' },
+              },
+            },
+          ],
+        }));
+        return { ...before, stripePayoutId, payoutInitiatedAt, replayed: false };
+      } catch (error) {
+        if (error?.name !== 'ConditionalCheckFailedException' && error?.name !== 'TransactionCanceledException') throw error;
+        const existing = (await send(new GetCommand({
+          TableName: config.tables.payout,
+          Key: { id: payoutId },
+          ConsistentRead: true,
+        }))).Item;
+        if (existing?.transferId === transferId
+          && existing?.stripePayoutId === stripePayoutId
+          && ['IN_TRANSIT', 'PAID'].includes(existing.status)) {
+          return { ...existing, replayed: true };
+        }
+        throw new AppError(409, 'PAYOUT_INITIATION_CONFLICT', 'Weekly bank payout evidence conflicts with the canonical transfer');
       }
     },
     async getCar(carId) {
@@ -1263,6 +1349,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
         items: (response.Items ?? []).map(item => ({
           id: item.id, amountCents: item.amountCents, currency: item.currency, status: item.status,
           scheduledAt: item.scheduledAt ?? null, paidAt: item.paidAt ?? null, failureReason: item.failureReason ?? null,
+          destinationLast4: item.destinationLast4 ?? null, destinationBankName: item.destinationBankName ?? null,
         })),
         nextToken: encodeToken(response.LastEvaluatedKey),
       };

@@ -12,6 +12,7 @@ import {
   listDriverPayouts,
   listDriverTripHistory,
   attachDriverBankAccount,
+  submitSavedDriverIdentityDocument,
 } from '../services/driverApiService';
 import type { DriverWalletSummary, Order, StripeConnectAccount, WalletBalance, WalletTransaction } from '../types';
 import {
@@ -119,6 +120,8 @@ const toPayoutTransaction = (payout: Awaited<ReturnType<typeof listDriverPayouts
   description: payout.failureReason || 'Deposito semanal',
   createdAt: payout.paidAt ?? payout.scheduledAt ?? new Date(0).toISOString(),
   availableAt: payout.estimatedArrivalAt ?? undefined,
+  destinationLast4: payout.destinationLast4 ?? undefined,
+  destinationBankName: payout.destinationBankName ?? undefined,
 });
 
 const initialCache = (): Omit<WalletCacheSnapshot, 'version' | 'ownerId'> => ({
@@ -167,8 +170,13 @@ export function useWalletData({
   const activeTabRef = useRef(activeTab);
   const dateFilterRef = useRef(dateFilter);
   const summaryRequestRef = useRef(0);
-  const historyRequestRef = useRef(0);
+  const historyRequestRef = useRef<Record<string, number>>({});
+  const identitySyncRef = useRef({ inFlight: false, lastAttemptAt: 0 });
   const ownerId = driverToken || resolvedCarId || 'driver-session';
+
+  useEffect(() => {
+    identitySyncRef.current = { inFlight: false, lastAttemptAt: 0 };
+  }, [ownerId]);
 
   const currentKey = getWalletHistoryQueryKey(activeTab, dateFilter);
   const currentHistory = histories[currentKey];
@@ -212,6 +220,17 @@ export function useWalletData({
         stripeFetchedAt: fetchedAt,
         fetchedAt,
       });
+      if (account?.bankLast4 && !identitySyncRef.current.inFlight
+        && Date.now() - identitySyncRef.current.lastAttemptAt > 60_000) {
+        identitySyncRef.current = { inFlight: true, lastAttemptAt: Date.now() };
+        void submitSavedDriverIdentityDocument().catch(error => {
+          if (mountedRef.current) setStripeError(error instanceof Error
+            ? `No se pudo enviar la INE guardada a Stripe: ${error.message}`
+            : 'No se pudo enviar la INE guardada a Stripe.');
+        }).finally(() => {
+          identitySyncRef.current.inFlight = false;
+        });
+      }
       return balance;
     } catch (error) {
       if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
@@ -235,7 +254,8 @@ export function useWalletData({
     const key = getWalletHistoryQueryKey(tab, filter);
     const cached = cacheRef.current.historyByQuery[key];
     if (!force && cached && isFresh(cached.fetchedAt)) return cached;
-    const requestId = ++historyRequestRef.current;
+    const requestId = (historyRequestRef.current[key] ?? 0) + 1;
+    historyRequestRef.current[key] = requestId;
     setHistoryStatuses(previous => ({ ...previous, [key]: cached?.items.length ? 'refreshing' : 'loading' }));
     setHistoryErrors(previous => ({ ...previous, [key]: null }));
     try {
@@ -260,7 +280,7 @@ export function useWalletData({
           });
         }
       }
-      if (!mountedRef.current || requestId !== historyRequestRef.current) return null;
+      if (!mountedRef.current || requestId !== historyRequestRef.current[key]) return null;
       const entry: WalletHistoryCacheEntry = {
         items,
         bufferedItems: [],
@@ -272,7 +292,7 @@ export function useWalletData({
       await commitHistory(key, entry);
       return entry;
     } catch (error) {
-      if (!mountedRef.current || requestId !== historyRequestRef.current) return null;
+      if (!mountedRef.current || requestId !== historyRequestRef.current[key]) return null;
       const message = error instanceof Error
         ? error.message
         : t('wallet.historyUnavailable', 'No se pudo cargar el historial.');
@@ -465,7 +485,11 @@ export function useWalletData({
   useEffect(() => {
     if (!hydrated) return;
     void refreshSummary(false);
-    void loadHistory(activeTab, dateFilter, false);
+    void loadHistory(activeTab, dateFilter, false).then(() => {
+      if (!mountedRef.current) return;
+      const inactiveTab: WalletTabType = activeTab === 'TRIPS' ? 'PAYOUTS' : 'TRIPS';
+      void loadHistory(inactiveTab, dateFilter, false);
+    });
   }, [activeTab, dateFilter, hydrated, loadHistory, refreshSummary]);
 
   useEffect(() => {

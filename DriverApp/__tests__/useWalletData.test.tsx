@@ -7,10 +7,12 @@ import {
   confirmDriverBackupSetupIntent,
   DriverApiError,
   getDriverWallet,
+  submitSavedDriverIdentityDocument,
   listDriverPayouts,
   listDriverTripHistory,
 } from '../src/services/driverApiService';
 import i18n from '../src/i18n';
+import { clearWalletCacheSnapshot } from '../src/store/useWalletStore';
 
 jest.mock('../src/services/driverApiService', () => ({
   ...jest.requireActual('../src/services/driverApiService'),
@@ -19,6 +21,7 @@ jest.mock('../src/services/driverApiService', () => ({
   listDriverTripHistory: jest.fn(),
   createDriverConnectSession: jest.fn(),
   confirmDriverBackupSetupIntent: jest.fn(),
+  submitSavedDriverIdentityDocument: jest.fn(),
 }));
 
 function Harness({
@@ -51,6 +54,7 @@ describe('useWalletData progressive loading', () => {
 
   beforeEach(async () => {
     await i18n.changeLanguage('es');
+    await clearWalletCacheSnapshot('driver-1');
     await AsyncStorage.clear();
     jest.clearAllMocks();
     (getDriverWallet as jest.Mock).mockResolvedValue({
@@ -68,10 +72,25 @@ describe('useWalletData progressive loading', () => {
     });
     (listDriverTripHistory as jest.Mock).mockResolvedValue({ items: [], nextToken: null });
     (listDriverPayouts as jest.Mock).mockResolvedValue({ items: [], nextToken: null });
+    (submitSavedDriverIdentityDocument as jest.Mock).mockResolvedValue({ status: 'NOT_REQUIRED', submitted: false });
   });
 
   afterEach(() => {
     if (renderer) ReactTestRenderer.act(() => renderer?.unmount());
+  });
+
+  it('checks the saved INE after loading a wallet with a linked bank', async () => {
+    jest.mocked(getDriverWallet).mockResolvedValue({
+      availableCents: 0, pendingCents: 0, cashCommissionDueCents: 0,
+      currency: 'MXN', isBlocked: false,
+      account: { status: 'RESTRICTED', accountId: 'acct_1', chargesEnabled: true, payoutsEnabled: false, bankLast4: '7897' },
+    });
+    ReactTestRenderer.act(() => {
+      renderer = ReactTestRenderer.create(<Harness onValue={value => { latest = value; }} />);
+    });
+    await flush();
+    await flush();
+    expect(submitSavedDriverIdentityDocument).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the confirmed masked card when the following wallet refresh fails', async () => {
@@ -90,7 +109,7 @@ describe('useWalletData progressive loading', () => {
     expect(latest.balanceStatus).toBe('error');
   });
 
-  it('loads trips first and defers payout history until its tab opens', async () => {
+  it('loads trips first and prefetches payout history before its tab opens', async () => {
     ReactTestRenderer.act(() => {
       renderer = ReactTestRenderer.create(<Harness onValue={value => { latest = value; }} />);
     });
@@ -102,7 +121,7 @@ describe('useWalletData progressive loading', () => {
     expect(listDriverTripHistory).toHaveBeenCalledWith(
       expect.objectContaining({ fromDate: undefined }),
     );
-    expect(listDriverPayouts).not.toHaveBeenCalled();
+    expect(listDriverPayouts).toHaveBeenCalledTimes(1);
 
     ReactTestRenderer.act(() => latest.setActiveTab('PAYOUTS'));
     await flush();

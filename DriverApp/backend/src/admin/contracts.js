@@ -2,7 +2,7 @@ import { badRequest } from '../errors.js';
 
 export const DOCUMENT_FIELDS = Object.freeze({
   profilePhoto: 'profilePhotoUri', license: 'licensePhotoUri',
-  ine: 'inePhotoUri', circulationCard: 'circulationCardPhotoUri',
+  ine: 'inePhotoUri', ineBack: 'ineBackPhotoUri', circulationCard: 'circulationCardPhotoUri',
 });
 export const STATUSES = ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'];
 const exact = (value, keys) => {
@@ -43,8 +43,10 @@ export function decisionBody(body, action) {
     if (!['identityMatches', 'licenseValid', 'vehicleMatches'].every(key => body.checks[key] === true)) {
       throw badRequest('REVIEW_CHECKS_REQUIRED', 'Confirm identity, valid license and vehicle');
     }
+    const requiredTypes = Object.keys(DOCUMENT_FIELDS).filter(type => type !== 'ineBack');
     exact(body.documentReviewTokens, Object.keys(DOCUMENT_FIELDS));
-    parsed.documentReviewTokens = Object.fromEntries(Object.keys(DOCUMENT_FIELDS).map(type => [type, identifier(body.documentReviewTokens[type])]));
+    parsed.documentReviewTokens = Object.fromEntries(requiredTypes.map(type => [type, identifier(body.documentReviewTokens[type])]));
+    if (body.documentReviewTokens.ineBack !== undefined) parsed.documentReviewTokens.ineBack = identifier(body.documentReviewTokens.ineBack);
     parsed.checks = { identityMatches: true, licenseValid: true, vehicleMatches: true };
   } else {
     if (body.checks !== undefined || body.documentReviewTokens !== undefined) throw badRequest('UNEXPECTED_FIELDS', 'Review receipts apply only to approval');

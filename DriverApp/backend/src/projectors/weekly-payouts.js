@@ -42,24 +42,56 @@ export class WeeklyPayoutProcessor {
     if (!payout?.id || !payout.providerUserId || !payout.destinationAccountId || !positiveInteger(payout.amountCents)) {
       throw unavailable('PAYOUT_RECORD_INVALID', 'Reserved payout is incomplete');
     }
-    if (['IN_TRANSIT', 'PAID'].includes(payout.status) && payout.transferId) return { state: 'replayed' };
+    if (['IN_TRANSIT', 'PAID'].includes(payout.status) && payout.transferId && payout.stripePayoutId) {
+      return { state: 'replayed' };
+    }
     const provider = await this.refreshEligibleProvider(payout.providerUserId, payout.destinationAccountId);
     if (!provider) return { state: 'not_ready' };
-    const transfer = await this.stripeConnect.findTransfer({
+    await this.stripeConnect.ensurePlatformManagedPayouts(payout.destinationAccountId);
+    if (!payout.transferId) {
+      const platformBalance = await this.stripeConnect.getPlatformBalance(payout.currency);
+      if (platformBalance.availableCents < payout.amountCents) return { state: 'liquidity_pending' };
+    }
+    let transfer = payout.transferId
+      ? { transferId: payout.transferId, reconciled: true }
+      : await this.stripeConnect.findTransfer({
+        accountId: payout.destinationAccountId,
+        amountCents: payout.amountCents,
+        currency: payout.currency,
+        transferGroup: payout.id,
+      }) ?? await this.stripeConnect.createTransfer({
+        accountId: payout.destinationAccountId,
+        amountCents: payout.amountCents,
+        currency: payout.currency,
+        idempotencyKey: `weekly-transfer:${payout.id}`,
+        transferGroup: payout.id,
+        metadata: { payoutId: payout.id, providerUserId: payout.providerUserId },
+      });
+    if (!payout.transferId) {
+      const marked = await this.repository.markPayoutTransferred(payout.id, transfer.transferId, this.clock().toISOString());
+      payout = { ...payout, ...marked, transferId: transfer.transferId };
+    }
+    const bankPayout = await this.stripeConnect.findPayout({
       accountId: payout.destinationAccountId,
       amountCents: payout.amountCents,
       currency: payout.currency,
-      transferGroup: payout.id,
-    }) ?? await this.stripeConnect.createTransfer({
+      canonicalPayoutId: payout.id,
+    }) ?? await this.stripeConnect.createPayout({
       accountId: payout.destinationAccountId,
       amountCents: payout.amountCents,
       currency: payout.currency,
-      idempotencyKey: `weekly-transfer:${payout.id}`,
-      transferGroup: payout.id,
-      metadata: { payoutId: payout.id, providerUserId: payout.providerUserId },
+      canonicalPayoutId: payout.id,
+      transferId: transfer.transferId,
+      destinationLast4: payout.destinationLast4 ?? provider.stripeExternalAccountLast4 ?? null,
+      idempotencyKey: `weekly-bank-payout:${payout.id}`,
     });
-    await this.repository.markPayoutTransferred(payout.id, transfer.transferId, this.clock().toISOString());
-    return { state: transfer.reconciled ? 'reconciled' : 'transferred' };
+    await this.repository.markPayoutInitiated(
+      payout.id,
+      transfer.transferId,
+      bankPayout.payoutId,
+      this.clock().toISOString(),
+    );
+    return { state: transfer.reconciled || bankPayout.reconciled ? 'reconciled' : 'transferred' };
   }
 
   async reserveAndTransfer(balance, runDate) {
@@ -93,6 +125,8 @@ export class WeeklyPayoutProcessor {
       ? balance.currency.trim().toUpperCase()
       : 'MXN';
     if (currency !== 'MXN') throw unavailable('PAYOUT_CURRENCY_UNSUPPORTED', 'Driver payout currency is not supported');
+    const platformBalance = await this.stripeConnect.getPlatformBalance(currency);
+    if (platformBalance.availableCents < availableCents) return { state: 'liquidity_pending' };
     const scheduledAt = this.clock().toISOString();
     const payout = await this.repository.reserveWeeklyPayout({
       payoutId: weeklyPayoutId(balance.providerUserId, runDate),
@@ -133,7 +167,15 @@ export class WeeklyPayoutProcessor {
   }
 
   async run(runDate = this.clock()) {
-    const summary = { transferred: 0, reconciled: 0, replayed: 0, not_ready: 0, ignored: 0, offset: 0, deferred: 0, failed: 0 };
+    const summary = { transferred: 0, reconciled: 0, replayed: 0, not_ready: 0, liquidity_pending: 0, ignored: 0, offset: 0, deferred: 0, failed: 0 };
+    if (this.repository.listPendingPayoutInitiations) {
+      await this.processPages(
+        'PENDING_BANK_PAYOUTS',
+        input => this.repository.listPendingPayoutInitiations(input),
+        payout => this.transferReservedPayout(payout),
+        summary,
+      );
+    }
     await this.processPages(
       'PENDING_TRANSFERS',
       input => this.repository.listPendingPayoutTransfers(input),

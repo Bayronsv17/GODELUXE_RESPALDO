@@ -22,7 +22,7 @@ function fixture() {
   let provider = { id: 'provider-legacy', userId: 'driver-sub', username: 'Test Driver', status: 'PENDING_APPROVAL', statusIndex: 'PENDING_APPROVAL', updatedAt: now };
   let profile = { driverSub: 'driver-sub', userId: 'driver-sub', firstName: 'Test', lastName: 'Driver', phone: '555',
     city: 'Test', curp: 'TEST', vehicleModel: 'Model', vehiclePlate: 'PLATE', vehicleTier: 'Go Taxi', updatedAt: now,
-    documents: Object.fromEntries(Object.entries(DOCUMENT_FIELDS).map(([type, field]) => [field, key(type)])) };
+    documents: Object.fromEntries(Object.entries(DOCUMENT_FIELDS).filter(([type]) => type !== 'ineBack').map(([type, field]) => [field, key(type)])) };
   const receipts = new Map(); const decisions = new Map(); const audit = []; const transactions = [];
   const snapshot = { etag: '"abc"', bytes: 200, mimeType: 'image/jpeg', versionId: 's3-version' };
   const repository = {
@@ -52,7 +52,7 @@ function fixture() {
 async function approval(f) {
   const detail = await f.service.detail('provider-legacy');
   const documentReviewTokens = {};
-  for (const type of Object.keys(DOCUMENT_FIELDS)) documentReviewTokens[type] = (await f.service.documentUrl('reviewer-1', detail.driverId, type)).reviewToken;
+  for (const { type } of detail.documents) documentReviewTokens[type] = (await f.service.documentUrl('reviewer-1', detail.driverId, type)).reviewToken;
   return { expectedVersion: detail.version, idempotencyKey: 'approve-1', documentReviewTokens,
     checks: { identityMatches: true, licenseValid: true, vehicleMatches: true } };
 }
@@ -85,6 +85,20 @@ test('detail resolves legacy Provider.id to profile.userId and excludes private 
   assert.equal((await f.router(event('GET', '/admin/drivers/unknown'))).statusCode, 404);
   f.setProfile({ userId: 'foreign' });
   assert.equal((await f.router(event('GET', '/admin/drivers/provider-legacy'))).statusCode, 409);
+});
+
+test('new registrations show both INE sides and require reviewing both before approval', async () => {
+  const f = fixture();
+  const profile = await f.repository.getProfile('driver-sub');
+  f.setProfile({ documents: { ...profile.documents, ineBackPhotoUri: key('ineBack') } });
+  const dossier = await f.service.detail('provider-legacy');
+  assert.equal(dossier.documents.length, 5);
+  assert.equal(dossier.documents.find(item => item.type === 'ineBack')?.present, true);
+  const input = await approval(f);
+  const missingBack = { ...input, documentReviewTokens: { ...input.documentReviewTokens } };
+  delete missingBack.documentReviewTokens.ineBack;
+  assert.equal((await f.router(event('POST', '/admin/drivers/provider-legacy/approve', missingBack))).statusCode, 409);
+  assert.equal((await f.router(event('POST', '/admin/drivers/provider-legacy/approve', input))).statusCode, 200);
 });
 
 test('strict routes reject invalid IDs, unsupported document types, query fields and methods', async () => {
@@ -202,4 +216,25 @@ test('S3 preview validates JPEG and signs only the configured bucket/object for 
   assert.equal(result.snapshot.versionId, 'v1'); assert.equal(sent[1].IfMatch, '"etag"');
   const invalid = createDocumentStore({ admin: { documentsBucket: 'private-docs' } }, { send: async () => ({ ContentType: 'text/html', ContentLength: 20, ETag: 'bad' }) });
   await assert.rejects(invalid.metadata(key('license')), error => error.code === 'DOCUMENT_INVALID');
+});
+
+test('saved INE sides are read from separate driver-owned private objects', async () => {
+  const front = key('ine');
+  const back = front.replace('ine-1.jpg', 'ine-back-1.jpg');
+  const requested = [];
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0xff, 0xd9]);
+  const store = createDocumentStore({ admin: { documentsBucket: 'private-docs' }, region: 'us-east-1' }, {
+    async send(command) {
+      requested.push(command.input.Key);
+      return command.constructor.name === 'HeadObjectCommand'
+        ? { ContentType: 'image/jpeg', ContentLength: bytes.length, ETag: '"etag"' }
+        : { Body: { transformToByteArray: async () => bytes } };
+    },
+  });
+  const profile = { userId: 'driver-sub', documents: { inePhotoUri: front, ineBackPhotoUri: back } };
+
+  assert.deepEqual(await store.readIdentityDocument(profile, 'front'), bytes);
+  assert.deepEqual(await store.readIdentityDocument(profile, 'back'), bytes);
+  assert.deepEqual(requested, [front, front, back, back]);
+  await assert.rejects(store.readIdentityDocument({ ...profile, documents: { ...profile.documents, ineBackPhotoUri: key('ine', 'foreign') } }, 'back'), error => error.code === 'DOCUMENT_NOT_OWNED');
 });

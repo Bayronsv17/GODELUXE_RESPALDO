@@ -391,7 +391,7 @@ test('weekly payout reservation debits balance and records payout, movement, and
 
   const result = await repository.reserveWeeklyPayout({
     payoutId: 'WEEKLY#2026-09-07#driver-sub',
-    provider: { id: 'provider-1', userId: 'driver-sub', stripeAccountId: 'acct_driver' },
+    provider: { id: 'provider-1', userId: 'driver-sub', stripeAccountId: 'acct_driver', stripeExternalAccountLast4: '7897' },
     balance: { providerUserId: 'driver-sub', availableCents: 8800 },
     amountCents: 8800,
     currency: 'MXN',
@@ -403,6 +403,7 @@ test('weekly payout reservation debits balance and records payout, movement, and
   assert.equal(transaction.TransactItems[0].ConditionCheck.TableName, 'providers');
   assert.match(transaction.TransactItems[0].ConditionCheck.ConditionExpression, /stripePayoutsEnabled = :true/);
   assert.equal(transaction.TransactItems[1].Put.TableName, 'payouts');
+  assert.equal(transaction.TransactItems[1].Put.Item.destinationLast4, '7897');
   assert.equal(transaction.TransactItems[2].Put.TableName, 'balance-movements');
   assert.equal(transaction.TransactItems[3].Update.TableName, 'balances');
   assert.equal(transaction.TransactItems[3].Update.ExpressionAttributeValues[':negativeAmount'], -8800);
@@ -489,6 +490,33 @@ test('weekly payout transfer marking accepts only the matching pending reservati
   assert.match(balanceUpdate.ConditionExpression, /#reserved >= :amount/);
   assert.equal(balanceUpdate.ExpressionAttributeValues[':negativeAmount'], -8800);
   assert.equal(transaction.TransactItems[2].Put.TableName, 'audits');
+});
+
+test('bank payout initiation is bound to the recorded Stripe transfer and audited', async () => {
+  let transaction;
+  const client = { async send(command) {
+    if (command instanceof GetCommand) {
+      return { Item: {
+        id: 'payout-1', providerUserId: 'driver-sub', destinationAccountId: 'acct_driver',
+        amountCents: 8800, currency: 'MXN', status: 'IN_TRANSIT', transferId: 'tr_1',
+      } };
+    }
+    assert.ok(command instanceof TransactWriteCommand);
+    transaction = command.input;
+    return {};
+  } };
+  const repository = await createDynamoRepository(config(), client, sdk);
+  const result = await repository.markPayoutInitiated(
+    'payout-1', 'tr_1', 'po_1', '2026-09-07T15:02:00.000Z',
+  );
+
+  assert.equal(result.stripePayoutId, 'po_1');
+  assert.equal(transaction.TransactItems.length, 2);
+  const payoutUpdate = transaction.TransactItems[0].Update;
+  assert.match(payoutUpdate.ConditionExpression, /transferId = :transferId/);
+  assert.match(payoutUpdate.ConditionExpression, /attribute_not_exists\(stripePayoutId\)/);
+  assert.equal(payoutUpdate.ExpressionAttributeValues[':stripePayoutId'], 'po_1');
+  assert.equal(transaction.TransactItems[1].Put.Item.operation, 'WEEKLY_PAYOUT_BANK_INITIATED');
 });
 
 test('scheduled cancellation scan is bounded, filtered, and cursor based', async () => {

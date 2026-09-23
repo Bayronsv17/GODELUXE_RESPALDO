@@ -5,7 +5,7 @@ import { hasProviderDocumentsNeedingUpload, uploadProviderDocumentsIfNeeded } fr
 import { normalizeServiceType, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { clearDriverSessionFcmToken, updateActiveSessionFcmToken } from './driverSessionService';
 import { getCachedFCMToken } from './pushNotificationService';
-import { completeDriverOnboarding, getDriverPrivateProfile } from './driverApiService';
+import { completeDriverOnboarding, getDriverAccountSnapshot, getDriverPrivateProfile } from './driverApiService';
 
 const PROVIDER_FIELDS = `
   id email username status statusIndex userId vehicleModel vehiclePlate
@@ -31,12 +31,27 @@ const LIST_PROVIDERS_BY_USER = /* GraphQL */ `
 const graphQL = async (query: string, variables?: Record<string, unknown>) =>
   authClient.graphql({ query, variables }) as Promise<any>;
 
+const describeLookupError = (error: unknown): unknown => {
+  if (error instanceof Error) {
+    return { name: error.name, message: error.message, cause: (error as Error & { cause?: unknown }).cause };
+  }
+  try {
+    return JSON.parse(JSON.stringify(error));
+  } catch {
+    return String(error);
+  }
+};
+
 const getProviderByUserId = async (userId: string): Promise<any | null> => {
   if (!userId) return null;
   try {
     const direct = await graphQL(GET_PROVIDER, { id: userId });
     if (direct?.data?.getProvider?.userId === userId) return direct.data.getProvider;
-  } catch {
+  } catch (error) {
+    console.warn('[bootstrap][provider-lookup] direct lookup failed', {
+      userId,
+      error: describeLookupError(error),
+    });
     // A historical record may not use Cognito sub as its model ID.
   }
 
@@ -44,7 +59,17 @@ const getProviderByUserId = async (userId: string): Promise<any | null> => {
   const seenTokens = new Set<string>();
   let nextToken: string | null = null;
   for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
-    const listed = await graphQL(LIST_PROVIDERS_BY_USER, { userId, nextToken });
+    let listed;
+    try {
+      listed = await graphQL(LIST_PROVIDERS_BY_USER, { userId, nextToken });
+    } catch (error) {
+      console.warn('[bootstrap][provider-lookup] list lookup failed', {
+        userId,
+        pageNumber,
+        error: describeLookupError(error),
+      });
+      throw error;
+    }
     matches.push(...(listed?.data?.listProviders?.items ?? []).filter(
       (provider: any) => provider?.userId === userId,
     ));
@@ -82,37 +107,59 @@ export const fetchFullProviderAccount = async (
   userId: string,
   _email?: string | null,
 ): Promise<DriverAccount | null> => {
-  const provider = await getProviderByUserId(userId);
-  if (!provider) return null;
-  const privateProfile = await getDriverPrivateProfile();
+  const accountSnapshot = await getDriverAccountSnapshot();
+  const privateProfile = accountSnapshot.profile;
+  const authenticatedProvider = accountSnapshot.provider;
   if (privateProfile && privateProfile.userId !== userId) {
     throw new Error('DRIVER_PROFILE_IDENTITY_MISMATCH');
   }
+  if (authenticatedProvider && authenticatedProvider.userId !== userId) {
+    throw new Error('DRIVER_PROVIDER_IDENTITY_MISMATCH');
+  }
+  if (privateProfile && authenticatedProvider) {
+    const vehicleTier = normalizeServiceType(privateProfile.vehicleTier) ?? 'Go Taxi';
+    return {
+      ...privateProfile,
+      serviceType: 'AUTO',
+      vehicleTier,
+      earningsMultiplier: authenticatedProvider.earningsMultiplier
+        ?? SERVICE_TIER_CONFIG[vehicleTier].multiplier,
+      createdAt: authenticatedProvider.createdAt ?? privateProfile.createdAt,
+      status: authenticatedProvider.status,
+      rejectionReason: authenticatedProvider.rejectionReason ?? undefined,
+    };
+  }
+
+  const provider = await getProviderByUserId(userId);
+  if (!provider) return null;
+  const resolvedPrivateProfile = privateProfile ?? await getDriverPrivateProfile();
+  if (resolvedPrivateProfile && resolvedPrivateProfile.userId !== userId) throw new Error('DRIVER_PROFILE_IDENTITY_MISMATCH');
   const vehicleTier = normalizeServiceType(provider.vehicleTier) ?? 'Go Taxi';
   return {
     userId: provider.userId || userId,
-    firstName: privateProfile?.firstName ?? provider.username?.split(' ')[0] ?? '',
-    lastName: privateProfile?.lastName ?? provider.username?.split(' ').slice(1).join(' ') ?? '',
-    phone: privateProfile?.phone ?? provider.phone ?? '',
-    city: privateProfile?.city ?? provider.city ?? '',
-    curp: privateProfile?.curp ?? provider.curp ?? '',
-    vehicleBrand: privateProfile?.vehicleBrand,
-    vehicleModel: privateProfile?.vehicleModel ?? provider.vehicleModel ?? '',
-    vehicleYear: privateProfile?.vehicleYear,
-    vehiclePlate: privateProfile?.vehiclePlate ?? provider.vehiclePlate ?? '',
-    vehicleTier: privateProfile?.vehicleTier ?? vehicleTier,
-    licenseNumberText: privateProfile?.licenseNumberText,
-    autoColor: privateProfile?.autoColor,
-    earningsMultiplier: provider.earningsMultiplier ?? SERVICE_TIER_CONFIG[privateProfile?.vehicleTier ?? vehicleTier].multiplier,
+    firstName: resolvedPrivateProfile?.firstName ?? provider.username?.split(' ')[0] ?? '',
+    lastName: resolvedPrivateProfile?.lastName ?? provider.username?.split(' ').slice(1).join(' ') ?? '',
+    phone: resolvedPrivateProfile?.phone ?? provider.phone ?? '',
+    city: resolvedPrivateProfile?.city ?? provider.city ?? '',
+    curp: resolvedPrivateProfile?.curp ?? provider.curp ?? '',
+    vehicleBrand: resolvedPrivateProfile?.vehicleBrand,
+    vehicleModel: resolvedPrivateProfile?.vehicleModel ?? provider.vehicleModel ?? '',
+    vehicleYear: resolvedPrivateProfile?.vehicleYear,
+    vehiclePlate: resolvedPrivateProfile?.vehiclePlate ?? provider.vehiclePlate ?? '',
+    vehicleTier: resolvedPrivateProfile?.vehicleTier ?? vehicleTier,
+    licenseNumberText: resolvedPrivateProfile?.licenseNumberText,
+    autoColor: resolvedPrivateProfile?.autoColor,
+    earningsMultiplier: provider.earningsMultiplier ?? SERVICE_TIER_CONFIG[resolvedPrivateProfile?.vehicleTier ?? vehicleTier].multiplier,
     serviceType: 'AUTO',
-    createdAt: privateProfile?.createdAt ?? provider.createdAt ?? new Date().toISOString(),
+    createdAt: resolvedPrivateProfile?.createdAt ?? provider.createdAt ?? new Date().toISOString(),
     status: provider.status,
     rejectionReason: provider.rejectionReason ?? undefined,
     documents: {
-      profilePhotoUri: privateProfile?.documents.profilePhotoUri ?? provider.profilePhotoUri ?? '',
-      licensePhotoUri: privateProfile?.documents.licensePhotoUri ?? provider.licensePhotoUri ?? '',
-      inePhotoUri: privateProfile?.documents.inePhotoUri ?? '',
-      circulationCardPhotoUri: privateProfile?.documents.circulationCardPhotoUri ?? provider.circulationCardPhotoUri ?? '',
+      profilePhotoUri: resolvedPrivateProfile?.documents.profilePhotoUri ?? provider.profilePhotoUri ?? '',
+      licensePhotoUri: resolvedPrivateProfile?.documents.licensePhotoUri ?? provider.licensePhotoUri ?? '',
+      inePhotoUri: resolvedPrivateProfile?.documents.inePhotoUri ?? '',
+      ineBackPhotoUri: resolvedPrivateProfile?.documents.ineBackPhotoUri ?? '',
+      circulationCardPhotoUri: resolvedPrivateProfile?.documents.circulationCardPhotoUri ?? provider.circulationCardPhotoUri ?? '',
     },
   };
 };

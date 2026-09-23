@@ -6,7 +6,7 @@ import { buildDriverProfilePlan } from '../src/transaction-plans.js';
 
 const financialProfile = { birthDate: '1990-01-01', rfc: 'GARC900101AB1', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' };
 const input = { phone: '+523111234567', firstName: 'Ana', lastName: 'Garcia', city: 'Tepic', curp: 'GARC900101MNTABC09', vehicleBrand: 'Ford', vehicleModel: 'Focus', vehicleYear: '2024', vehiclePlate: 'ABC1234', vehicleTier: 'Go Taxi', licenseNumberText: 'LIC12345', autoColor: 'Blanco', createdAt: '2026-01-01T00:00:00Z', idempotencyKey: 'profile-1', financialProfile, stripeTermsVersion: STRIPE_AGREEMENT_VERSION,
-  documents: { profilePhotoUri: 'protected/id/providers/driver-1/profile.jpg', inePhotoUri: 'private/id/providers/driver-1/ine.jpg', licensePhotoUri: 'private/id/providers/driver-1/license.jpg', circulationCardPhotoUri: 'private/id/providers/driver-1/circulation.jpg' } };
+  documents: { profilePhotoUri: 'protected/id/providers/driver-1/profile.jpg', inePhotoUri: 'private/id/providers/driver-1/ine.jpg', ineBackPhotoUri: 'private/id/providers/driver-1/ine-back.jpg', licensePhotoUri: 'private/id/providers/driver-1/license.jpg', circulationCardPhotoUri: 'private/id/providers/driver-1/circulation.jpg' } };
 test('registration requires the current agreement and validates new fields server-side', () => {
   assert.deepEqual(parseDriverProfileBody(input).financialProfile, financialProfile);
   assert.throws(() => parseDriverProfileBody({ ...input, stripeTermsVersion: undefined }), error => error.code === 'STRIPE_AGREEMENT_REQUIRED');

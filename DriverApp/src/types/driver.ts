@@ -14,6 +14,7 @@ export interface DriverDocuments {
   profilePhotoUri: string;
   licensePhotoUri: string;
   inePhotoUri: string;
+  ineBackPhotoUri?: string;
   circulationCardPhotoUri: string;
 }
 
