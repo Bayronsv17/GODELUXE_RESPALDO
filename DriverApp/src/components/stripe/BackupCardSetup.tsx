@@ -50,8 +50,16 @@ const RETURN_URL = 'godeluxe://wallet/backup/stripe-return';
 
 const safeStripeError = (error: unknown, fallback: string): Error => {
   if (error && typeof error === 'object') {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string' && /^[A-Za-z][A-Za-z_]{0,63}$/.test(code)) return new Error(`${fallback} (${code})`);
+    const stripeError = error as { code?: unknown; message?: unknown; stripeErrorCode?: unknown };
+    const code = typeof stripeError.stripeErrorCode === 'string' && /^[a-z][a-z_]{0,63}$/.test(stripeError.stripeErrorCode)
+      ? stripeError.stripeErrorCode
+      : typeof stripeError.code === 'string' && /^[A-Za-z][A-Za-z_]{0,63}$/.test(stripeError.code)
+        ? stripeError.code
+        : null;
+    // Pass only a bounded error code to the shared Spanish error mapper.
+    if (code) return Object.assign(new Error(fallback), {
+      code: 'STRIPE_BACKUP_SETUP_FAILED', details: { stripeCode: code },
+    });
   }
   return new Error(fallback);
 };
@@ -89,6 +97,7 @@ export default function BackupCardSetup({
     let urlSubscription: ReturnType<typeof Linking.addEventListener> | undefined;
     const isCurrent = () => active && operationRef.current === operation;
     const callbacks = callbacksRef.current;
+    let openingSheet = false;
     const backSubscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (canCancel && isCurrent()) {
         operationRef.current += 1;
@@ -124,6 +133,7 @@ export default function BackupCardSetup({
           throw new Error('INVALID_SETUP_INTENT');
         }
 
+        openingSheet = true;
         const initialized = await initPaymentSheet({
           setupIntentClientSecret: setup.clientSecret,
           merchantDisplayName: 'GoDeluxe',
@@ -171,6 +181,7 @@ export default function BackupCardSetup({
         // still in memory, then send only the non-sensitive seti_ ID to our
         // backend for ownership and status verification.
         setPhase('confirming');
+        openingSheet = false;
         const retrieved = await retrieveSetupIntent(setup.clientSecret);
         if (!isCurrent()) return;
         if (retrieved.error || !retrieved.setupIntent) {
@@ -186,7 +197,19 @@ export default function BackupCardSetup({
         await callbacks.confirmSetupIntent(setupIntent.id);
         if (isCurrent()) callbacksRef.current.onComplete();
       } catch (error) {
-        if (isCurrent()) callbacksRef.current.onError(safeStripeError(error, callbacks.t('wallet.backupConfirmError', 'The backup card could not be confirmed.')));
+        if (isCurrent()) {
+          const fallback = openingSheet
+            ? callbacks.t('wallet.backupOpenError', 'Stripe could not open the card form.')
+            : callbacks.t('wallet.backupConfirmError', 'The backup card could not be confirmed.');
+          const nativeMessage = error && typeof error === 'object' && 'message' in error
+            ? (error as { message?: unknown }).message
+            : null;
+          const accountMismatch = openingSheet && typeof nativeMessage === 'string'
+            && nativeMessage.includes('client_secret provided does not match any associated SetupIntent on this account');
+          callbacksRef.current.onError(accountMismatch
+            ? Object.assign(new Error(callbacks.t('wallet.backupStripeAccountMismatch', 'This app and the server use keys from different Stripe accounts. Contact support to correct the configuration.')), { code: 'STRIPE_BACKUP_ACCOUNT_MISMATCH' })
+            : safeStripeError(error, fallback));
+        }
       }
     };
 

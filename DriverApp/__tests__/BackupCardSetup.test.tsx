@@ -106,6 +106,33 @@ describe('native backup card setup', () => {
     expect(error.message).toBe('The backup card could not be confirmed.');
   });
 
+  it('shows the native opening failure without exposing Stripe credentials or identifiers', async () => {
+    jest.mocked(presentPaymentSheet).mockResolvedValueOnce({ error: {
+      code: 'Failed', stripeErrorCode: 'resource_missing',
+      message: `No such setup_intent: ${setup.clientSecret}`,
+    } } as any);
+    await render();
+    const error = jest.mocked(props.onError).mock.calls[0][0];
+    expect(error.message).toContain('Stripe could not open the card form.');
+    expect(error).toMatchObject({ code: 'STRIPE_BACKUP_SETUP_FAILED', details: { stripeCode: 'resource_missing' } });
+    expect(error.message).not.toContain('No such setup_intent');
+    expect(error.message).not.toContain(setup.clientSecret);
+    expect(error.message).not.toContain(setup.setupIntentId);
+  });
+
+  it('identifies a Stripe account mismatch without displaying the client secret', async () => {
+    jest.mocked(presentPaymentSheet).mockResolvedValueOnce({ error: {
+      code: 'Failed',
+      message: `The client_secret provided does not match any associated SetupIntent on this account. ${setup.clientSecret}`,
+    } } as any);
+    await render();
+    const error = jest.mocked(props.onError).mock.calls[0][0];
+    expect(error.message).toContain('keys from different Stripe accounts');
+    expect(error).toMatchObject({ code: 'STRIPE_BACKUP_ACCOUNT_MISMATCH' });
+    expect(error.message).not.toContain(setup.clientSecret);
+    expect(props.confirmSetupIntent).not.toHaveBeenCalled();
+  });
+
   it('does not restart the sheet when wallet callbacks change during bank authentication', async () => {
     const pending = deferred<Awaited<ReturnType<typeof presentPaymentSheet>>>();
     jest.mocked(presentPaymentSheet).mockReturnValueOnce(pending.promise);

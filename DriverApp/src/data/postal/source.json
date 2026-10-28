@@ -1,0 +1,11 @@
+{
+  "provider": "GeoNames",
+  "source": "https://download.geonames.org/export/zip/MX.zip",
+  "license": "CC BY 4.0",
+  "attribution": "Postal data © GeoNames, https://www.geonames.org/",
+  "downloadedAt": "2026-10-27T01:39:07.833Z",
+  "sourceSha256": "2260ffd7ba05fa4376f84d04318a34b1c8af49c17cd31a3e701b5b9074da99a3",
+  "records": 144655,
+  "postalCodes": 32448,
+  "places": 2663
+}

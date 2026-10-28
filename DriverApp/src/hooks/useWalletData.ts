@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { walletTotalCents } from '../utils/walletBalance';
+import { driverErrorPresentation } from '../utils/driverErrorMessages';
 import {
   createDriverConnectSession,
   createDriverBackupSetupIntent,
@@ -224,9 +225,7 @@ export function useWalletData({
         && Date.now() - identitySyncRef.current.lastAttemptAt > 60_000) {
         identitySyncRef.current = { inFlight: true, lastAttemptAt: Date.now() };
         void submitSavedDriverIdentityDocument().catch(error => {
-          if (mountedRef.current) setStripeError(error instanceof Error
-            ? `No se pudo enviar la INE guardada a Stripe: ${error.message}`
-            : 'No se pudo enviar la INE guardada a Stripe.');
+          if (mountedRef.current) setStripeError(driverErrorPresentation(error).message);
         }).finally(() => {
           identitySyncRef.current.inFlight = false;
         });
@@ -234,14 +233,14 @@ export function useWalletData({
       return balance;
     } catch (error) {
       if (!mountedRef.current || requestId !== summaryRequestRef.current) return null;
-      const message = error instanceof Error ? error.message : t('wallet.balanceUpdateError', 'No se pudo actualizar el saldo.');
+      const message = driverErrorPresentation(error).message;
       setBalanceStatus('error');
       setStripeStatus('error');
       setBalanceError(message);
       setStripeError(message);
       return null;
     }
-  }, [patchCache, t]);
+  }, [patchCache]);
 
   const commitHistory = useCallback(async (key: string, entry: WalletHistoryCacheEntry) => {
     const historyByQuery = { ...cacheRef.current.historyByQuery, [key]: entry };
@@ -293,9 +292,7 @@ export function useWalletData({
       return entry;
     } catch (error) {
       if (!mountedRef.current || requestId !== historyRequestRef.current[key]) return null;
-      const message = error instanceof Error
-        ? error.message
-        : t('wallet.historyUnavailable', 'No se pudo cargar el historial.');
+      const message = driverErrorPresentation(error).message;
       setHistoryStatuses(previous => ({ ...previous, [key]: 'error' }));
       setHistoryErrors(previous => ({
         ...previous,
@@ -303,7 +300,7 @@ export function useWalletData({
       }));
       return null;
     }
-  }, [commitHistory, t]);
+  }, [commitHistory]);
 
   const loadMoreHistory = useCallback(async () => {
     const tab = activeTabRef.current;

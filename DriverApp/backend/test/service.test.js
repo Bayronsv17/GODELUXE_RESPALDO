@@ -123,6 +123,9 @@ test('onboarding derives Provider identity from sub and requires the private pro
   repository.provider = null;
   repository.profile = {
     driverSub: 'driver-1', userId: 'driver-1', firstName: 'Ada', lastName: 'Lovelace',
+    phone: '+521234567890', city: 'Tepic', curp: 'LOAA000101HDFLBSA4',
+    financialProfile: { birthDate: '2000-01-01', rfc: 'LOAA000101AB2', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' },
+    stripeAgreementAcceptance: { version: 'connect-mx-2026-09-15', date: 1700000000, ip: '192.0.2.1' },
     vehicleTier: 'Go Deluxe', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
   };
   const result = await serviceFor(repository).completeDriverOnboarding(
@@ -144,6 +147,18 @@ test('onboarding derives Provider identity from sub and requires the private pro
     ),
     error => error.code === 'DRIVER_PROFILE_REQUIRED',
   );
+});
+
+test('cannot finish onboarding from a legacy profile without financial details or recorded consent', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = null;
+  repository.profile = { driverSub: 'driver-1', userId: 'driver-1', firstName: 'Ada', lastName: 'Lovelace', phone: '+521234567890', city: 'Tepic', curp: 'LOAA000101HDFLBSA4' };
+  const service = serviceFor(repository);
+  const finish = () => service.completeDriverOnboarding('driver-1', { email: 'driver@example.com' }, { email: 'driver@example.com', idempotencyKey: 'legacy' });
+  await assert.rejects(finish(), error => error.code === 'FINANCIAL_PROFILE_REQUIRED');
+  repository.profile.financialProfile = { birthDate: '2000-01-01', rfc: 'LOAA000101AB2', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' };
+  await assert.rejects(finish(), error => error.code === 'STRIPE_AGREEMENT_REQUIRED');
+  assert.equal(repository.transactions.length, 0);
 });
 
 test('two concurrent claims produce exactly one authoritative winner', async () => {
@@ -495,7 +510,8 @@ test('private driver profile is identity-bound and idempotent', async () => {
   const service = serviceFor(repository);
   const input = {
     phone: '+521234567890', firstName: 'Ada', lastName: 'Lovelace', city: 'Tepic',
-    curp: 'LOAA000101HDFABC09', vehicleBrand: 'Tesla', vehicleModel: 'Model 3',
+    financialProfile: { birthDate: '2000-01-01', rfc: 'LOAA000101AB2', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' }, stripeTermsVersion: 'connect-mx-2026-09-15', clientIp: '192.0.2.1',
+    curp: 'LOAA000101HDFLBSA4', vehicleBrand: 'Tesla', vehicleModel: 'Model 3',
     vehicleYear: '2024', vehiclePlate: 'ABC1234', vehicleTier: 'Go Deluxe',
     licenseNumberText: 'LIC12345', autoColor: 'Negro', createdAt: '2026-01-01T00:00:00.000Z',
     documents: {
@@ -537,6 +553,23 @@ test('bank linking preserves actual restricted Stripe state and existing driver 
   assert.equal(synced.payoutsEnabled, false);
   assert.equal(synced.status, 'RESTRICTED');
   assert.deepEqual(synced.requirements, ['individual.verification.document']);
+});
+
+test('bank linking stops on rejected identity without attaching a bank or reporting success', async () => {
+  const repository = new MemoryRepository();
+  repository.provider = { ...repository.provider, status: 'APPROVED', email: 'driver@example.test', stripeAccountId: 'acct_existing' };
+  repository.profile = { financialProfile: { birthDate: '1990-01-01' }, stripeAgreementAcceptance: { date: 1700000000, ip: '192.0.2.1' } };
+  let attached = false;
+  let synced = false;
+  repository.syncStripeAccount = async () => { synced = true; };
+  const rejected = Object.assign(new Error('No se aceptó el RFC'), { code: 'STRIPE_VERIFICATION_FAILED' });
+  const service = new DriverService({ repository, tables, stripeConnect: {
+    async updateDriverVerification() { throw rejected; },
+    async attachBankAccount() { attached = true; },
+  }, clock: () => new Date('2026-01-01T00:00:00Z') });
+  await assert.rejects(service.attachBankAccount('driver-1', { clabe: '000000001234567897', idempotencyKey: 'rejected' }), error => error === rejected);
+  assert.equal(attached, false);
+  assert.equal(synced, false);
 });
 
 test('bank linking sends the saved front and back of INE only when Stripe requires identity', async () => {

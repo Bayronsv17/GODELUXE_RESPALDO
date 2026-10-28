@@ -11,6 +11,8 @@ desktop.ini
 .idea/
 .cache/
 .eslintcache
+.verification/
+artifacts/
 *.tmp
 *.temp
 *.bak

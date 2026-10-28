@@ -36,6 +36,29 @@ const config = (indexes = {}) => ({
   indexes,
 });
 
+test('Stripe creation reservation retains one key for concurrent retries and rejects changed request bodies', async () => {
+  let stored;
+  let writes = 0;
+  const fingerprint = 'a'.repeat(64);
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    assert.ok(command instanceof UpdateCommand);
+    assert.match(command.input.ConditionExpression, /#userId = :driverSub/);
+    assert.match(command.input.ConditionExpression, /stripeCreationRequestHash = :fingerprint/);
+    assert.match(command.input.ConditionExpression, /attribute_not_exists\(stripeAccountId\)/);
+    assert.match(command.input.UpdateExpression, /stripeCreationKey = if_not_exists/);
+    const values = command.input.ExpressionAttributeValues;
+    if (stored && stored.stripeCreationRequestHash !== values[':fingerprint']) throw Object.assign(new Error('conflict'), { name: 'ConditionalCheckFailedException' });
+    stored ??= { userId: values[':driverSub'], stripeCreationRequestHash: values[':fingerprint'], stripeCreationKey: values[':key'] };
+    writes++;
+    return { Attributes: stored };
+  } }, sdk);
+  const keys = await Promise.all([1, 2].map(() => repository.reserveStripeCreation('provider-1', 'driver-1', fingerprint, '2026-10-27T00:00:00Z')));
+  assert.equal(keys[0], keys[1]);
+  assert.equal(writes, 2);
+  await assert.rejects(repository.reserveStripeCreation('provider-1', 'driver-1', 'b'.repeat(64), '2026-10-27T00:00:00Z'), error => error.code === 'STRIPE_ACCOUNT_BINDING_FAILED');
+  assert.equal(stored.stripeCreationRequestHash, fingerprint);
+});
+
 test('offers wait for card payment readiness on scans and status indexes', async () => {
   const now = '2026-09-05T06:00:00.000Z';
   for (const indexes of [{}, { orderStatus: 'byStatus' }]) {

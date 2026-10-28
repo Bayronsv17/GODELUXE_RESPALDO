@@ -1,3 +1,5 @@
+import { isValidCurp } from '../../backend/src/validation/mexican-identity';
+
 export const VEHICLE_YEARS = Array.from({ length: 48 }, (_, index) => String(2027 - index));
 
 const rules = {
@@ -33,7 +35,7 @@ export function validateRegistrationField(field: RegistrationFieldName, raw: str
   }
   if (value.length < rule.min) return { key: 'registration.validation.tooShort', values: { min: rule.min } };
   if (value.length > rule.max) return { key: 'registration.validation.tooLong', values: { max: rule.max } };
-  if (field === 'curp' && !/^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/.test(value.toUpperCase())) {
+  if (field === 'curp' && !isValidCurp(value)) {
     return { key: 'registration.validation.curpFormat' };
   }
   if (field === 'vehicleYear' && !VEHICLE_YEARS.includes(value)) return { key: 'registration.validation.yearRange' };

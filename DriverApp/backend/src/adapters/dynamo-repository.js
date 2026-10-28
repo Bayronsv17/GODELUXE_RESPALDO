@@ -1,4 +1,5 @@
 import { AppError, badRequest } from '../errors.js';
+import { randomUUID } from 'node:crypto';
 import { isFinancialOrderEligible } from '../financial/cutover.js';
 import { isPendingOfferFresh, normalizeServiceType, pendingOfferTimestamp, readyPaymentChannel } from '../push/order-offer.js';
 
@@ -156,6 +157,24 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
       });
       if ((response.Items?.length ?? 0) > 1) throw new AppError(409, 'DUPLICATE_PROVIDER_PROFILE', 'Multiple provider profiles share the same Cognito subject');
       return response.Items?.[0] ?? null;
+    },
+    async reserveStripeCreation(providerId, driverSub, fingerprint, now) {
+      if (!/^[a-f0-9]{64}$/.test(fingerprint)) throw badRequest('INVALID_FIELD', 'Invalid Stripe creation fingerprint');
+      try {
+        const response = await send(new UpdateCommand({
+          TableName: config.tables.provider, Key: { id: providerId },
+          UpdateExpression: 'SET stripeCreationRequestHash = if_not_exists(stripeCreationRequestHash, :fingerprint), stripeCreationKey = if_not_exists(stripeCreationKey, :key), #updatedAt = :now',
+          ConditionExpression: '#userId = :driverSub AND (attribute_not_exists(stripeAccountId) OR attribute_type(stripeAccountId, :nullType)) AND (attribute_not_exists(stripeCreationRequestHash) OR stripeCreationRequestHash = :fingerprint)',
+          ExpressionAttributeNames: { '#userId': 'userId', '#updatedAt': 'updatedAt' },
+          ExpressionAttributeValues: { ':driverSub': driverSub, ':fingerprint': fingerprint, ':key': `connect-recovery-v1:${randomUUID()}`, ':now': now, ':nullType': 'NULL' },
+          ReturnValues: 'ALL_NEW',
+        }));
+        const saved = response.Attributes;
+        if (saved?.userId === driverSub && saved.stripeCreationRequestHash === fingerprint && typeof saved.stripeCreationKey === 'string') return saved.stripeCreationKey;
+      } catch (error) {
+        if (error?.name !== 'ConditionalCheckFailedException') throw error;
+      }
+      throw new AppError(409, 'STRIPE_ACCOUNT_BINDING_FAILED', 'GO DELUXE necesita revisar un intento anterior antes de activar los depósitos.');
     },
     async attachStripeAccount(providerId, driverSub, accountId, now) {
       try {

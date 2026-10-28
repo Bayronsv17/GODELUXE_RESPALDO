@@ -227,9 +227,28 @@ describe('WalletScreen', () => {
     });
 
     const dialog = result.renderer.root.findAllByType(AppDialog).find(node => node.props.visible);
-    expect(dialog?.props.title).toBe('Código postal no válido');
-    expect(dialog?.props.message).toBe('El código postal de tu domicilio no fue aceptado. Contacta a soporte.');
+    expect(dialog?.props.title).toBe('Revisa tu domicilio');
+    expect(dialog?.props.message).toContain('código postal con tu estado y ciudad');
     expect(dialog?.props.message).not.toContain('Invalid MX postal code');
+  });
+
+  it('identifies the reported RFC rejection instead of showing an English linking error', async () => {
+    const attachBankAccount = jest.fn().mockRejectedValue(Object.assign(
+      new Error('No se pudieron enviar tus datos de verificación: That ID number does not appear to be valid'),
+      { code: 'STRIPE_VERIFICATION_FAILED', status: 503 },
+    ));
+    const result = renderWallet({
+      stripeAccount: { status: 'NOT_CONNECTED', chargesEnabled: false, payoutsEnabled: false },
+      attachBankAccount,
+    });
+    renderers.push(result.renderer);
+    ReactTestRenderer.act(() => result.renderer.root.findByProps({ testID: 'wallet-clabe-input' }).props.onChangeText('000000001234567897'));
+    await ReactTestRenderer.act(async () => { await result.renderer.root.findByProps({ testID: 'wallet-link-bank' }).props.onPress(); });
+    const dialog = result.renderer.root.findAllByType(AppDialog).find(node => node.props.visible);
+    expect(dialog?.props.title).toBe('Revisa tu RFC');
+    expect(dialog?.props.message).toContain('13 caracteres');
+    expect(dialog?.props.message).toContain('soporte');
+    expect(dialog?.props.message).not.toContain('That ID');
   });
 
   it('shows designed consent and opens native PaymentSheet for backup-card setup', async () => {

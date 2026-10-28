@@ -1,4 +1,5 @@
 import { AppDialog } from '../components/ui/AppDialog';
+import { driverErrorPresentation } from '../utils/driverErrorMessages';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -920,9 +921,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
   const narrow = width < 360;
   const carId = useDriverStore(state => state.carId);
   const car = useDriverStore(state => state.car);
-  const driverAccount = useDriverStore(state => state.driverAccount);
   const resolvedCarId = carId ?? car?.id ?? null;
-  const driverName = driverAccount ? `${driverAccount.firstName} ${driverAccount.lastName}`.trim() : '';
   const [actionLoading, setActionLoading] = useState(false);
   const [backupConsentVisible, setBackupConsentVisible] = useState(false);
   const [backupSetupVisible, setBackupSetupVisible] = useState(false);
@@ -955,7 +954,6 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     loadHistory,
     refreshBalance,
     refreshStripe,
-    startStripeOnboarding,
     confirmBackupMethodSetup,
     startBackupMethodSetupIntent,
     confirmBackupMethodSetupIntent,
@@ -1054,19 +1052,12 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
       setClabe('');
       setEditingClabe(false);
     } catch (error) {
-      const invalidPostalCode = error instanceof Error && (
-        /invalid\s+MX\s+postal\s+code/i.test(error.message)
-        || (error as Error & { details?: { stripeCode?: unknown } }).details?.stripeCode === 'invalid_address_city_state_postal_code'
-      );
+      const presentation = driverErrorPresentation(error);
       setAlertConfig({
         icon: 'error-outline',
         tone: 'error',
-        title: invalidPostalCode
-          ? t('wallet.postalCodeErrorTitle', 'Código postal no válido')
-          : t('wallet.linkErrorTitle', 'Error al vincular cuenta'),
-        message: invalidPostalCode
-          ? t('wallet.postalCodeErrorMessage', 'El código postal de tu domicilio no fue aceptado. Contacta a soporte.')
-          : error instanceof Error ? error.message : t('wallet.paymentServerError', 'No se pudo conectar con el servidor de pagos.'),
+        title: presentation.title,
+        message: presentation.message,
         primaryLabel: t('auth.understood', 'Entendido'),
       });
     } finally {
@@ -1104,7 +1095,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
       icon: 'error-outline',
       tone: 'error',
       title: t('wallet.backupErrorTitle', 'Backup card error'),
-      message: error.message || t('wallet.paymentServerError', 'Could not connect to the payment server.'),
+      message: driverErrorPresentation(error).message,
       primaryLabel: t('auth.understood', 'Got it'),
     });
   }, [t]);
@@ -1132,7 +1123,7 @@ export default function WalletScreen({ onClose, driverToken }: Props) {
     confirmBackupMethodSetup(sessionId).then(() => {
         setAlertConfig({ icon: 'check-circle', tone: 'success', title: t('wallet.backupConfigured', 'Backup card configured'), message: t('wallet.backupSuccess', 'Stripe registered the payment method securely. GO DELUXE did not receive the full card number or security code. No charge was made.'), primaryLabel: t('wallet.done', 'Done') });
     }).catch(error => {
-      setAlertConfig({ icon: 'error-outline', tone: 'error', title: t('wallet.backupErrorTitle', 'Backup card error'), message: error instanceof Error ? error.message : t('wallet.backupConfirmError', 'The backup card could not be confirmed.'), primaryLabel: t('auth.understood', 'Got it') });
+      setAlertConfig({ icon: 'error-outline', tone: 'error', title: t('wallet.backupErrorTitle', 'Backup card error'), message: driverErrorPresentation(error).message, primaryLabel: t('auth.understood', 'Got it') });
     });
     return true;
   }, [confirmBackupMethodSetup, t]);

@@ -9,6 +9,7 @@ import {
   buildClaimPlan, buildDeclinePlan, buildDriverCarProvisionPlan, buildDriverOnboardingPlan, buildDriverProfilePlan, buildPassengerFeedbackPlan, buildRuntimePlan, buildSOSAlertPlan, buildTransitionPlan,
 } from './transaction-plans.js';
 import { isFinancialOrderEligible } from './financial/cutover.js';
+import { parseFinancialProfile, STRIPE_AGREEMENT_VERSION } from './stripe/driver-verification.js';
 
 const ACTIVE = new Set(['ACCEPTED', 'ARRIVED', 'IN_PROGRESS']);
 const BACKUP_TERMS_VERSION = 'driver-backup-v1';
@@ -245,6 +246,13 @@ export class DriverService {
     if (!profile || profile.userId !== driverSub) {
       throw conflict('DRIVER_PROFILE_REQUIRED', 'Private driver profile must be saved before onboarding');
     }
+    parseFinancialProfile(profile.financialProfile, { curp: profile.curp });
+    if (['firstName', 'lastName', 'phone', 'city', 'curp'].some(field => typeof profile[field] !== 'string' || !profile[field].trim())) {
+      throw conflict('DRIVER_PROFILE_REQUIRED', 'Completa tus datos personales antes de enviar el registro.');
+    }
+    if (profile.stripeAgreementAcceptance?.version !== STRIPE_AGREEMENT_VERSION || !profile.stripeAgreementAcceptance?.ip || !profile.stripeAgreementAcceptance?.date) {
+      throw conflict('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los depósitos.');
+    }
     const tokenEmail = identity?.email;
     if (tokenEmail && tokenEmail !== input.email) {
       throw forbidden('EMAIL_IDENTITY_MISMATCH', 'Onboarding email does not match the authenticated identity');
@@ -468,10 +476,11 @@ export class DriverService {
   }
 
   async upsertDriverProfile(driverSub, input) {
-    if (input.financialProfile) {
-      if (!input.clientIp) throw badRequest('CLIENT_IP_REQUIRED', 'No se pudo registrar la aceptación. Intenta nuevamente.');
-      input = { ...input, stripeAgreementAcceptance: { version: input.stripeTermsVersion, date: Math.floor(this.clock().getTime() / 1000), ip: input.clientIp } };
-    }
+    const financialProfile = parseFinancialProfile(input.financialProfile, { curp: input.curp });
+    if (input.stripeTermsVersion !== STRIPE_AGREEMENT_VERSION) throw badRequest('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los depósitos.');
+    input = { ...input, financialProfile };
+    if (!input.clientIp) throw badRequest('CLIENT_IP_REQUIRED', 'No se pudo registrar la aceptación. Intenta nuevamente.');
+    input = { ...input, stripeAgreementAcceptance: { version: input.stripeTermsVersion, date: Math.floor(this.clock().getTime() / 1000), ip: input.clientIp } };
     const vehicleTier = normalizeServiceType(input.vehicleTier);
     if (!vehicleTier) throw badRequest('INVALID_VEHICLE_TIER', 'Driver profile has an unsupported vehicle tier');
     const expectedPathSegment = `/providers/${driverSub}/`;
@@ -575,6 +584,7 @@ export class DriverService {
         // One Connect account per stable Cognito subject. A retried request
         // must resolve to the same Stripe account, not create an orphan.
         idempotencyKey: `connect-custom-v1:${driverSub}`,
+        reserveCreation: fingerprint => this.repository.reserveStripeCreation(provider.id, driverSub, fingerprint, this.clock().toISOString()),
       });
       const attached = await this.repository.attachStripeAccount(
         provider.id,
@@ -616,6 +626,7 @@ export class DriverService {
         displayName,
         profile,
         idempotencyKey: `connect-custom-v1:${driverSub}`,
+        reserveCreation: fingerprint => this.repository.reserveStripeCreation(provider.id, driverSub, fingerprint, this.clock().toISOString()),
       });
       const attached = await this.repository.attachStripeAccount(
         provider.id,
@@ -649,7 +660,7 @@ export class DriverService {
     if (provider.status !== 'APPROVED') throw conflict('DRIVER_NOT_APPROVED', 'Tu expediente aún está en revisión.');
     let accountId = provider.stripeAccountId;
     if (!accountId) {
-      const created = await this.stripeConnect.createAccount({ driverSub, email: provider.email, profile, idempotencyKey: `connect-custom-v1:${driverSub}` });
+      const created = await this.stripeConnect.createAccount({ driverSub, email: provider.email, profile, idempotencyKey: `connect-custom-v1:${driverSub}`, reserveCreation: fingerprint => this.repository.reserveStripeCreation(provider.id, driverSub, fingerprint, this.clock().toISOString()) });
       const attached = await this.repository.attachStripeAccount(provider.id, driverSub, created.accountId, this.clock().toISOString());
       accountId = attached?.stripeAccountId ?? (await this.repository.getProvider(driverSub))?.stripeAccountId;
       if (!accountId) throw conflict('STRIPE_ACCOUNT_ATTACH_CONFLICT', 'No se pudo asociar la cuenta al conductor.');

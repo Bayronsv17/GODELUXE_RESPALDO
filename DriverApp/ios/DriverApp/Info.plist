@@ -45,6 +45,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Usamos la cámara para tomar tu foto de perfil y las fotos de tus documentos de registro.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Usamos tus fotos para que elijas tu foto de perfil y las imágenes de tus documentos de registro.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Usamos tu ubicación para mostrar viajes cercanos y navegar hacia los clientes.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

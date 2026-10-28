@@ -1,6 +1,9 @@
-import { forbidden, unavailable } from '../errors.js';
+import { badRequest, forbidden, unavailable } from '../errors.js';
+import { createHash } from 'node:crypto';
+import { stripeErrorPresentation } from '../stripe/public-errors.js';
 import { identityStatus } from '../stripe/identity-document.js';
-import { driverAccountForm } from '../stripe/driver-verification.js';
+import { recoverDriverAccount } from '../stripe/account-recovery.js';
+import { driverAccountForm, driverAccountCreateBody } from '../stripe/driver-verification.js';
 
 let secretsSdkPromise;
 const loadSecretsSdk = () => secretsSdkPromise ??= import('@aws-sdk/client-secrets-manager');
@@ -66,16 +69,18 @@ export function createStripeConnectAdapter(config, injected = {}) {
         },
       });
     } catch {
-      throw unavailable(failureCode, failureMessage);
+      throw unavailable(failureCode, stripeErrorPresentation({ status: 503 }).message);
     }
     const payload = await response.json().catch(() => null);
     if (!response.ok || !payload || typeof payload !== 'object') {
       const stripeError = payload?.error;
-      const stripeMsg = stripeError?.message || payload?.message || (typeof payload === 'string' ? payload : (payload ? JSON.stringify(payload) : ''));
-      console.error(`[Stripe Error] ${response?.status} on ${options?.method || 'GET'} ${url}:`, JSON.stringify(payload));
-      const message = stripeMsg ? `${failureMessage}: ${stripeMsg}` : failureMessage;
-      throw unavailable(failureCode, message, {
+      const presentation = stripeErrorPresentation({ ...stripeError, status: response.status });
+      console.error('[Stripe Error]', JSON.stringify({ operation: failureCode, status: response.status, code: stripeError?.code, param: stripeError?.param, requestId: response.headers?.get?.('request-id') || stripeError?.request_id }));
+      const fail = presentation.field && response.status === 400 ? badRequest : unavailable;
+      throw fail(failureCode, presentation.message, {
         stripeCode: stripeError?.code ?? null,
+        stripeParam: stripeError?.param ?? null,
+        field: presentation.field ?? null,
       });
     }
     return payload;
@@ -267,25 +272,28 @@ export function createStripeConnectAdapter(config, injected = {}) {
         expYear: Number.isInteger(paymentMethod.card.exp_year) ? paymentMethod.card.exp_year : null,
       };
     },
-    async createAccount({ driverSub, email, profile, idempotencyKey }) {
-      // Validate the stored registration before creating anything. Identity and
-      // agreement fields are synchronized by updateDriverVerification after the
-      // account ID is durably attached, using Stripe's v1 interoperability.
-      driverAccountForm({ driverSub, email, profile, businessUrl: config.stripe.driverBusinessUrl });
-      const body = {
-        contact_email: email,
-        contact_phone: profile.phone,
-        display_name: `${profile.firstName} ${profile.lastName}`.trim(),
-        dashboard: 'none',
-        identity: { country: 'mx', entity_type: 'individual' },
-        defaults: { currency: 'mxn', responsibilities: { fees_collector: 'application', losses_collector: 'application' } },
-        configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } } },
-        metadata: { driver_sub: driverSub, onboarding_flow: 'godeluxe_custom_v2' },
-        include: ['defaults', 'identity', 'configuration.recipient', 'requirements'],
-      };
-      const payload = await stripeRequest('https://api.stripe.com/v2/core/accounts', {
-        method: 'POST', headers: { 'content-type': 'application/json', 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION, 'idempotency-key': idempotencyKey }, body: JSON.stringify(body),
-      }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'No se pudo crear tu cuenta para depósitos');
+    async createAccount({ driverSub, email, profile, idempotencyKey, reserveCreation }) {
+      // Send the validated identity and recorded consent in the creation request.
+      // A rejected RFC must not leave a newly created account with an empty identity.
+      const body = driverAccountCreateBody({ driverSub, email, profile, businessUrl: config.stripe.driverBusinessUrl });
+      let payload;
+      try {
+        payload = await stripeRequest('https://api.stripe.com/v2/core/accounts', {
+          method: 'POST', headers: { 'content-type': 'application/json', 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION, 'idempotency-key': idempotencyKey }, body: JSON.stringify(body),
+        }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'No se pudo crear tu cuenta para depósitos');
+      } catch (error) {
+        if (error?.details?.stripeCode !== 'idempotency_error') throw error;
+        payload = await recoverDriverAccount({ stripeRequest, driverSub, expectedLivemode: config.stripe.expectedLivemode, apiVersion: STRIPE_ACCOUNTS_V2_VERSION, allowMissing: true });
+        if (!payload) {
+          if (typeof reserveCreation !== 'function') throw forbidden('STRIPE_ACCOUNT_BINDING_FAILED', 'GO DELUXE necesita revisar la activación de tus depósitos.');
+          const fingerprint = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+          const key = await reserveCreation(fingerprint);
+          if (typeof key !== 'string' || !/^connect-recovery-v1:[a-f0-9-]{36}$/.test(key)) throw forbidden('STRIPE_ACCOUNT_BINDING_FAILED', 'No se pudo confirmar la operación para activar tus depósitos.');
+          payload = await stripeRequest('https://api.stripe.com/v2/core/accounts', {
+            method: 'POST', headers: { 'content-type': 'application/json', 'stripe-version': STRIPE_ACCOUNTS_V2_VERSION, 'idempotency-key': key }, body: JSON.stringify(body),
+          }, 'STRIPE_ACCOUNT_CREATION_FAILED', 'No se pudo crear tu cuenta para depósitos');
+        }
+      }
       if (payload.object !== 'v2.core.account' || payload.livemode !== config.stripe.expectedLivemode || payload.dashboard !== 'none' || payload.defaults?.responsibilities?.requirements_collector !== 'application' || payload.metadata?.driver_sub !== driverSub || !payload.id?.startsWith('acct_') || !payload.applied_configurations?.includes('recipient')) {
         throw unavailable('STRIPE_ACCOUNT_CREATION_FAILED', 'Stripe no confirmó la configuración de la cuenta.');
       }

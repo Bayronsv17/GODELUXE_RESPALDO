@@ -1,0 +1,8 @@
+Postal data © GeoNames
+https://www.geonames.org/
+Source: https://download.geonames.org/export/zip/MX.zip
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+The Mexico postal data has been grouped by postal code, state,
+municipality/city and settlement for use in the application.

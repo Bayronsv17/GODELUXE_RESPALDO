@@ -1,4 +1,5 @@
 import { City } from 'country-state-city';
+export { isValidCurp } from '../../backend/src/validation/mexican-identity';
 
 export const normalizeText = (value: string) => value.trim().toLowerCase();
 
@@ -30,7 +31,6 @@ export const normalizePhone = (value: string) => {
 };
 
 export const normalizeCurp = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 18);
-export const isValidCurp = (value: string) => CURP_REGEX.test(value);
 
 export const getDocumentDisplayName = (uri: string) => {
     if (!uri) return '';

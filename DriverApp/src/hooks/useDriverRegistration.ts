@@ -1,9 +1,10 @@
 import { AppAlert as Alert } from '../store/useAppDialogStore';
-import { emptyFinancialProfile, isFinancialProfileComplete } from '../types/financialProfile';
-import { useEffect, useState } from 'react';
+import { driverErrorPresentation } from '../utils/driverErrorMessages';
+import { emptyFinancialProfile, isFinancialProfileComplete, readFinancialProfile } from '../types/financialProfile';
+import { useEffect, useRef, useState } from 'react';
 import { validateRegistrationField, RegistrationFieldName } from '../utils/registrationValidation';
 import { Keyboard, Linking } from 'react-native';
-import { launchImageLibrary } from 'react-native-image-picker';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { useTranslation } from 'react-i18next';
 import { closeSession } from '../services/authService';
 import { releaseDriverSession } from '../services/driverSessionService';
@@ -19,6 +20,7 @@ import { getSecureData, purgeLegacyInsecureData, removeSecureData, saveSecureDat
 const CURP_LOOKUP_URL = 'https://www.gob.mx/curp/';
 const REGISTRATION_DRAFT_KEY = '@registration_draft';
 export type DocumentField = 'ine' | 'ineBack' | 'license' | 'profile' | 'circulation';
+export type DocumentImageSource = 'camera' | 'gallery';
 
 const getVerifiedMexicanPhone = (...candidates: Array<string | undefined>) => {
   for (const candidate of candidates) {
@@ -41,6 +43,8 @@ export const useDriverRegistration = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitProgressLabel, setSubmitProgressLabel] = useState('');
   const [isExiting, setIsExiting] = useState(false);
+  const [isSelectingDocument, setIsSelectingDocument] = useState(false);
+  const imagePickerActive = useRef(false);
   const [footerHeight, setFooterHeight] = useState(0);
   const [cellphone, setCellphone] = useState(verifiedCellphone);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -79,7 +83,7 @@ export const useDriverRegistration = () => {
   const personalFields: RegistrationFieldName[] = ['lastName', 'firstName', 'city', 'curp'];
   const vehicleFields: RegistrationFieldName[] = ['vehicleYear', 'vehicleBrand', 'vehicleModel', 'vehiclePlate', 'licenseNumberText', 'autoColor'];
   const isStep1Valid = !fieldErrors.cellphone && acceptedTerms;
-  const isStep2Valid = personalFields.every(field => !fieldErrors[field]) && isFinancialProfileComplete(financialProfile) && acceptedStripeTerms;
+  const isStep2Valid = personalFields.every(field => !fieldErrors[field]) && isFinancialProfileComplete(financialProfile, curp, city) && acceptedStripeTerms;
   const isStep3Valid = vehicleFields.every(field => !fieldErrors[field]);
   const isStep4Valid = Boolean(selectedTier);
   const isStep5Valid = uploadedDocsCount === 5;
@@ -109,7 +113,7 @@ export const useDriverRegistration = () => {
           setFirstName(driverAccount.firstName || '');
           setCity(driverAccount.city || '');
           setCurp(driverAccount.curp || '');
-          setFinancialProfile(driverAccount.financialProfile || emptyFinancialProfile());
+          setFinancialProfile(readFinancialProfile(driverAccount.financialProfile));
           setVehicleBrand(driverAccount.vehicleBrand || '');
           setVehicleModel(driverAccount.vehicleModel || '');
           setVehicleYear(driverAccount.vehicleYear || '');
@@ -131,7 +135,7 @@ export const useDriverRegistration = () => {
           setFirstName(localData.firstName || '');
           setCity(localData.city || '');
           setCurp(localData.curp || '');
-          setFinancialProfile(localData.financialProfile || emptyFinancialProfile());
+          setFinancialProfile(readFinancialProfile(localData.financialProfile));
           setVehicleBrand(localData.vehicleBrand || '');
           setVehicleModel(localData.vehicleModel || '');
           setVehicleYear(localData.vehicleYear || '');
@@ -205,10 +209,31 @@ export const useDriverRegistration = () => {
     }
   };
 
-  const selectDocumentImage = async (field: DocumentField) => {
+  const selectDocumentImage = async (field: DocumentField, source: DocumentImageSource) => {
+    if (imagePickerActive.current || isSubmitting || isExiting) return;
+    imagePickerActive.current = true;
+    setIsSelectingDocument(true);
+    Keyboard.dismiss();
     try {
-      const result = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
+      const result = source === 'camera'
+        ? await launchCamera({ mediaType: 'photo', cameraType: field === 'profile' ? 'front' : 'back', quality: 0.9, saveToPhotos: false })
+        : await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
       if (result.didCancel) return;
+      if (result.errorCode === 'permission') {
+        Alert.alert('Permiso necesario', source === 'camera'
+          ? 'Permite el acceso a la cámara en los ajustes de tu teléfono para tomar la foto.'
+          : 'Permite el acceso a tus fotos en los ajustes de tu teléfono para elegir una imagen.', [
+          { text: 'Cancelar', style: 'cancel' },
+          { text: 'Abrir ajustes', onPress: () => { Linking.openSettings().catch(() => {
+            Alert.alert('Abre los ajustes del teléfono', 'Busca GO DELUXE en los ajustes de tu teléfono y revisa sus permisos.');
+          }); } },
+        ]);
+        return;
+      }
+      if (result.errorCode === 'camera_unavailable') {
+        Alert.alert('Cámara no disponible', 'No pudimos abrir la cámara de este teléfono. Puedes usar la opción Galería para elegir una foto.');
+        return;
+      }
       const uri = result.assets?.[0]?.uri;
       if (result.errorCode || !uri) throw new Error(result.errorMessage || 'No se pudo obtener la foto. Inténtalo de nuevo.');
       if (field === 'ine') setInePhotoUri(uri);
@@ -216,13 +241,18 @@ export const useDriverRegistration = () => {
       else if (field === 'license') setLicensePhotoUri(uri);
       else if (field === 'profile') setProfilePhotoUri(uri);
       else setCirculationCardPhotoUri(uri);
-    } catch (error) {
-      Alert.alert('No se pudo agregar la foto', error instanceof Error ? error.message : 'Inténtalo de nuevo.');
+    } catch {
+      Alert.alert('No se pudo agregar la foto', source === 'camera'
+        ? 'No pudimos tomar la foto. Inténtalo de nuevo o elige una imagen de la galería.'
+        : 'No pudimos abrir la imagen. Inténtalo de nuevo y elige otra foto de la galería.');
+    } finally {
+      imagePickerActive.current = false;
+      setIsSelectingDocument(false);
     }
   };
 
   const submitRegistration = async () => {
-    if (!authUser || !isStep5Valid || isSubmitting) return;
+    if (!authUser || !isStep5Valid || isSubmitting || imagePickerActive.current) return;
     if (fieldErrors.cellphone) { setStep(1); return; }
     if (!isStep2Valid) { setStep(2); return; }
     if (!isStep3Valid) { setStep(3); return; }
@@ -288,8 +318,8 @@ export const useDriverRegistration = () => {
       setDriverAccount(finalPayload);
       await saveSecureData(`@godeluxe_driver_account:${authUser.userId}`, JSON.stringify(finalPayload));
     } catch (error: any) {
-      const message = error.errors?.[0]?.message || error.message || t('registration.connectionError', 'Connection error');
-      Alert.alert(t('registration.registrationErrorTitle', 'Registration error'), message);
+      const presentation = driverErrorPresentation(error, 'registration');
+      Alert.alert(presentation.title, presentation.message);
     } finally {
       setIsSubmitting(false);
       setSubmitProgressLabel('');
@@ -303,7 +333,7 @@ export const useDriverRegistration = () => {
     vehicleModel, setVehicleModel, vehicleYear, setVehicleYear, vehiclePlate, setVehiclePlate,
     licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, selectedTier, setSelectedTier, fieldsToCorrect, fieldErrors,
     canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen, inePhotoUri, ineBackPhotoUri, licensePhotoUri,
-    profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isStep1Valid, isStep2Valid,
+    profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isSelectingDocument, isStep1Valid, isStep2Valid,
     isStep3Valid, isStep4Valid, isStep5Valid, handleNext, handleBack, openCurpLookup, handleExit,
     selectDocumentImage, submitRegistration,
   };

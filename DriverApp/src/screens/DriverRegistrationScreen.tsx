@@ -15,12 +15,13 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import { useTranslation } from 'react-i18next';
 import { RegistrationField } from '../components/RegistrationField';
 import { FinancialProfileFields } from '../components/FinancialProfileFields';
+import {DocumentImagePickerSheet, isLocalDocumentImage} from '../components/DocumentImagePickerSheet';
 import { VEHICLE_YEARS } from '../utils/registrationValidation';
 import EdgeToEdgeScreen from '../components/EdgeToEdgeScreen';
 import type { VehicleTier } from '../types';
 import { CANONICAL_DRIVER_SERVICES, SERVICE_TIER_CONFIG } from '../constants/driverConstants';
 import { useDriverRegistration } from '../hooks/useDriverRegistration';
-import type { DocumentField } from '../hooks/useDriverRegistration';
+import type { DocumentField, DocumentImageSource } from '../hooks/useDriverRegistration';
 
 const SERVICE_DESCRIPTION_KEYS: Record<VehicleTier, string> = {
   'Go Taxi': 'registration.serviceDescriptions.goTaxi',
@@ -165,22 +166,31 @@ type DocumentPhotoRowProps = {
   title: string;
   hint: string;
   loadedText: string;
-  isLoaded: boolean;
+  uri: string;
   icon?: string;
-  onSelect: (field: DocumentField) => Promise<void>;
+  disabled?: boolean;
+  onSelect: (field: DocumentField, source: DocumentImageSource) => Promise<void>;
 };
 
-function DocumentPhotoRow({ field, rowTestID, title, hint, loadedText, isLoaded, icon = 'document-text', onSelect }: DocumentPhotoRowProps) {
-  return (
-    <TouchableOpacity style={styles.docItemRow} onPress={() => { void onSelect(field); }}
-      accessibilityLabel={`${title}. Elegir de galería`} testID={rowTestID}>
-      <View style={styles.docItemIconBox}><Icon name={icon} size={20} color="#8E8E93" /></View>
+function DocumentPhotoRow({ field, rowTestID, title, hint, loadedText, uri, disabled, icon = 'document-text-outline', onSelect }: DocumentPhotoRowProps) {
+  const [open, setOpen] = React.useState(false);
+  const isLoaded = Boolean(uri);
+  return <>
+    <TouchableOpacity style={[styles.docItemRow, styles.docPhotoCard, disabled && styles.docPhotoActionDisabled]} testID={rowTestID}
+      accessibilityRole="button" accessibilityLabel={title + '. ' + (isLoaded ? 'Cambiar foto' : 'Agregar foto')}
+      disabled={disabled} activeOpacity={0.7} onPress={() => setOpen(true)}>
+      <View style={[styles.docItemIconBox, styles.docThumbnail]}>
+        {isLocalDocumentImage(uri) ? <Image source={{uri}} style={styles.docThumbnailImage} resizeMode="cover" /> : <Icon name={icon} size={26} color="#72727d" />}
+        {isLoaded && <View style={styles.docPhotoCheck}><Icon name="checkmark" size={11} color="#fff" /></View>}
+      </View>
       <View style={styles.docItemInfo}>
         <Text style={styles.docItemTitle} numberOfLines={2}>{title}</Text>
         <Text style={isLoaded ? styles.docItemSuccess : styles.docItemNeutral}>{isLoaded ? loadedText : hint}</Text>
       </View>
+      <Icon name={isLoaded ? 'chevron-forward' : 'add-circle-outline'} size={24} color="#8a8a93" />
     </TouchableOpacity>
-  );
+    <DocumentImagePickerSheet visible={open} title={title} uri={uri} idPrefix={rowTestID} onClose={() => setOpen(false)} onSelect={source => onSelect(field, source)} />
+  </>;
 }
 
 
@@ -191,9 +201,9 @@ export default function DriverRegistrationScreen() {
     footerHeight, setFooterHeight, cellphone, setCellphone, acceptedTerms, setAcceptedTerms,
     lastName, setLastName, firstName, setFirstName, city, setCity, curp, setCurp, financialProfile, setFinancialProfile, acceptedStripeTerms, setAcceptedStripeTerms,
     vehicleBrand, setVehicleBrand, vehicleModel, setVehicleModel, vehicleYear, setVehicleYear,
-    vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, fieldsToCorrect, fieldErrors,
+    vehiclePlate, setVehiclePlate, licenseNumberText, setLicenseNumberText, autoColor, setAutoColor, fieldErrors,
     setSelectedTier, canonicalSelectedTier, isYearPickerOpen, setIsYearPickerOpen,
-    inePhotoUri, ineBackPhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount,
+    inePhotoUri, ineBackPhotoUri, licensePhotoUri, profilePhotoUri, circulationCardPhotoUri, uploadedDocsCount, isSelectingDocument,
     isStep1Valid, isStep2Valid, isStep3Valid, isStep4Valid, isStep5Valid,
     handleNext, handleBack, openCurpLookup, handleExit, selectDocumentImage, submitRegistration,
   } = useDriverRegistration();
@@ -219,7 +229,7 @@ export default function DriverRegistrationScreen() {
   return (
     <EdgeToEdgeScreen style={styles.root} keyboardAvoiding={false} testID="registration-safe-screen">
       <TopHeader />
-      
+
       {/* ── Barra de Progreso VIP ────────────────── */}
       <View style={styles.progressContainer}>
         <View style={styles.progressTrack}>
@@ -234,7 +244,7 @@ export default function DriverRegistrationScreen() {
           contentContainerStyle={[styles.scrollContent, { paddingBottom: footerHeight + 24 }]}
           keyboardShouldPersistTaps="handled"
         >
-          
+
           {driverAccount?.status === 'REJECTED' && (
             <View style={styles.rejectionBanner}>
               <Icon name="alert-circle" size={24} color="#FF3B30" />
@@ -270,7 +280,7 @@ export default function DriverRegistrationScreen() {
                   <PhoneNumberInput value={cellphone} onChangeText={setCellphone} />
                 </View>
               )}
-              
+
               <TouchableOpacity style={styles.termsRow} onPress={() => setAcceptedTerms(!acceptedTerms)}>
                 <View style={[styles.checkbox, acceptedTerms && styles.checkboxActive]}>
                   {acceptedTerms && <Icon name="checkmark" size={14} color="#FFF" />}
@@ -291,7 +301,7 @@ export default function DriverRegistrationScreen() {
                   <Text style={styles.linkText}>{t('registration.curpHelper')}</Text>
                 </TouchableOpacity>
               </RegistrationField>
-              <FinancialProfileFields value={financialProfile} onChange={setFinancialProfile} city={city} onCityChange={setCity} />
+              <FinancialProfileFields value={financialProfile} onChange={setFinancialProfile} curp={curp} city={city} onCityChange={setCity} />
               <TouchableOpacity testID="registration-stripe-consent" accessibilityRole="checkbox" accessibilityState={{ checked: acceptedStripeTerms }} style={styles.termsRow} onPress={() => setAcceptedStripeTerms(!acceptedStripeTerms)}>
                 <View style={[styles.checkbox, acceptedStripeTerms && styles.checkboxActive]}>{acceptedStripeTerms && <Icon name="checkmark" size={14} color="#FFF" />}</View>
                 <Text style={styles.termsText}>Autorizo enviar mis datos a Stripe para verificar mi identidad y recibir depósitos. Acepto el acuerdo de cuenta conectada.</Text>
@@ -338,7 +348,7 @@ export default function DriverRegistrationScreen() {
                     <TouchableOpacity
                       key={key}
                       style={[
-                        styles.tierCard, 
+                        styles.tierCard,
                         isActive && styles.tierCardActive,
                         isActive && { borderColor: item.color }
                       ]}
@@ -346,7 +356,7 @@ export default function DriverRegistrationScreen() {
                       activeOpacity={0.8}
                     >
                       <Image source={item.image} style={styles.tierCarImage} resizeMode="contain" />
-                      
+
                       <View style={styles.tierInfo}>
                         <View style={styles.tierHeaderRow}>
                           <Text style={[styles.tierLabel, isActive && { color: item.color }]}>{item.label}</Text>
@@ -379,24 +389,24 @@ export default function DriverRegistrationScreen() {
                  </Text>
               </View>
 
-               <Text style={styles.docGuidance}>Sube dos fotos separadas de la INE, con la credencial completa y sin reflejos.</Text>
+               <Text style={styles.docGuidance}>{t('registration.documentPhotoGuidance', 'Puedes tomar fotos ahora o elegirlas de la galería. La INE debe verse completa, sin reflejos y con una foto por cada lado.')}</Text>
 
               <DocumentPhotoRow field="ine" rowTestID="registration-ine-front" title="INE · Frente (1 de 2)"
-                hint="Elegir de galería" loadedText="Frente cargado · Toca para cambiarlo"
-                isLoaded={Boolean(inePhotoUri)} onSelect={selectDocumentImage} />
+                hint={t('registration.choosePhotoSource', 'Toca para agregar una foto')} loadedText="Frente listo · Toca para cambiar"
+                uri={inePhotoUri} disabled={isSelectingDocument || isSubmitting} onSelect={selectDocumentImage} />
               <DocumentPhotoRow field="ineBack" rowTestID="registration-ine-back" title="INE · Reverso (2 de 2)"
-                hint="Elegir de galería" loadedText="Reverso cargado · Toca para cambiarlo"
-                isLoaded={Boolean(ineBackPhotoUri)} icon="card-outline" onSelect={selectDocumentImage} />
+                hint={t('registration.choosePhotoSource', 'Toca para agregar una foto')} loadedText="Reverso listo · Toca para cambiar"
+                uri={ineBackPhotoUri} disabled={isSelectingDocument || isSubmitting} icon="card-outline" onSelect={selectDocumentImage} />
               <DocumentPhotoRow field="license" rowTestID="registration-license-photo" title={t('registration.license', 'Driver license')}
-                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
-                isLoaded={Boolean(licensePhotoUri)} onSelect={selectDocumentImage} />
+                hint={t('registration.choosePhotoSource', 'Toca para agregar una foto')} loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                uri={licensePhotoUri} disabled={isSelectingDocument || isSubmitting} onSelect={selectDocumentImage} />
               <DocumentPhotoRow field="profile" rowTestID="registration-profile-photo" title={t('registration.profilePhotoTitle', 'Profile photo')}
-                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
-                isLoaded={Boolean(profilePhotoUri)} onSelect={selectDocumentImage} />
+                hint={t('registration.choosePhotoSource', 'Toca para agregar una foto')} loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                uri={profilePhotoUri} disabled={isSelectingDocument || isSubmitting} icon="person-outline" onSelect={selectDocumentImage} />
               <DocumentPhotoRow field="circulation" rowTestID="registration-circulation-photo" title={t('registration.circulationCard', 'Valid vehicle registration card')}
-                hint="Elegir de galería" loadedText={t('registration.documentUploaded', 'Document uploaded')}
-                isLoaded={Boolean(circulationCardPhotoUri)} onSelect={selectDocumentImage} />
-              
+                hint={t('registration.choosePhotoSource', 'Toca para agregar una foto')} loadedText={t('registration.documentUploaded', 'Document uploaded')}
+                uri={circulationCardPhotoUri} disabled={isSelectingDocument || isSubmitting} onSelect={selectDocumentImage} />
+
               <Text style={styles.disclaimerText}>
                 {t('registration.documentsDisclaimer', 'Note\nThe documents you upload will be saved. Your data will be handled according to the Privacy Notice terms.')}
               </Text>
@@ -416,7 +426,7 @@ export default function DriverRegistrationScreen() {
             <Text style={[styles.mainBtnText, !isStep1Valid && styles.disabledBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82}>{t('registration.nextStep', 'Next step')}</Text>
           </TouchableOpacity>
         )}
-        
+
 
         {step === 2 && (
           <TouchableOpacity style={[styles.mainBtn, !isStep2Valid && styles.disabledBtn]} disabled={!isStep2Valid} onPress={handleNext}>
@@ -437,13 +447,13 @@ export default function DriverRegistrationScreen() {
         )}
 
         {step === 5 && (
-          <TouchableOpacity 
-            style={[styles.mainBtn, (!isStep5Valid || isSubmitting) && styles.disabledBtn]} 
-            disabled={!isStep5Valid || isSubmitting} 
+          <TouchableOpacity
+            style={[styles.mainBtn, (!isStep5Valid || isSubmitting || isSelectingDocument) && styles.disabledBtn]}
+            disabled={!isStep5Valid || isSubmitting || isSelectingDocument}
             onPress={submitRegistration}
           >
             <Text
-              style={[styles.mainBtnText, (!isStep5Valid || isSubmitting) && styles.disabledBtnText]}
+              style={[styles.mainBtnText, (!isStep5Valid || isSubmitting || isSelectingDocument) && styles.disabledBtnText]}
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.82}
@@ -494,7 +504,7 @@ const styles = StyleSheet.create({
   stepBlock: {
     paddingHorizontal: 24,
   },
-  
+
   rejectionBanner: {
     flexDirection: 'row',
     backgroundColor: '#FFF5F5',
@@ -754,14 +764,14 @@ const styles = StyleSheet.create({
     color: '#636366',
     lineHeight: 18,
   },
-  radio: { 
-    width: 22, 
-    height: 22, 
-    borderRadius: 11, 
-    borderWidth: 2, 
-    borderColor: '#C7C7CC', 
-    alignItems: 'center', 
-    justifyContent: 'center' 
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: '#C7C7CC',
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   radioActive: { borderColor: '#1C1C1E' },
   radioInner: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#1C1C1E' },
@@ -769,7 +779,7 @@ const styles = StyleSheet.create({
   docHeaderTitleRow: { flexDirection: 'row', alignItems: 'center', width: '100%', marginBottom: 12 },
   docMainTitle: { fontSize: 20, fontWeight: '700', color: '#1C1C1E', flex: 1, minWidth: 0 },
   docCounterText: { fontSize: 16, fontWeight: '600', color: '#6b7280', flexShrink: 0 },
-  
+
   docItemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
   docItemIconBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#F3F4F6', alignItems: 'center', justifyContent: 'center', marginRight: 16 },
   docItemInfo: { flex: 1, minWidth: 0 },
@@ -777,8 +787,13 @@ const styles = StyleSheet.create({
   docGuidance: { color: '#6B7280', fontSize: 14, lineHeight: 20, marginBottom: 6 },
   docItemNeutral: { color: '#6B7280', fontSize: 14 },
   docItemSuccess: { color: '#34C759', fontSize: 14 },
+  docPhotoCard: { borderWidth: 1, borderColor: '#ebebef', backgroundColor: '#fcfcfd', borderRadius: 18, padding: 14, marginBottom: 10, gap: 14 },
+  docThumbnail: { width: 58, height: 58, borderRadius: 14, marginRight: 0 },
+  docThumbnailImage: { width: '100%', height: '100%', borderRadius: 14 },
+  docPhotoCheck: { position: 'absolute', right: -3, bottom: -3, width: 19, height: 19, borderRadius: 10, backgroundColor: '#309548', borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  docPhotoActionDisabled: { opacity: 0.45 },
   inlineColorInput: { padding: 0, margin: 0, fontSize: 14, color: '#1C1C1E', marginTop: 2 },
-  
+
   disclaimerText: { color: '#8E8E93', fontSize: 13, marginTop: 24, lineHeight: 18 },
 
   bottomFixedWrap: {

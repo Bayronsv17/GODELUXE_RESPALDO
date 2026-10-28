@@ -1,5 +1,6 @@
 *.apk
 .main-security/
+/Pasajero/
 
 # Grabaciones locales y archivos multimedia
 GRABACION DETALLES FINALES/

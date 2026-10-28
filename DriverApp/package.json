@@ -5,9 +5,11 @@
   "scripts": {
     "preandroid": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
     "preandroid:debug": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
+    "preandroid:emulator": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
     "preandroid:release": "node scripts/patch-whatwg-fetch.mjs && node scripts/patch-geolocation.mjs",
     "android": "react-native run-android",
     "android:debug": "react-native run-android",
+    "android:emulator": "node scripts/start-android-emulator.mjs",
     "android:release": "react-native run-android --mode release",
     "test:backend": "npm --prefix backend test",
     "check:backend": "npm --prefix backend run check",

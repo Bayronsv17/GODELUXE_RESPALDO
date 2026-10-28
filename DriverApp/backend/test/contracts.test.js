@@ -130,7 +130,8 @@ test('offer discovery requires the owned car identifier', () => {
 test('private driver profile rejects public or foreign regulatory documents', () => {
   const profile = {
     phone: '+521234567890', firstName: 'Ada', lastName: 'Lovelace', city: 'Tepic',
-    curp: 'LOAA000101HDFABC09', vehicleBrand: 'Tesla', vehicleModel: 'Model 3',
+    financialProfile: { birthDate: '2000-01-01', rfc: 'LOAA000101AB2', addressLine1: 'Calle 1', addressLine2: '', state: 'Nayarit', postalCode: '63000' }, stripeTermsVersion: 'connect-mx-2026-09-15',
+    curp: 'LOAA000101HDFLBSA4', vehicleBrand: 'Tesla', vehicleModel: 'Model 3',
     vehicleYear: '2024', vehiclePlate: 'ABC1234', vehicleTier: 'Go Deluxe',
     licenseNumberText: 'LIC12345', autoColor: 'Negro', createdAt: '2026-01-01T00:00:00.000Z',
     documents: {

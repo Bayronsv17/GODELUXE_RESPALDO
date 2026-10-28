@@ -176,7 +176,8 @@ describe('useWalletData progressive loading', () => {
         'Tu información fue enviada, pero no pudimos cargar el estado más reciente de Stripe.',
       );
     });
-    expect(latest.stripeError).toBe('Stripe unavailable');
+    expect(latest.stripeError).toContain('Vuelve a intentarlo');
+    expect(latest.stripeError).not.toContain('Stripe unavailable');
   });
 
   it('notifies only when a previously loaded payout reaches a terminal state', async () => {

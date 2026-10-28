@@ -1,0 +1,1 @@
+export function stripeErrorPresentation(error?: { code?: unknown; param?: unknown; message?: unknown; status?: number }, context?: 'registration' | 'wallet'): { title: string; message: string; field?: string; retryable: boolean };

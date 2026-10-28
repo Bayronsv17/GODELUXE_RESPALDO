@@ -1,33 +1,176 @@
-import React from 'react';
-import { View, Text, TextInput, StyleSheet, Pressable, Modal, FlatList, Keyboard } from 'react-native';
-import { State, City } from 'country-state-city';
+﻿import React from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  StyleSheet,
+  Pressable,
+  Modal,
+  FlatList,
+  Keyboard,
+} from 'react-native';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import Icon from 'react-native-vector-icons/Ionicons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { FinancialProfile } from '../types/financialProfile';
+import {
+  financialProfileIssues,
+  normalizeRfc,
+} from '../types/financialProfile';
+import {
+  lookupPostalCode,
+  normalizeAddressName,
+} from '../utils/mexicanPostalAddress';
+import { mexicanStateCode } from '../../backend/src/validation/mexican-identity';
 
-const fields: Array<{ key: keyof FinancialProfile; label: string; placeholder?: string; length: number }> = [
-  { key: 'birthDate', label: 'Fecha de nacimiento', placeholder: 'AAAA-MM-DD', length: 10 },
-  { key: 'rfc', label: 'RFC personal (13 caracteres)', length: 13 },
-  { key: 'addressLine1', label: 'Calle y número de tu domicilio', length: 200 },
-  { key: 'addressLine2', label: 'Colonia e interior (opcional)', length: 200 },
+export const MEXICAN_STATES = [
+  'Aguascalientes',
+  'Baja California',
+  'Baja California Sur',
+  'Campeche',
+  'Chiapas',
+  'Chihuahua',
+  'Ciudad de México',
+  'Coahuila',
+  'Colima',
+  'Durango',
+  'Estado de México',
+  'Guanajuato',
+  'Guerrero',
+  'Hidalgo',
+  'Jalisco',
+  'Michoacán',
+  'Morelos',
+  'Nayarit',
+  'Nuevo León',
+  'Oaxaca',
+  'Puebla',
+  'Querétaro',
+  'Quintana Roo',
+  'San Luis Potosí',
+  'Sinaloa',
+  'Sonora',
+  'Tabasco',
+  'Tamaulipas',
+  'Tlaxcala',
+  'Veracruz',
+  'Yucatán',
+  'Zacatecas',
 ];
-export const MEXICAN_STATES = ['Aguascalientes','Baja California','Baja California Sur','Campeche','Chiapas','Chihuahua','Ciudad de México','Coahuila','Colima','Durango','Estado de México','Guanajuato','Guerrero','Hidalgo','Jalisco','Michoacán','Morelos','Nayarit','Nuevo León','Oaxaca','Puebla','Querétaro','Quintana Roo','San Luis Potosí','Sinaloa','Sonora','Tabasco','Tamaulipas','Tlaxcala','Veracruz','Yucatán','Zacatecas'];
-export function FinancialProfileFields({ value, onChange, city, onCityChange, disabled = false }: { value: FinancialProfile; onChange: (value: FinancialProfile) => void; city: string; onCityChange: (value: string) => void; disabled?: boolean }) {
-  const [stateOpen, setStateOpen] = React.useState(false);
-  const [cityOpen, setCityOpen] = React.useState(false);
+type Props = {
+  value: FinancialProfile;
+  onChange: (value: FinancialProfile) => void;
+  curp?: string;
+  city: string;
+  onCityChange: (value: string) => void;
+  disabled?: boolean;
+};
+type AddressField = keyof FinancialProfile | 'city';
+type Selector = 'state' | 'city' | 'addressLine2';
+
+export function FinancialProfileFields({
+  value,
+  onChange,
+  curp,
+  city,
+  onCityChange,
+  disabled = false,
+}: Props) {
+  const insets = useSafeAreaInsets();
+  const issues = financialProfileIssues(value, { curp, city });
+  const [touched, setTouched] = React.useState<
+    Partial<Record<AddressField, boolean>>
+  >({});
+  const [selector, setSelector] = React.useState<Selector | null>(null);
   const [query, setQuery] = React.useState('');
-  const states = React.useMemo(() => State.getStatesOfCountry('MX').map(state => ({ ...state, name: ({ COA: 'Coahuila', MIC: 'Michoacán', VER: 'Veracruz' } as Record<string, string>)[state.isoCode] || state.name })), []);
-  const selectedState = states.find(state => state.name === value.state || state.isoCode === value.state);
-  const cities = React.useMemo(() => selectedState ? [...new Set(City.getCitiesOfState('MX', selectedState.isoCode).map(item => item.name))].sort((a, b) => a.localeCompare(b, 'es')) : [], [selectedState]);
-  const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const options = (stateOpen ? states.map(state => state.name) : cities).filter(name => normalize(name).includes(normalize(query)));
-  const closeSelector = () => { setStateOpen(false); setCityOpen(false); setQuery(''); };
+  const places = React.useMemo(
+    () => lookupPostalCode(value.postalCode),
+    [value.postalCode],
+  );
+  const statePlaces = places.filter(
+    place => place.stateCode === mexicanStateCode(value.state),
+  );
+  const cityPlaces = statePlaces.filter(place =>
+    [place.city, place.municipality].some(
+      name => normalizeAddressName(name) === normalizeAddressName(city),
+    ),
+  );
+  const cities = [...new Set(statePlaces.map(place => place.city))].sort(
+    (a, b) => a.localeCompare(b, 'es'),
+  );
+  const colonies = [
+    ...new Set(cityPlaces.flatMap(place => place.colonies)),
+  ].sort((a, b) => a.localeCompare(b, 'es'));
+  const options = (
+    selector === 'state'
+      ? MEXICAN_STATES
+      : selector === 'city'
+      ? cities
+      : colonies
+  ).filter(name =>
+    normalizeAddressName(name).includes(normalizeAddressName(query)),
+  );
+  const fieldError = (field: AddressField) => {
+    const content = field === 'city' ? city : value[field];
+    return issues[field] && (touched[field] || content) ? (
+      <Text
+        testID={`financial-${field}-error`}
+        accessibilityRole="alert"
+        style={styles.error}
+      >
+        {issues[field]}
+      </Text>
+    ) : null;
+  };
+  const openSelector = (field: Selector) => {
+    Keyboard.dismiss();
+    setTouched(previous => ({ ...previous, [field]: true }));
+    setQuery('');
+    setSelector(field);
+  };
+  const closeSelector = () => {
+    setSelector(null);
+    setQuery('');
+  };
+  const selectOption = (item: string) => {
+    if (selector === 'state') {
+      const changed = mexicanStateCode(item) !== mexicanStateCode(value.state);
+      onChange({
+        ...value,
+        state: item,
+        ...(changed ? { postalCode: '', addressLine2: '' } : {}),
+      });
+      if (changed) onCityChange('');
+    } else if (selector === 'city') {
+      onCityChange(item);
+      if (normalizeAddressName(item) !== normalizeAddressName(city))
+        onChange({ ...value, addressLine2: '' });
+    } else if (selector === 'addressLine2')
+      onChange({ ...value, addressLine2: item });
+    closeSelector();
+  };
+  const changePostalCode = (text: string) => {
+    const postalCode = text.replace(/\D/g, '').slice(0, 5);
+    if (postalCode === value.postalCode) return;
+    const nextPlaces = lookupPostalCode(postalCode);
+    const nextStates = [...new Set(nextPlaces.map(place => place.state))];
+    const nextCities = [...new Set(nextPlaces.map(place => place.city))];
+    onChange({
+      ...value,
+      postalCode,
+      state: nextStates.length === 1 ? nextStates[0] : '',
+      addressLine2: '',
+    });
+    onCityChange(nextCities.length === 1 ? nextCities[0] : '');
+  };
   const openBirthDatePicker = () => {
-    if (disabled) return;
     Keyboard.dismiss();
     const maximum = new Date();
     maximum.setHours(0, 0, 0, 0);
     maximum.setFullYear(maximum.getFullYear() - 18);
-    const current = /^\d{4}-\d{2}-\d{2}$/.test(value.birthDate) ? new Date(`${value.birthDate}T12:00:00`) : maximum;
+    const current = /^\d{4}-\d{2}-\d{2}$/.test(value.birthDate)
+      ? new Date(`${value.birthDate}T12:00:00`)
+      : maximum;
     DateTimePickerAndroid.open({
       value: Number.isNaN(current.getTime()) ? maximum : current,
       mode: 'date',
@@ -35,33 +178,278 @@ export function FinancialProfileFields({ value, onChange, city, onCityChange, di
       maximumDate: maximum,
       onChange: (event, date) => {
         if (event.type !== 'set' || !date) return;
-        const year = date.getFullYear();
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const day = String(date.getDate()).padStart(2, '0');
-        onChange({ ...value, birthDate: `${year}-${month}-${day}` });
+        setTouched(previous => ({ ...previous, birthDate: true }));
+        onChange({
+          ...value,
+          birthDate: `${date.getFullYear()}-${String(
+            date.getMonth() + 1,
+          ).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+        });
       },
     });
   };
-  return <View style={styles.group}>
-    <Text style={styles.hint}>Usaremos estos datos de tu expediente para verificar tu identidad y habilitar tus depósitos.</Text>
-    {fields.map(field => <View key={field.key} style={styles.field}>
-      <Text style={styles.label}>{field.label}</Text>
-      {field.key === 'birthDate' ? <Pressable testID="financial-birthDate" accessibilityRole="button" accessibilityLabel={field.label} disabled={disabled} onPress={openBirthDatePicker} style={styles.input}><Text style={styles.optionText}>{value.birthDate ? value.birthDate.split('-').reverse().join('/') : 'Selecciona tu fecha'}</Text></Pressable> : <TextInput testID={`financial-${field.key}`} accessibilityLabel={field.label} value={value[field.key]} editable={!disabled}
-        maxLength={field.length} placeholder={field.placeholder} placeholderTextColor="#777"
-        autoCapitalize={field.key === 'rfc' ? 'characters' : 'words'} autoCorrect={false}
-        keyboardType="default"
-        onChangeText={text => onChange({ ...value, [field.key]: field.key === 'rfc' ? text.toUpperCase() : text })}
-        style={styles.input} />}
-    </View>)}
-    <View style={styles.field}><Text style={styles.label}>Estado</Text><Pressable testID="financial-state" accessibilityRole="button" accessibilityLabel="Estado" disabled={disabled} onPress={() => { Keyboard.dismiss(); setQuery(''); setStateOpen(true); }} style={styles.input}><Text style={styles.optionText}>{value.state || 'Selecciona tu estado'}</Text></Pressable></View>
-    <View style={styles.field}><Text style={styles.label}>Ciudad</Text><Pressable testID="financial-city" accessibilityRole="button" accessibilityLabel="Ciudad" disabled={disabled || !selectedState} onPress={() => { Keyboard.dismiss(); setQuery(''); setCityOpen(true); }} style={styles.input}><Text style={styles.optionText}>{city || (selectedState ? 'Selecciona tu ciudad' : 'Selecciona primero el estado')}</Text></Pressable></View>
-    <View style={styles.field}><Text style={styles.label}>Código postal</Text><TextInput testID="financial-postalCode" accessibilityLabel="Código postal" value={value.postalCode} editable={!disabled} maxLength={5} keyboardType="number-pad" onChangeText={text => onChange({ ...value, postalCode: text.replace(/\D/g, '').slice(0, 5) })} style={styles.input} /></View>
-    <Modal visible={stateOpen || cityOpen} transparent animationType="slide" onRequestClose={closeSelector}><View style={styles.modal}><View style={[styles.sheet, { height: '75%' }]}>
-      <Text style={styles.label}>{stateOpen ? 'Selecciona tu estado' : `Ciudades de ${value.state}`}</Text>
-      <TextInput accessibilityLabel="Buscar" placeholder="Buscar" value={query} onChangeText={setQuery} style={styles.input} />
-      <FlatList data={options} keyboardShouldPersistTaps="handled" keyExtractor={name => name} ListEmptyComponent={<Text style={styles.hint}>No se encontraron ciudades en el catálogo para esta búsqueda.</Text>} renderItem={({ item }) => <Pressable accessibilityRole="button" style={styles.option} onPress={() => { if (stateOpen) { if (item !== value.state) onCityChange(''); onChange({ ...value, state: item }); } else { onCityChange(item); } closeSelector(); }}><Text style={styles.optionText}>{item}</Text></Pressable>} />
-      <Pressable accessibilityRole="button" onPress={closeSelector} style={styles.option}><Text style={styles.label}>Cerrar</Text></Pressable>
-    </View></View></Modal>
-  </View>;
+  const selectorField = (
+    field: Selector,
+    label: string,
+    content: string,
+    placeholder: string,
+    unavailable = false,
+  ) => (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <Pressable
+        testID={`financial-${field}`}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={disabled || unavailable}
+        onPress={() => openSelector(field)}
+        style={[styles.input, styles.select, unavailable && styles.unavailable]}
+      >
+        <Text
+          style={[
+            styles.optionText,
+            styles.flex,
+            !content && styles.placeholder,
+          ]}
+        >
+          {content || placeholder}
+        </Text>
+        <Icon name="chevron-down" size={18} color="#757575" />
+      </Pressable>
+      {fieldError(field)}
+    </View>
+  );
+
+  return (
+    <View style={styles.group}>
+      <Text style={styles.hint}>
+        Usa tus datos personales y el domicilio de tu identificación. El código
+        postal determina las ciudades y colonias disponibles.
+      </Text>
+      <View style={styles.field}>
+        <Text style={styles.label}>Fecha de nacimiento</Text>
+        <Pressable
+          testID="financial-birthDate"
+          accessibilityRole="button"
+          accessibilityLabel="Fecha de nacimiento"
+          disabled={disabled}
+          onPress={openBirthDatePicker}
+          style={styles.input}
+        >
+          <Text style={styles.optionText}>
+            {value.birthDate
+              ? value.birthDate.split('-').reverse().join('/')
+              : 'Selecciona tu fecha'}
+          </Text>
+        </Pressable>
+        {fieldError('birthDate')}
+      </View>
+      <View style={styles.field}>
+        <Text style={styles.label}>RFC personal (13 caracteres)</Text>
+        <TextInput
+          testID="financial-rfc"
+          accessibilityLabel="RFC personal (13 caracteres)"
+          value={value.rfc}
+          editable={!disabled}
+          maxLength={40}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          onBlur={() => setTouched(previous => ({ ...previous, rfc: true }))}
+          onChangeText={text => onChange({ ...value, rfc: normalizeRfc(text) })}
+          style={styles.input}
+        />
+        <Text style={styles.hint}>
+          Cópialo de tu constancia de situación fiscal del SAT. No uses tu CURP
+          ni un RFC genérico.
+        </Text>
+        {fieldError('rfc')}
+      </View>
+      <Text style={styles.sectionTitle}>Tu domicilio</Text>
+      <View style={styles.field}>
+        <Text style={styles.label}>Código postal</Text>
+        <TextInput
+          testID="financial-postalCode"
+          accessibilityLabel="Código postal"
+          value={value.postalCode}
+          editable={!disabled}
+          maxLength={5}
+          keyboardType="number-pad"
+          placeholder="5 dígitos"
+          placeholderTextColor="#777"
+          onBlur={() =>
+            setTouched(previous => ({ ...previous, postalCode: true }))
+          }
+          onChangeText={changePostalCode}
+          style={styles.input}
+        />
+        {fieldError('postalCode')}
+        {!!places.length && !value.addressLine2 && (
+          <Text style={styles.hint}>
+            Selecciona tu colonia para completar el domicilio.
+          </Text>
+        )}
+      </View>
+      {selectorField(
+        'state',
+        'Estado',
+        MEXICAN_STATES.find(
+          name => mexicanStateCode(name) === mexicanStateCode(value.state),
+        ) || value.state,
+        'Se completa con tu código postal',
+      )}
+      {selectorField(
+        'city',
+        'Ciudad o municipio',
+        city,
+        'Ingresa primero tu código postal',
+        !cities.length,
+      )}
+      {selectorField(
+        'addressLine2',
+        'Colonia o localidad',
+        value.addressLine2,
+        city ? 'Selecciona tu colonia' : 'Selecciona primero tu ciudad',
+        !colonies.length,
+      )}
+      <View style={styles.field}>
+        <Text style={styles.label}>Calle y número de tu domicilio</Text>
+        <TextInput
+          testID="financial-addressLine1"
+          accessibilityLabel="Calle y número de tu domicilio"
+          value={value.addressLine1}
+          editable={!disabled}
+          maxLength={200}
+          autoCapitalize="words"
+          autoCorrect={false}
+          placeholder="Ej. Avenida Reforma 123, interior 2"
+          placeholderTextColor="#777"
+          onBlur={() =>
+            setTouched(previous => ({ ...previous, addressLine1: true }))
+          }
+          onChangeText={text => onChange({ ...value, addressLine1: text })}
+          style={styles.input}
+        />
+        <Text style={styles.hint}>
+          Incluye el número exterior y el interior, si tienes. Si no tiene
+          número, escribe S/N.
+        </Text>
+        {fieldError('addressLine1')}
+      </View>
+      <Modal
+        visible={selector !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={closeSelector}
+      >
+        <View style={styles.modal}>
+          <Pressable
+            accessibilityLabel="Cerrar selector"
+            onPress={closeSelector}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 16) },
+            ]}
+          >
+            <View style={styles.handle} />
+            <Text style={styles.sectionTitle}>
+              {selector === 'state'
+                ? 'Selecciona tu estado'
+                : selector === 'city'
+                ? 'Selecciona tu ciudad o municipio'
+                : 'Selecciona tu colonia'}
+            </Text>
+            <TextInput
+              accessibilityLabel="Buscar"
+              placeholder="Buscar"
+              placeholderTextColor="#777"
+              value={query}
+              onChangeText={setQuery}
+              style={styles.input}
+            />
+            <FlatList
+              data={options}
+              keyboardShouldPersistTaps="handled"
+              keyExtractor={name => name}
+              ListEmptyComponent={
+                <Text style={styles.hint}>
+                  No hay coincidencias. Revisa el código postal o tu búsqueda.
+                </Text>
+              }
+              renderItem={({ item }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.option}
+                  onPress={() => selectOption(item)}
+                >
+                  <Text style={styles.optionText}>{item}</Text>
+                </Pressable>
+              )}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={closeSelector}
+              style={styles.close}
+            >
+              <Text style={styles.label}>Cerrar</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
 }
-const styles = StyleSheet.create({ group: { gap: 14 }, field: { gap: 6 }, label: { color: '#292929', fontSize: 14, fontWeight: '600' }, hint: { color: '#686868', fontSize: 13, lineHeight: 19 }, input: { minHeight: 48, borderWidth: 1, borderColor: '#dedbd6', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: '#181818', backgroundColor: '#fff', justifyContent: 'center' }, modal: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.35)' }, sheet: { maxHeight: '75%', backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 12 }, option: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#eee' }, optionText: { fontSize: 16, color: '#181818' } });
+const styles = StyleSheet.create({
+  group: { gap: 14 },
+  field: { gap: 6 },
+  label: { color: '#292929', fontSize: 14, fontWeight: '600' },
+  hint: { color: '#686868', fontSize: 13, lineHeight: 19 },
+  error: { color: '#a12622', fontSize: 13, lineHeight: 19 },
+  input: {
+    minHeight: 50,
+    borderWidth: 1,
+    borderColor: '#dedbd6',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: '#181818',
+    backgroundColor: '#fff',
+    justifyContent: 'center',
+  },
+  select: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  unavailable: { backgroundColor: '#f7f7f7' },
+  placeholder: { color: '#777' },
+  flex: { flex: 1 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', color: '#181818' },
+  modal: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,.4)',
+  },
+  sheet: {
+    height: '70%',
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    padding: 20,
+    gap: 14,
+  },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#d1d1d1',
+    alignSelf: 'center',
+    marginBottom: 4,
+  },
+  option: {
+    paddingVertical: 17,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee',
+  },
+  optionText: { fontSize: 16, color: '#181818' },
+  close: { padding: 14, alignItems: 'center' },
+});

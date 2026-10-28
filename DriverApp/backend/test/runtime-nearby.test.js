@@ -131,6 +131,7 @@ test('availability cannot deactivate an assigned car outside a trip transition',
   const repository = new RuntimeRepository();
   repository.car = { ...repository.car, isActive: true, orderID: 'order-active' };
   repository.lock = { driverSub: 'driver-1', carId: 'car-1', orderId: 'order-active' };
+  repository.getOrder = async () => ({ id: 'order-active', carId: 'car-1', status: 'IN_PROGRESS' });
 
   await assert.rejects(
     serviceFor(repository).updateAvailability('driver-1', {

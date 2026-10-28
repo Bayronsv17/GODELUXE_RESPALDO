@@ -1,3 +1,7 @@
+import { financialProfileIssues as identityIssues } from '../../backend/src/validation/mexican-identity';
+import { postalAddressIssues } from '../utils/mexicanPostalAddress';
+export { normalizeRfc } from '../../backend/src/validation/mexican-identity';
+
 export interface FinancialProfile {
   birthDate: string;
   rfc: string;
@@ -6,13 +10,38 @@ export interface FinancialProfile {
   state: string;
   postalCode: string;
 }
-export const emptyFinancialProfile = (): FinancialProfile => ({ birthDate: '', rfc: '', addressLine1: '', addressLine2: '', state: '', postalCode: '' });
-export function isFinancialProfileComplete(value: FinancialProfile): boolean {
-  const date = new Date(`${value.birthDate}T00:00:00Z`);
-  const today = new Date();
-  const adult = new Date(Date.UTC(today.getUTCFullYear() - 18, today.getUTCMonth(), today.getUTCDate()));
-  return /^\d{4}-\d{2}-\d{2}$/.test(value.birthDate) && Number.isFinite(date.getTime())
-    && date.toISOString().slice(0, 10) === value.birthDate && date <= adult && date.getUTCFullYear() >= 1900
-    && /^[A-ZÑ&]{4}\d{6}[A-Z0-9]{3}$/.test(value.rfc.toUpperCase())
-    && Boolean(value.addressLine1.trim()) && Boolean(value.state.trim()) && /^\d{5}$/.test(value.postalCode);
+export const emptyFinancialProfile = (): FinancialProfile => ({
+  birthDate: '',
+  rfc: '',
+  addressLine1: '',
+  addressLine2: '',
+  state: '',
+  postalCode: '',
+});
+export function readFinancialProfile(value: unknown): FinancialProfile {
+  const profile = emptyFinancialProfile();
+  if (!value || typeof value !== 'object') return profile;
+  for (const field of Object.keys(profile) as (keyof FinancialProfile)[]) {
+    const content = (value as Record<string, unknown>)[field];
+    if (typeof content === 'string') profile[field] = content;
+  }
+  return profile;
+}
+export function financialProfileIssues(
+  value: FinancialProfile,
+  context: { curp?: string; city?: string } = {},
+) {
+  return {
+    ...identityIssues(value, context),
+    ...postalAddressIssues(value, context.city),
+  };
+}
+export function isFinancialProfileComplete(
+  value: FinancialProfile,
+  curp?: string,
+  city?: string,
+): boolean {
+  return (
+    Object.keys(financialProfileIssues(value, { curp, city })).length === 0
+  );
 }

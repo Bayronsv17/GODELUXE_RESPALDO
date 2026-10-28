@@ -1,4 +1,5 @@
 import { badRequest } from './errors.js';
+import { isValidCurp } from './validation/mexican-identity.js';
 import { decodeIdentityImage } from './stripe/identity-document.js';
 
 export function parseIdentityDocumentBody(value) {
@@ -390,7 +391,8 @@ export function parseDriverProfileBody(value) {
     'vehicleModel', 'vehicleYear', 'vehiclePlate', 'vehicleTier',
     'licenseNumberText', 'autoColor', 'documents', 'createdAt', 'idempotencyKey', 'financialProfile', 'stripeTermsVersion',
   ]);
-  if (body.financialProfile && body.stripeTermsVersion !== STRIPE_AGREEMENT_VERSION) throw badRequest('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los dep?sitos.');
+  if (!body.financialProfile) throw badRequest('FINANCIAL_PROFILE_REQUIRED', 'Completa tu fecha de nacimiento, RFC y domicilio antes de enviar el registro.');
+  if (body.stripeTermsVersion !== STRIPE_AGREEMENT_VERSION) throw badRequest('STRIPE_AGREEMENT_REQUIRED', 'Acepta las condiciones para activar los depósitos.');
   const documents = objectBody(body.documents);
   exactKeys(documents, [
     'profilePhotoUri', 'licensePhotoUri', 'inePhotoUri', 'ineBackPhotoUri', 'circulationCardPhotoUri',
@@ -405,7 +407,8 @@ export function parseDriverProfileBody(value) {
     lastName: requiredString(body.lastName, 'lastName', 100),
     city: requiredString(body.city, 'city', 120),
     curp: requiredString(body.curp, 'curp', 18).toUpperCase(),
-    ...(body.financialProfile ? { financialProfile: parseFinancialProfile(body.financialProfile), stripeTermsVersion: body.stripeTermsVersion } : {}),
+    financialProfile: parseFinancialProfile(body.financialProfile, { curp: body.curp }),
+    stripeTermsVersion: body.stripeTermsVersion,
     vehicleBrand: requiredString(body.vehicleBrand, 'vehicleBrand', 100),
     vehicleModel: requiredString(body.vehicleModel, 'vehicleModel', 100),
     vehicleYear: requiredString(body.vehicleYear, 'vehicleYear', 4),
@@ -423,7 +426,11 @@ export function parseDriverProfileBody(value) {
     createdAt,
   };
   if (!/^\+52\d{10}$/.test(profile.phone)) throw badRequest('INVALID_FIELD', 'phone must be a Mexican E.164 number', { field: 'phone' });
-  if (!/^[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d$/.test(profile.curp)) throw badRequest('INVALID_FIELD', 'curp is invalid', { field: 'curp' });
+  for (const field of ['firstName', 'lastName']) {
+    if (!/^[\p{L}][\p{L}\p{M} '\u2019-]{0,99}$/u.test(profile[field])) throw badRequest('INVALID_FIELD', 'Escribe tu nombre y apellidos como aparecen en tu identificación.', { field });
+  }
+  if (!/[\p{L}]/u.test(profile.city)) throw badRequest('INVALID_FIELD', 'Selecciona la ciudad de tu domicilio.', { field: 'city' });
+  if (!isValidCurp(profile.curp)) throw badRequest('INVALID_FIELD', 'La CURP no es válida. Copia sus 18 caracteres desde tu documento oficial.', { field: 'curp' });
   if (!/^(19|20)\d{2}$/.test(profile.vehicleYear)) throw badRequest('INVALID_FIELD', 'vehicleYear is invalid', { field: 'vehicleYear' });
   if (!/^[A-Z0-9-]{6,10}$/.test(profile.vehiclePlate)) throw badRequest('INVALID_FIELD', 'vehiclePlate is invalid', { field: 'vehiclePlate' });
   if (!profile.documents.profilePhotoUri.startsWith('protected/') && !profile.documents.profilePhotoUri.startsWith('private/')) {
