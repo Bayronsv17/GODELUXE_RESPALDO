@@ -51,9 +51,9 @@ test('reserves the canonical balance before creating one idempotent Stripe trans
   const clock = () => new Date('2026-09-07T15:00:00.000Z');
   const result = await new WeeklyPayoutProcessor({ repository, stripeConnect, clock }).run(clock());
 
-  assert.deepEqual(result, { transferred: 1, reconciled: 0, replayed: 0, not_ready: 0, liquidity_pending: 0, ignored: 0, offset: 0, deferred: 0, failed: 0 });
+  assert.deepEqual(result, { transferred: 1, reconciled: 0, replayed: 0, not_ready: 0, liquidity_pending: 0, ignored: 0, offset: 0, deferred: 0, manual_review: 0, failed: 0 });
   assert.deepEqual(calls.map(call => call.operation), [
-    'account', 'sync', 'platformBalance', 'reserve', 'account', 'sync', 'schedule', 'platformBalance', 'find', 'transfer', 'mark', 'findPayout', 'payout', 'markPayout',
+    'account', 'sync', 'platformBalance', 'reserve', 'account', 'sync', 'schedule', 'find', 'platformBalance', 'transfer', 'mark', 'findPayout', 'payout', 'markPayout',
   ]);
   const transfer = calls.find(call => call.operation === 'transfer').input;
   assert.equal(transfer.amountCents, 8800);

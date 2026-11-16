@@ -385,7 +385,7 @@ test('refreshes Accounts v2 recipient capabilities, requirements, and bank summa
     requirements: ['individual.verification.document', 'individual.address.city'],
     disabledReason: 'requirements_past_due',
     currentDeadline: '2027-01-16T08:00:00.000Z',
-    bankLast4: '6789', bankName: 'Banco Sandbox',
+      bankLast4: '6789', bankAccountId: null, bankName: 'Banco Sandbox',
   });
   assert.match(requests[0].url, /\/v2\/core\/accounts\/acct_driver\?/);
   assert.match(requests[0].url, /include%5B0%5D=configuration.recipient/);

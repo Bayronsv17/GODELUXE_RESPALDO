@@ -542,6 +542,94 @@ test('bank payout initiation is bound to the recorded Stripe transfer and audite
   assert.equal(transaction.TransactItems[1].Put.Item.operation, 'WEEKLY_PAYOUT_BANK_INITIATED');
 });
 
+test('bank follow-up scans recorded and failed deposits instead of stopping at stripePayoutId', async () => {
+  let request;
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    request = command.input;
+    return { Items: [] };
+  } }, sdk);
+  await repository.listPendingPayoutInitiations();
+  assert.doesNotMatch(request.FilterExpression, /attribute_not_exists\(stripePayoutId\)/);
+  assert.match(request.ProjectionExpression, /stripePayoutId/);
+  assert.match(request.ProjectionExpression, /payoutAttempt/);
+  assert.equal(request.ExpressionAttributeValues[':failed'], 'FAILED');
+});
+
+test('wallet reservation reconciliation is driver scoped and reads all pages consistently', async () => {
+  let reads = 0;
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    assert.ok(command instanceof ScanCommand);
+    assert.equal(command.input.ConsistentRead, true);
+    assert.equal(command.input.ExpressionAttributeValues[':driverSub'], 'driver-1');
+    reads++;
+    return reads === 1 ? { Items: [], LastEvaluatedKey: { id: 'cursor' } }
+      : { Items: [{ id: 'reserved' }] };
+  } }, sdk);
+  assert.deepEqual(await repository.listUnrecordedPayoutTransfers('driver-1'), [{ id: 'reserved' }]);
+  assert.equal(reads, 2);
+});
+
+test('concurrent bank retry reservations produce one attempt, one audit and no second balance debit', async () => {
+  const payout = {
+    id: 'weekly-1', providerUserId: 'driver-1', destinationAccountId: 'acct_driver', transferId: 'tr_original',
+    stripePayoutId: 'po_failed', amountCents: 2888, currency: 'MXN', status: 'FAILED',
+  };
+  const bank = { payoutId: 'po_failed', status: 'failed', failureBalanceTransaction: 'txn_returned' };
+  let stored = structuredClone(payout);
+  let writes = 0;
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    if (command instanceof GetCommand) return { Item: structuredClone(stored) };
+    assert.ok(command instanceof TransactWriteCommand);
+    const [update, audit] = command.input.TransactItems;
+    assert.equal(command.input.TransactItems.length, 2);
+    assert.equal(update.Update.TableName, 'payouts');
+    assert.equal(audit.Put.TableName, 'audits');
+    assert.match(update.Update.ConditionExpression, /failureBalanceTransaction = :return/);
+    assert.match(update.Update.ConditionExpression, /stripePayoutId = :previous/);
+    assert.match(update.Update.ConditionExpression, /payoutAttempt = :attempt/);
+    if (stored.stripePayoutId !== 'po_failed') throw Object.assign(new Error('already reserved'), { name: 'TransactionCanceledException' });
+    stored = { ...stored, previousStripePayoutId: 'po_failed', payoutAttempt: 1, status: 'IN_TRANSIT', retryRunDate: '2026-11-09' };
+    delete stored.stripePayoutId;
+    writes++;
+    return {};
+  } }, sdk);
+  const retry = () => repository.prepareBankPayoutRetry(payout, bank, '2026-11-09', '2026-11-09T09:00:00Z', { bankAccountId: 'ba_corrected' });
+  const results = await Promise.all([retry(), retry()]);
+  assert.equal(writes, 1);
+  assert.ok(results.every(result => result.payoutAttempt === 1 && result.transferId === 'tr_original'));
+  assert.ok(results.every(result => !result.stripePayoutId));
+});
+
+test('an old bank attempt cannot attach its payout id after a replacement has been reserved', async () => {
+  let writes = 0;
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    if (command instanceof GetCommand) return { Item: {
+      id: 'weekly-1', status: 'IN_TRANSIT', transferId: 'tr_original', payoutAttempt: 1,
+    } };
+    writes++;
+    return {};
+  } }, sdk);
+  await assert.rejects(repository.markPayoutInitiated('weekly-1', 'tr_original', 'po_old', '2026-11-09T09:00:00Z', 0),
+    { code: 'PAYOUT_INITIATION_CONFLICT' });
+  assert.equal(writes, 0);
+});
+
+test('bank outcome observations bind the payout, attempt, identity and amount and do not roll terminal states backwards', async () => {
+  const payout = { id: 'weekly-1', providerUserId: 'driver-1', destinationAccountId: 'acct_driver',
+    amountCents: 2888, currency: 'MXN', transferId: 'tr_original', stripePayoutId: 'po_1', payoutAttempt: 1 };
+  const repository = await createDynamoRepository(config(), { async send(command) {
+    assert.ok(command instanceof UpdateCommand);
+    assert.match(command.input.ConditionExpression, /providerUserId = :driverSub/);
+    assert.match(command.input.ConditionExpression, /stripePayoutId = :stripeId/);
+    assert.match(command.input.ConditionExpression, /payoutAttempt = :attempt/);
+    assert.match(command.input.ConditionExpression, /#status = :status/);
+    throw Object.assign(new Error('already failed'), { name: 'ConditionalCheckFailedException' });
+  } }, sdk);
+  await assert.rejects(repository.observeBankPayout(payout, {
+    payoutId: 'po_1', amountCents: 2888, currency: 'MXN', status: 'pending',
+  }, '2026-11-09T09:00:00Z'), { code: 'PAYOUT_OBSERVATION_CONFLICT' });
+});
+
 test('scheduled cancellation scan is bounded, filtered, and cursor based', async () => {
   let scanInput;
   const client = { async send(command) {

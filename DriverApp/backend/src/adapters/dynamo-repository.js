@@ -480,14 +480,32 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
     async listPendingPayoutInitiations({ limit = 25, nextToken } = {}) {
       const response = await send(new ScanCommand({
         TableName: config.tables.payout,
-        FilterExpression: '#status = :inTransit AND attribute_exists(transferId) AND attribute_not_exists(stripePayoutId)',
+        FilterExpression: 'begins_with(id, :weekly) AND #status IN (:inTransit, :failed, :canceled, :paid) AND attribute_exists(transferId)',
         ExpressionAttributeNames: { '#status': 'status' },
-        ExpressionAttributeValues: { ':inTransit': 'IN_TRANSIT' },
-        ProjectionExpression: 'id, providerUserId, destinationAccountId, amountCents, currency, #status, scheduledAt, transferId',
+        ExpressionAttributeValues: { ':weekly': 'WEEKLY#', ':inTransit': 'IN_TRANSIT', ':failed': 'FAILED', ':canceled': 'CANCELED', ':paid': 'PAID' },
+        ProjectionExpression: 'id, providerUserId, destinationAccountId, destinationLast4, bankDestinationId, amountCents, currency, #status, scheduledAt, transferId, stripePayoutId, payoutAttempt, retryRunDate',
         Limit: Math.max(1, Math.min(100, limit)),
         ExclusiveStartKey: decodeToken(nextToken),
       }));
       return { items: response.Items ?? [], nextToken: encodeToken(response.LastEvaluatedKey) };
+    },
+    async listUnrecordedPayoutTransfers(driverSub) {
+      const items = [];
+      let next;
+      for (let page = 0; page < 100; page += 1) {
+        const response = await send(new ScanCommand({
+          TableName: config.tables.payout, ConsistentRead: true,
+          FilterExpression: 'providerUserId = :driverSub AND #status = :pending AND attribute_not_exists(transferId)',
+          ExpressionAttributeNames: { '#status': 'status' },
+          ExpressionAttributeValues: { ':driverSub': driverSub, ':pending': 'PENDING' },
+          ProjectionExpression: 'id, providerUserId, destinationAccountId, amountCents, currency, #status',
+          Limit: 100, ExclusiveStartKey: next,
+        }));
+        items.push(...(response.Items ?? []));
+        next = response.LastEvaluatedKey;
+        if (!next) return items;
+      }
+      throw new AppError(503, 'WALLET_RECONCILIATION_PENDING', 'Tu saldo se está conciliando. Actualiza de nuevo en unos momentos.');
     },
     async getWeeklyPayoutCursor(scope) {
       const item = (await send(new GetCommand({
@@ -769,7 +787,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
           && existing.currency === payout.currency
           && Number.isSafeInteger(existing.amountCents)
           && existing.amountCents > 0
-          && ['PENDING', 'IN_TRANSIT', 'PAID'].includes(existing.status);
+          && ['PENDING', 'IN_TRANSIT', 'PAID', 'FAILED', 'CANCELED'].includes(existing.status);
         if (exactReplay) return { ...existing, replayed: true };
         throw new AppError(409, 'PAYOUT_RESERVATION_CONFLICT', 'Weekly payout could not reserve the canonical driver balance');
       }
@@ -865,7 +883,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
         throw new AppError(409, 'PAYOUT_TRANSFER_CONFLICT', 'Weekly payout transfer evidence conflicts with the canonical payout');
       }
     },
-    async markPayoutInitiated(payoutId, transferId, stripePayoutId, payoutInitiatedAt) {
+    async markPayoutInitiated(payoutId, transferId, stripePayoutId, payoutInitiatedAt, attempt = 0) {
       const before = (await send(new GetCommand({
         TableName: config.tables.payout,
         Key: { id: payoutId },
@@ -873,6 +891,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
       }))).Item;
       if (before?.transferId === transferId
         && before?.stripePayoutId === stripePayoutId
+        && (before.payoutAttempt ?? 0) === attempt
         && ['IN_TRANSIT', 'PAID'].includes(before.status)) {
         return { ...before, replayed: true };
       }
@@ -880,6 +899,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
         || before.status !== 'IN_TRANSIT'
         || before.transferId !== transferId
         || before.stripePayoutId
+        || (before.payoutAttempt ?? 0) !== attempt
         || !stripePayoutId?.startsWith('po_')) {
         throw new AppError(409, 'PAYOUT_INITIATION_CONFLICT', 'Weekly bank payout evidence conflicts with the canonical transfer');
       }
@@ -891,13 +911,15 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
                 TableName: config.tables.payout,
                 Key: { id: payoutId },
                 UpdateExpression: 'SET stripePayoutId = :stripePayoutId, payoutInitiatedAt = :payoutInitiatedAt',
-                ConditionExpression: '#status = :inTransit AND transferId = :transferId AND attribute_not_exists(stripePayoutId)',
+                ConditionExpression: '#status = :inTransit AND transferId = :transferId AND attribute_not_exists(stripePayoutId) AND '
+                  + (attempt === 0 ? '(attribute_not_exists(payoutAttempt) OR payoutAttempt = :attempt)' : 'payoutAttempt = :attempt'),
                 ExpressionAttributeNames: { '#status': 'status' },
                 ExpressionAttributeValues: {
                   ':inTransit': 'IN_TRANSIT',
                   ':transferId': transferId,
                   ':stripePayoutId': stripePayoutId,
                   ':payoutInitiatedAt': payoutInitiatedAt,
+                  ':attempt': attempt,
                 },
               },
             },
@@ -905,7 +927,7 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
               Put: {
                 TableName: config.tables.audit,
                 Item: {
-                  id: `WEEKLY_PAYOUT_BANK_INITIATED#${payoutId}`,
+                  id: `WEEKLY_PAYOUT_BANK_INITIATED#${payoutId}${attempt ? `#${attempt}` : ''}`,
                   actorRole: 'SYSTEM',
                   operation: 'WEEKLY_PAYOUT_BANK_INITIATED',
                   driverSub: before.providerUserId,
@@ -932,11 +954,102 @@ export async function createDynamoRepository(config, injectedClient, injectedSdk
         }))).Item;
         if (existing?.transferId === transferId
           && existing?.stripePayoutId === stripePayoutId
+          && (existing.payoutAttempt ?? 0) === attempt
           && ['IN_TRANSIT', 'PAID'].includes(existing.status)) {
           return { ...existing, replayed: true };
         }
         throw new AppError(409, 'PAYOUT_INITIATION_CONFLICT', 'Weekly bank payout evidence conflicts with the canonical transfer');
       }
+    },
+    async observeBankPayout(payout, bankPayout, observedAt) {
+      const status = { pending: 'IN_TRANSIT', in_transit: 'IN_TRANSIT', paid: 'PAID', failed: 'FAILED', canceled: 'CANCELED' }[bankPayout.status];
+      if (!status || bankPayout.payoutId !== payout.stripePayoutId
+        || bankPayout.amountCents !== payout.amountCents || bankPayout.currency !== payout.currency) {
+        throw new AppError(409, 'PAYOUT_OBSERVATION_CONFLICT', 'Bank payout observation does not match its reservation');
+      }
+      const attempt = payout.payoutAttempt ?? 0;
+      const names = { '#status': 'status' };
+      const values = {
+        ':status': status, ':stripeId': payout.stripePayoutId, ':transferId': payout.transferId,
+        ':amount': payout.amountCents, ':driverSub': payout.providerUserId, ':account': payout.destinationAccountId,
+        ':attempt': attempt, ':observed': observedAt,
+        ':failureCode': bankPayout.failureCode ?? null,
+        ':failureTransaction': bankPayout.failureBalanceTransaction ?? null,
+      };
+      let update = 'SET #status = :status, bankObservedAt = :observed, failureCode = :failureCode, failureBalanceTransaction = :failureTransaction';
+      if (status === 'PAID') { update += ', paidAt = if_not_exists(paidAt, :observed)'; }
+      else { update += ' REMOVE paidAt'; }
+      // A stale pending observation must not roll a terminal state backwards.
+      let condition = 'stripePayoutId = :stripeId AND transferId = :transferId AND amountCents = :amount '
+        + 'AND providerUserId = :driverSub AND destinationAccountId = :account AND '
+        + (attempt === 0 ? '(attribute_not_exists(payoutAttempt) OR payoutAttempt = :attempt)' : 'payoutAttempt = :attempt');
+      if (status === 'IN_TRANSIT') { condition += ' AND #status = :status'; }
+      else if (status === 'PAID') {
+        condition += ' AND #status IN (:status, :inTransit)'; values[':inTransit'] = 'IN_TRANSIT';
+      }
+      try {
+        const response = await send(new UpdateCommand({
+          TableName: config.tables.payout, Key: { id: payout.id }, UpdateExpression: update,
+          ConditionExpression: condition, ExpressionAttributeNames: names,
+          ExpressionAttributeValues: values, ReturnValues: 'ALL_NEW',
+        }));
+        return response.Attributes;
+      } catch (error) {
+        if (error?.name !== 'ConditionalCheckFailedException') throw error;
+        throw new AppError(409, 'PAYOUT_OBSERVATION_CONFLICT', 'Bank payout changed during reconciliation');
+      }
+    },
+    async prepareBankPayoutRetry(payout, bankPayout, runDate, now, { bankAccountId, bankLast4 } = {}) {
+      const attempt = payout.payoutAttempt ?? 0;
+      if (bankPayout.status !== 'failed' || !bankPayout.failureBalanceTransaction
+        || bankPayout.payoutId !== payout.stripePayoutId || !Number.isSafeInteger(attempt) || attempt < 0
+        || !/^ba_[A-Za-z0-9_]+$/.test(bankAccountId ?? '')) {
+        throw new AppError(409, 'PAYOUT_RETRY_CONFLICT', 'A bank retry requires a confirmed failed payout');
+      }
+      try {
+        await send(new TransactWriteCommand({ TransactItems: [
+          { Update: {
+            TableName: config.tables.payout, Key: { id: payout.id },
+            UpdateExpression: 'SET #status = :inTransit, payoutAttempt = :next, previousStripePayoutId = :previous, '
+              + 'retryRunDate = :runDate, bankRetryPreparedAt = :now, bankDestinationId = :bankId, destinationLast4 = :last4 '
+              + 'REMOVE stripePayoutId, payoutInitiatedAt, paidAt',
+            ConditionExpression: '#status = :failed AND stripePayoutId = :previous AND transferId = :transferId '
+              + 'AND providerUserId = :driverSub AND destinationAccountId = :account AND amountCents = :amount '
+              + 'AND failureBalanceTransaction = :return AND (attribute_not_exists(retryRunDate) OR retryRunDate <> :runDate) AND '
+              + (attempt === 0 ? '(attribute_not_exists(payoutAttempt) OR payoutAttempt = :attempt)' : 'payoutAttempt = :attempt'),
+            ExpressionAttributeNames: { '#status': 'status' },
+            ExpressionAttributeValues: {
+              ':inTransit': 'IN_TRANSIT', ':failed': 'FAILED', ':next': attempt + 1, ':attempt': attempt,
+              ':previous': payout.stripePayoutId, ':transferId': payout.transferId, ':driverSub': payout.providerUserId,
+              ':account': payout.destinationAccountId, ':amount': payout.amountCents,
+              ':return': bankPayout.failureBalanceTransaction, ':runDate': runDate, ':now': now,
+              ':bankId': bankAccountId, ':last4': bankLast4 ?? null,
+            },
+          } },
+          { Put: {
+            TableName: config.tables.audit,
+            Item: {
+              id: `WEEKLY_PAYOUT_BANK_RETRY#${payout.id}#${attempt + 1}`, actorRole: 'SYSTEM',
+              operation: 'WEEKLY_PAYOUT_BANK_RETRY', driverSub: payout.providerUserId, payoutId: payout.id,
+              previousStripePayoutId: payout.stripePayoutId, transferId: payout.transferId,
+              failureBalanceTransaction: bankPayout.failureBalanceTransaction,
+              bankDestinationId: bankAccountId,
+              amountCents: payout.amountCents, currency: payout.currency, occurredAt: now,
+            },
+            ConditionExpression: 'attribute_not_exists(#id)', ExpressionAttributeNames: { '#id': 'id' },
+          } },
+        ] }));
+      } catch (error) {
+        if (!['TransactionCanceledException', 'ConditionalCheckFailedException'].includes(error?.name)) throw error;
+        const existing = (await send(new GetCommand({ TableName: config.tables.payout, Key: { id: payout.id }, ConsistentRead: true }))).Item;
+        if (existing?.previousStripePayoutId === payout.stripePayoutId && existing.payoutAttempt === attempt + 1
+          && existing.transferId === payout.transferId && existing.retryRunDate === runDate) return existing;
+        throw new AppError(409, 'PAYOUT_RETRY_CONFLICT', 'Bank payout retry changed concurrently');
+      }
+      const retry = { ...payout, status: 'IN_TRANSIT', payoutAttempt: attempt + 1, retryRunDate: runDate,
+        bankDestinationId: bankAccountId, destinationLast4: bankLast4 ?? null };
+      delete retry.stripePayoutId;
+      return retry;
     },
     async getCar(carId) {
       return (await send(new GetCommand({ TableName: config.tables.car, Key: { id: carId }, ConsistentRead: true }))).Item ?? null;

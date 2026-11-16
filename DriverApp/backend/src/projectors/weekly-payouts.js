@@ -35,23 +35,62 @@ export class WeeklyPayoutProcessor {
     const refreshedAt = this.clock().toISOString();
     const synced = await this.repository.syncStripeAccount(provider.id, driverSub, { ...account, refreshedAt });
     if (!synced || account.status !== 'ACTIVE' || !account.payoutsEnabled) return null;
-    return { ...provider, ...synced, stripeAccountId: account.accountId, stripePayoutsEnabled: true };
+    return { ...provider, ...synced, stripeAccountId: account.accountId, stripePayoutsEnabled: true, bankAccountId: account.bankAccountId };
   }
 
-  async transferReservedPayout(payout) {
+  async transferReservedPayout(payout, runDate = this.clock(), allowRetry = true) {
     if (!payout?.id || !payout.providerUserId || !payout.destinationAccountId || !positiveInteger(payout.amountCents)) {
       throw unavailable('PAYOUT_RECORD_INVALID', 'Reserved payout is incomplete');
     }
-    if (['IN_TRANSIT', 'PAID'].includes(payout.status) && payout.transferId && payout.stripePayoutId) {
-      return { state: 'replayed' };
+    if (!Number.isSafeInteger(payout.payoutAttempt ?? 0) || (payout.payoutAttempt ?? 0) < 0 || payout.currency !== 'MXN') {
+      throw unavailable('PAYOUT_RECORD_INVALID', 'Reserved payout has an invalid attempt or currency');
+    }
+    if (payout.transferId && payout.stripePayoutId) {
+      // Observe the bank outcome even when onboarding is currently restricted.
+      const owner = await this.repository.getProvider(payout.providerUserId);
+      // Deleted driver profiles leave financial history behind. There is no
+      // safe automatic action without an owner, and retrying cannot restore
+      // that identity. Keep the receipt intact and report it for review.
+      // Recheck next week so a restored profile can resume reconciliation.
+      if (owner == null) return { state: 'manual_review', reason: 'PROVIDER_NOT_FOUND' };
+      if (owner?.userId !== payout.providerUserId || owner.stripeAccountId !== payout.destinationAccountId) {
+        throw unavailable('PAYOUT_ACCOUNT_CONFLICT', 'Bank payout belongs to a different connected account');
+      }
+      const bankPayout = await this.stripeConnect.getPayout({
+        accountId: payout.destinationAccountId, payoutId: payout.stripePayoutId,
+        amountCents: payout.amountCents, currency: payout.currency, canonicalPayoutId: payout.id,
+        transferId: payout.transferId, attempt: payout.payoutAttempt ?? 0,
+      });
+      await this.repository.observeBankPayout(payout, bankPayout, this.clock().toISOString());
+      if (!['failed', 'canceled'].includes(bankPayout.status)) return { state: 'replayed' };
+      // A manual cancellation must remain canceled. Failed deposits can only
+      // be replaced after Stripe proves that the funds have returned.
+      if (!allowRetry || bankPayout.status === 'canceled' || payout.retryRunDate === payoutDateKey(runDate)) {
+        return { state: 'not_ready' };
+      }
+      const provider = await this.refreshEligibleProvider(payout.providerUserId, payout.destinationAccountId);
+      if (!provider) return { state: 'not_ready' };
+      const transientFailure = ['insufficient_funds', 'could_not_process'].includes(bankPayout.failureCode);
+      const bankChanged = provider.bankAccountId && bankPayout.destinationId && provider.bankAccountId !== bankPayout.destinationId;
+      if (!transientFailure && !bankChanged) return { state: 'not_ready' };
+      if (!provider.bankAccountId?.startsWith('ba_')) return { state: 'not_ready' };
+      const returned = await this.stripeConnect.confirmPayoutReturn({
+        accountId: payout.destinationAccountId, payoutId: bankPayout.payoutId,
+        failureBalanceTransaction: bankPayout.failureBalanceTransaction,
+        amountCents: payout.amountCents, currency: payout.currency,
+      });
+      if (!returned) return { state: 'not_ready' };
+      const connected = await this.stripeConnect.getBalance(payout.destinationAccountId, payout.currency);
+      if (connected.availableCents < payout.amountCents) return { state: 'liquidity_pending' };
+      const retry = await this.repository.prepareBankPayoutRetry(
+        payout, bankPayout, payoutDateKey(runDate), this.clock().toISOString(),
+        { bankAccountId: provider.bankAccountId, bankLast4: provider.stripeExternalAccountLast4 ?? null },
+      );
+      return this.transferReservedPayout(retry, runDate, false);
     }
     const provider = await this.refreshEligibleProvider(payout.providerUserId, payout.destinationAccountId);
     if (!provider) return { state: 'not_ready' };
     await this.stripeConnect.ensurePlatformManagedPayouts(payout.destinationAccountId);
-    if (!payout.transferId) {
-      const platformBalance = await this.stripeConnect.getPlatformBalance(payout.currency);
-      if (platformBalance.availableCents < payout.amountCents) return { state: 'liquidity_pending' };
-    }
     let transfer = payout.transferId
       ? { transferId: payout.transferId, reconciled: true }
       : await this.stripeConnect.findTransfer({
@@ -59,7 +98,11 @@ export class WeeklyPayoutProcessor {
         amountCents: payout.amountCents,
         currency: payout.currency,
         transferGroup: payout.id,
-      }) ?? await this.stripeConnect.createTransfer({
+      });
+    if (!transfer) {
+      const platformBalance = await this.stripeConnect.getPlatformBalance(payout.currency);
+      if (platformBalance.availableCents < payout.amountCents) return { state: 'liquidity_pending' };
+      transfer = await this.stripeConnect.createTransfer({
         accountId: payout.destinationAccountId,
         amountCents: payout.amountCents,
         currency: payout.currency,
@@ -67,6 +110,7 @@ export class WeeklyPayoutProcessor {
         transferGroup: payout.id,
         metadata: { payoutId: payout.id, providerUserId: payout.providerUserId },
       });
+    }
     if (!payout.transferId) {
       const marked = await this.repository.markPayoutTransferred(payout.id, transfer.transferId, this.clock().toISOString());
       payout = { ...payout, ...marked, transferId: transfer.transferId };
@@ -76,6 +120,8 @@ export class WeeklyPayoutProcessor {
       amountCents: payout.amountCents,
       currency: payout.currency,
       canonicalPayoutId: payout.id,
+      transferId: transfer.transferId,
+      attempt: payout.payoutAttempt ?? 0,
     }) ?? await this.stripeConnect.createPayout({
       accountId: payout.destinationAccountId,
       amountCents: payout.amountCents,
@@ -83,14 +129,20 @@ export class WeeklyPayoutProcessor {
       canonicalPayoutId: payout.id,
       transferId: transfer.transferId,
       destinationLast4: payout.destinationLast4 ?? provider.stripeExternalAccountLast4 ?? null,
-      idempotencyKey: `weekly-bank-payout:${payout.id}`,
+      bankAccountId: payout.bankDestinationId,
+      attempt: payout.payoutAttempt ?? 0,
+      idempotencyKey: `weekly-bank-payout:${payout.id}${payout.payoutAttempt ? `:attempt:${payout.payoutAttempt}` : ''}`,
     });
     await this.repository.markPayoutInitiated(
       payout.id,
       transfer.transferId,
       bankPayout.payoutId,
       this.clock().toISOString(),
+      payout.payoutAttempt ?? 0,
     );
+    if (['paid', 'failed', 'canceled'].includes(bankPayout.status)) {
+      return this.transferReservedPayout({ ...payout, stripePayoutId: bankPayout.payoutId }, runDate, allowRetry);
+    }
     return { state: transfer.reconciled || bankPayout.reconciled ? 'reconciled' : 'transferred' };
   }
 
@@ -137,7 +189,7 @@ export class WeeklyPayoutProcessor {
       expectedCashCommissionDueCents,
       scheduledAt,
     });
-    return this.transferReservedPayout(payout);
+    return this.transferReservedPayout(payout, runDate);
   }
 
   async processPages(scope, loadPage, processItem, summary) {
@@ -151,8 +203,13 @@ export class WeeklyPayoutProcessor {
         try {
           const result = await processItem(item);
           summary[result.state] = (summary[result.state] ?? 0) + 1;
-        } catch {
+        } catch (error) {
           summary.failed += 1;
+          console.error(JSON.stringify({
+            operation: 'WEEKLY_PAYOUT_ITEM_FAILED', scope,
+            payoutId: item.id ?? null,
+            code: typeof error?.code === 'string' ? error.code : 'UNEXPECTED_ERROR',
+          }));
         }
       }
       nextToken = page.nextToken ?? null;
@@ -167,19 +224,19 @@ export class WeeklyPayoutProcessor {
   }
 
   async run(runDate = this.clock()) {
-    const summary = { transferred: 0, reconciled: 0, replayed: 0, not_ready: 0, liquidity_pending: 0, ignored: 0, offset: 0, deferred: 0, failed: 0 };
+    const summary = { transferred: 0, reconciled: 0, replayed: 0, not_ready: 0, liquidity_pending: 0, ignored: 0, offset: 0, deferred: 0, manual_review: 0, failed: 0 };
     if (this.repository.listPendingPayoutInitiations) {
       await this.processPages(
         'PENDING_BANK_PAYOUTS',
         input => this.repository.listPendingPayoutInitiations(input),
-        payout => this.transferReservedPayout(payout),
+        payout => this.transferReservedPayout(payout, runDate),
         summary,
       );
     }
     await this.processPages(
       'PENDING_TRANSFERS',
       input => this.repository.listPendingPayoutTransfers(input),
-      payout => this.transferReservedPayout(payout),
+      payout => this.transferReservedPayout(payout, runDate),
       summary,
     );
     await this.processPages(

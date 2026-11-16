@@ -20,13 +20,13 @@ test('DriverApiFunction attaches managed policies without replacing its SAM role
 });
 
 for (const stripeEnabled of [true, false]) {
-  test(`managed policies preserve exactly the previous action/resource grants (Stripe ${stripeEnabled})`, () => {
+  test(`managed policies add only Payout UpdateItem for transfer reconciliation (Stripe ${stripeEnabled})`, () => {
     const before = original.policies.flatMap(expandSamPolicy);
     const after = managed.flatMap(policy => policy.Properties.PolicyDocument.Statement);
-    assert.deepEqual(
-      permissionPairs(resolvePolicy(after, template, { stripeEnabled })),
-      permissionPairs(resolvePolicy(before, template, { stripeEnabled })),
-    );
+    const beforePairs = permissionPairs(resolvePolicy(before, template, { stripeEnabled }));
+    const afterPairs = permissionPairs(resolvePolicy(after, template, { stripeEnabled }));
+    const payoutArn = resolvePolicy({ 'Fn::Sub': 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${PayoutTableName}' }, template);
+    assert.deepEqual(afterPairs, [...beforePairs, `dynamodb:UpdateItem|${payoutArn}`].sort());
   });
 }
 
@@ -41,12 +41,17 @@ test('each managed policy stays below 6144 characters, including long generated 
   }
 });
 
-test('message/payout tables remain read-only and document bucket has no write/delete/list grants', () => {
+test('messages remain read-only, payout reconciliation permits only UpdateItem, and documents remain read-only', () => {
   const statements = resolvePolicy(managed.flatMap(policy => policy.Properties.PolicyDocument.Statement), template);
   const pairs = permissionPairs(statements);
-  const readonly = pairs.filter(pair => pair.includes(':table/Message-') || pair.includes(':table/Payout-'));
+  const readonly = pairs.filter(pair => pair.includes(':table/Message-'));
   assert.ok(readonly.length > 0);
   assert.ok(readonly.every(pair => /^dynamodb:(GetItem|Scan|Query|BatchGetItem|DescribeTable)\|/.test(pair)));
+  const payoutWrites = pairs.filter(pair => pair.includes(':table/Payout-')
+    && !/^dynamodb:(GetItem|Scan|Query|BatchGetItem|DescribeTable)\|/.test(pair));
+  assert.equal(payoutWrites.length, 1);
+  assert.match(payoutWrites[0], /^dynamodb:UpdateItem\|/);
+  assert.ok(!payoutWrites[0].includes('/index/'));
   const s3 = pairs.filter(pair => pair.startsWith('s3:'));
   assert.equal(s3.length, 4);
   assert.ok(s3.every(pair => /^s3:GetObject(Version)?\|/.test(pair)));

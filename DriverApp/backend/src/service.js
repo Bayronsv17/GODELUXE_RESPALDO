@@ -9,6 +9,7 @@ import {
   buildClaimPlan, buildDeclinePlan, buildDriverCarProvisionPlan, buildDriverOnboardingPlan, buildDriverProfilePlan, buildPassengerFeedbackPlan, buildRuntimePlan, buildSOSAlertPlan, buildTransitionPlan,
 } from './transaction-plans.js';
 import { isFinancialOrderEligible } from './financial/cutover.js';
+import { reconciledWallet } from './financial/wallet-reconciliation.js';
 import { parseFinancialProfile, STRIPE_AGREEMENT_VERSION } from './stripe/driver-verification.js';
 
 const ACTIVE = new Set(['ACCEPTED', 'ARRIVED', 'IN_PROGRESS']);
@@ -538,26 +539,17 @@ export class DriverService {
   async getWallet(driverSub, { refreshStripe = false } = {}) {
     let provider = await this.repository.getProvider(driverSub);
     if (!provider) throw notFound('PROVIDER_NOT_FOUND', 'Driver provider profile was not found');
-    let connectedBalance = null;
     if (refreshStripe && provider.stripeAccountId && this.stripeConnect) {
-      const [account, stripeBalance] = await Promise.all([
-        this.stripeConnect.getAccount(provider.stripeAccountId),
-        this.stripeConnect.getBalance(provider.stripeAccountId, 'MXN'),
-      ]);
-      connectedBalance = stripeBalance;
+      const account = await this.stripeConnect.getAccount(provider.stripeAccountId);
       provider = await this.repository.syncStripeAccount(provider.id, driverSub, {
         ...account,
         refreshedAt: this.clock().toISOString(),
       });
       if (!provider) throw conflict('STRIPE_ACCOUNT_SYNC_CONFLICT', 'Connected account status could not be saved');
+      return reconciledWallet({ repository: this.repository, stripeConnect: this.stripeConnect,
+        driverSub, provider, clock: this.clock });
     }
-    const wallet = await this.repository.getWallet(driverSub, provider);
-    if (!connectedBalance) return wallet;
-    return {
-      ...wallet,
-      availableCents: wallet.availableCents + connectedBalance.availableCents,
-      pendingCents: wallet.pendingCents + connectedBalance.pendingCents,
-    };
+    return this.repository.getWallet(driverSub, provider);
   }
 
   async getTripHistory(driverSub, query) {

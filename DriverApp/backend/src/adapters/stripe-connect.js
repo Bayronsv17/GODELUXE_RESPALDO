@@ -8,6 +8,12 @@ import { driverAccountForm, driverAccountCreateBody } from '../stripe/driver-ver
 let secretsSdkPromise;
 const loadSecretsSdk = () => secretsSdkPromise ??= import('@aws-sdk/client-secrets-manager');
 const SECRET_CACHE_TTL_MS = 5 * 60 * 1000;
+const payoutBank = payload => {
+  const banks = (Array.isArray(payload.data) ? payload.data : [])
+    .filter(value => value?.object === 'bank_account' && (!value.currency || value.currency === 'mxn'));
+  return banks.find(value => value.default_for_currency === true)
+    ?? (banks.length === 1 && payload.has_more !== true ? banks[0] : null);
+};
 // Pin the API contract to the version configured by this Stripe sandbox. Do
 // not inherit the account default: Accounts v2 requires an explicit version.
 const STRIPE_ACCOUNTS_V2_VERSION = '2026-07-29.dahlia';
@@ -517,9 +523,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
           'STRIPE_ACCOUNT_READ_FAILED',
           'Stripe connected bank account could not be refreshed',
         );
-        const externalAccount = Array.isArray(externalPayload.data)
-          ? externalPayload.data.find(value => value?.object === 'bank_account')
-          : null;
+        const externalAccount = payoutBank(externalPayload);
         const payoutsEnabled = Boolean(v1.payouts_enabled);
         const reqs = [
           ...(v1.requirements?.currently_due ?? []),
@@ -536,6 +540,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
           disabledReason: v1.requirements?.disabled_reason ?? null,
           currentDeadline: null,
           bankLast4: typeof externalAccount?.last4 === 'string' ? externalAccount.last4 : null,
+          bankAccountId: typeof externalAccount?.id === 'string' ? externalAccount.id : null,
           bankName: typeof externalAccount?.bank_name === 'string' ? externalAccount.bank_name : null,
         };
       }
@@ -570,9 +575,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
         'STRIPE_ACCOUNT_READ_FAILED',
         'Stripe connected bank account could not be refreshed',
       );
-      const externalAccount = Array.isArray(externalPayload.data)
-        ? externalPayload.data.find(value => value?.object === 'bank_account')
-        : null;
+      const externalAccount = payoutBank(externalPayload);
       return {
         accountId,
         status: transfersEnabled && payoutsEnabled
@@ -585,6 +588,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
         disabledReason: capabilityDetails.map(detail => detail?.code).find(value => typeof value === 'string') ?? null,
         currentDeadline: deadlineValues.length ? new Date(Math.min(...deadlineValues)).toISOString() : null,
         bankLast4: typeof externalAccount?.last4 === 'string' ? externalAccount.last4 : null,
+        bankAccountId: typeof externalAccount?.id === 'string' ? externalAccount.id : null,
         bankName: typeof externalAccount?.bank_name === 'string' ? externalAccount.bank_name : null,
       };
     },
@@ -670,28 +674,42 @@ export function createStripeConnectAdapter(config, injected = {}) {
         .reduce((sum, item) => sum + item.amount, 0);
       return { availableCents, currency: normalizedCurrency.toUpperCase() };
     },
-    async findPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId }) {
-      const payload = await stripeRequest(
-        'https://api.stripe.com/v1/payouts?limit=100',
-        { method: 'GET', headers: { 'stripe-account': accountId } },
-        'STRIPE_PAYOUT_RECONCILIATION_FAILED',
-        'Stripe bank payout state could not be reconciled',
-      );
-      if (!Array.isArray(payload.data) || payload.has_more === true) {
-        throw unavailable('STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Stripe returned an incomplete bank payout reconciliation');
+    async findPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId, transferId, attempt = 0 }) {
+      const matches = [];
+      const cursors = new Set();
+      let cursor;
+      // Exhaust the bounded history before concluding that no payout exists.
+      // Stopping at the first match could miss a duplicate on a later page.
+      for (let page = 0; page < 1000; page += 1) {
+        const query = new URLSearchParams({ limit: '100' });
+        if (cursor) query.set('starting_after', cursor);
+        const payload = await stripeRequest(
+          `https://api.stripe.com/v1/payouts?${query}`,
+          { method: 'GET', headers: { 'stripe-account': accountId } },
+          'STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Stripe bank payout state could not be reconciled',
+        );
+        if (!Array.isArray(payload.data)) throw unavailable('STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Invalid bank payout history');
+        matches.push(...payload.data.filter(item => item?.metadata?.canonical_payout_id === canonicalPayoutId
+          && String(item.metadata.payout_attempt ?? '0') === String(attempt)));
+        if (payload.has_more !== true) break;
+        cursor = payload.data.at(-1)?.id;
+        if (!cursor?.startsWith('po_') || cursors.has(cursor) || page === 999) {
+          throw unavailable('STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Stripe returned an incomplete bank payout reconciliation');
+        }
+        cursors.add(cursor);
       }
-      const matches = payload.data.filter(item => item?.metadata?.canonical_payout_id === canonicalPayoutId);
       if (matches.length > 1) {
         throw unavailable('STRIPE_PAYOUT_DUPLICATE', 'Stripe contains multiple bank payouts for one canonical payout');
       }
       if (!matches.length) return null;
       const payout = matches[0];
       const expectedCurrency = String(currency).trim().toLowerCase();
-      if (payout.amount !== amountCents || payout.currency !== expectedCurrency) {
+      if (payout.amount !== amountCents || payout.currency !== expectedCurrency
+        || transferId && payout.metadata?.transfer_id !== transferId) {
         throw unavailable('STRIPE_PAYOUT_CONFLICT', 'Stripe bank payout amount conflicts with the canonical payout');
       }
-      if (payout.status === 'failed' || payout.status === 'canceled') {
-        throw unavailable('STRIPE_PAYOUT_FAILED', 'Stripe bank payout failed and requires reconciliation');
+      if (!payout.id?.startsWith('po_') || !['pending', 'in_transit', 'paid', 'failed', 'canceled'].includes(payout.status)) {
+        throw unavailable('STRIPE_PAYOUT_CONFLICT', 'Stripe returned an invalid bank payout');
       }
       return {
         payoutId: payout.id,
@@ -699,10 +717,43 @@ export function createStripeConnectAdapter(config, injected = {}) {
         amountCents: payout.amount,
         currency: payout.currency.toUpperCase(),
         status: payout.status,
+        ...(['failed', 'canceled'].includes(payout.status) ? {
+          failureBalanceTransaction: payout.failure_balance_transaction ?? null,
+          failureCode: payout.failure_code ?? null,
+          destinationId: typeof payout.destination === 'string' ? payout.destination : payout.destination?.id ?? null,
+        } : {}),
         reconciled: true,
       };
     },
-    async createPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId, transferId, destinationLast4, idempotencyKey }) {
+    async getPayout({ accountId, payoutId, amountCents, currency = 'MXN', canonicalPayoutId, transferId, attempt = 0 }) {
+      if (!/^po_[A-Za-z0-9_]+$/.test(payoutId)) throw unavailable('STRIPE_PAYOUT_INVALID', 'Invalid payout reference');
+      const payout = await stripeRequest(`https://api.stripe.com/v1/payouts/${payoutId}`, {
+        method: 'GET', headers: { 'stripe-account': accountId },
+      }, 'STRIPE_PAYOUT_RECONCILIATION_FAILED', 'Stripe bank payout could not be refreshed');
+      if (payout.id !== payoutId || payout.amount !== amountCents || payout.currency !== currency.toLowerCase()
+        || payout.metadata?.canonical_payout_id !== canonicalPayoutId || payout.metadata?.transfer_id !== transferId
+        || String(payout.metadata?.payout_attempt ?? '0') !== String(attempt)
+        || !['pending', 'in_transit', 'paid', 'failed', 'canceled'].includes(payout.status)) {
+        throw unavailable('STRIPE_PAYOUT_CONFLICT', 'Bank payout evidence conflicts with its reservation');
+      }
+      return {
+        payoutId, accountId, amountCents, currency: currency.toUpperCase(), status: payout.status,
+        failureBalanceTransaction: payout.failure_balance_transaction ?? null,
+        failureCode: payout.failure_code ?? null, reconciled: true,
+        destinationId: typeof payout.destination === 'string' ? payout.destination : payout.destination?.id ?? null,
+      };
+    },
+    async confirmPayoutReturn({ accountId, payoutId, failureBalanceTransaction, amountCents, currency = 'MXN' }) {
+      if (!/^txn_[A-Za-z0-9_]+$/.test(failureBalanceTransaction ?? '')) return false;
+      const transaction = await stripeRequest(`https://api.stripe.com/v1/balance_transactions/${failureBalanceTransaction}`, {
+        method: 'GET', headers: { 'stripe-account': accountId },
+      }, 'STRIPE_PAYOUT_RETURN_UNCONFIRMED', 'The bank payout return could not be confirmed');
+      return transaction.id === failureBalanceTransaction && transaction.source === payoutId
+        && ['payout_failure', 'payout_cancel'].includes(transaction.type)
+        && transaction.currency === currency.toLowerCase() && transaction.amount === amountCents
+        && transaction.net >= amountCents && transaction.status === 'available';
+    },
+    async createPayout({ accountId, amountCents, currency = 'MXN', canonicalPayoutId, transferId, destinationLast4, bankAccountId, idempotencyKey, attempt = 0 }) {
       if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
         throw unavailable('STRIPE_PAYOUT_INVALID', 'Stripe bank payout amount must be a positive integer');
       }
@@ -713,6 +764,11 @@ export function createStripeConnectAdapter(config, injected = {}) {
         'metadata[canonical_payout_id]': canonicalPayoutId,
         'metadata[transfer_id]': transferId,
       });
+      if (attempt > 0) form.set('metadata[payout_attempt]', String(attempt));
+      if (bankAccountId) {
+        if (!/^ba_[A-Za-z0-9_]+$/.test(bankAccountId)) throw unavailable('STRIPE_PAYOUT_INVALID', 'Invalid bank destination');
+        form.set('destination', bankAccountId);
+      }
       if (typeof destinationLast4 === 'string' && /^\d{4}$/.test(destinationLast4)) {
         form.set('metadata[destination_last4]', destinationLast4);
       }
@@ -732,6 +788,7 @@ export function createStripeConnectAdapter(config, injected = {}) {
         || payload.currency !== expectedCurrency
         || payload.metadata?.canonical_payout_id !== canonicalPayoutId
         || payload.metadata?.transfer_id !== transferId
+        || String(payload.metadata?.payout_attempt ?? '0') !== String(attempt)
         || payload.status === 'failed'
         || payload.status === 'canceled') {
         throw unavailable('STRIPE_PAYOUT_FAILED', 'Stripe returned an invalid driver bank payout');
