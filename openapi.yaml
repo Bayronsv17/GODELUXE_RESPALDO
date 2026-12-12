@@ -1,0 +1,662 @@
+openapi: 3.0.3
+info:
+  title: goDeluxe API
+  version: 1.0.0
+  description: |
+    Especificación OpenAPI 3.0 mínima para las rutas REST requeridas por la app
+    (autenticación via Cognito, trips, drivers, payments, device tokens, places).
+servers:
+  - url: https://api.example.com/api/v1
+    description: Production server (replace with real URL)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        picture:
+          type: string
+    Coordinates:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+    Vehicle:
+      type: object
+      properties:
+        model:
+          type: string
+        color:
+          type: string
+        plate:
+          type: string
+    DriverSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+        eta_min:
+          type: integer
+        rating:
+          type: number
+          format: float
+        vehicle:
+          $ref: '#/components/schemas/Vehicle'
+    TripEstimate:
+      type: object
+      properties:
+        distance_m:
+          type: integer
+        duration_s:
+          type: integer
+        estimatedFare:
+          type: object
+          properties:
+            amount:
+              type: number
+              format: float
+            currency:
+              type: string
+        suggestedDriverETA_s:
+          type: integer
+    TripSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+        origin:
+          $ref: '#/components/schemas/Coordinates'
+        destination:
+          $ref: '#/components/schemas/Coordinates'
+        fare:
+          type: object
+          properties:
+            amount:
+              type: number
+            currency:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+    TripFull:
+      allOf:
+        - $ref: '#/components/schemas/TripSummary'
+        - type: object
+          properties:
+            driver:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+                phoneMasked:
+                  type: string
+                vehicle:
+                  $ref: '#/components/schemas/Vehicle'
+            routePolyline:
+              type: string
+            eta_s:
+              type: integer
+            history:
+              type: array
+              items:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  timestamp:
+                    type: string
+                    format: date-time
+                  location:
+                    $ref: '#/components/schemas/Coordinates'
+    PaymentIntentResponse:
+      type: object
+      properties:
+        clientSecret:
+          type: string
+        paymentIntentId:
+          type: string
+        status:
+          type: string
+        amountCapturedCents:
+          type: integer
+        currency:
+          type: string
+    PushTokenRequest:
+      type: object
+      required: [token, platform]
+      properties:
+        token:
+          type: string
+        platform:
+          type: string
+          enum: [ios, android]
+paths:
+  /auth/me:
+    post:
+      summary: Devuelve el perfil del usuario autenticado
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /device/push-token:
+    post:
+      summary: Registrar token de push para el usuario autenticado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushTokenRequest'
+      responses:
+        '200':
+          description: Token registrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Bad request
+  /drivers/nearby:
+    get:
+      summary: Lista conductores cercanos
+      parameters:
+        - in: query
+          name: lat
+          required: true
+          schema:
+            type: number
+            format: double
+        - in: query
+          name: lng
+          required: true
+          schema:
+            type: number
+            format: double
+        - in: query
+          name: radius
+          required: false
+          schema:
+            type: integer
+            default: 2000
+        - in: query
+          name: type
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista de conductores
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  drivers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DriverSummary'
+        '429':
+          description: Rate limit
+  /drivers/{driverId}:
+    get:
+      summary: Detalle de conductor
+      parameters:
+        - in: path
+          name: driverId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Driver detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
+                  phoneMasked:
+                    type: string
+                  vehicle:
+                    $ref: '#/components/schemas/Vehicle'
+                  rating:
+                    type: number
+                    format: float
+                  photo_url:
+                    type: string
+                    format: uri
+        '400':
+          description: Path parameter inválido
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+  /trips/estimate:
+    post:
+      summary: Obtener estimación de viaje
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, destination]
+              properties:
+                origin:
+                  $ref: '#/components/schemas/Coordinates'
+                destination:
+                  $ref: '#/components/schemas/Coordinates'
+                rideType:
+                  type: string
+      responses:
+        '200':
+          description: Estimación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripEstimate'
+        '400':
+          description: Bad request
+  /trips:
+    post:
+      summary: Crear viaje (inicia matching)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [origin, destination]
+              properties:
+                origin:
+                  $ref: '#/components/schemas/Coordinates'
+                destination:
+                  $ref: '#/components/schemas/Coordinates'
+                rideType:
+                  type: string
+                price:
+                  type: number
+                  description: Precio propuesto por el cliente. El servidor aplica el piso tarifario (38 MXN) y guarda el precio autoritativo.
+                paymentMethodId:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Trip created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tripId:
+                    type: string
+                  status:
+                    type: string
+                  createdAt:
+                    type: string
+                    format: date-time
+                  price:
+                    type: number
+                    description: Precio autoritativo calculado en el servidor (piso tarifario incluido).
+  /trips/{tripId}:
+    get:
+      summary: Obtener detalle/estado del viaje
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Trip detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripFull'
+        '404':
+          description: Not found
+    delete:
+      summary: Cancelar viaje (alias; preferible usar POST /trips/{tripId}/cancel)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Viaje cancelado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: string
+                    example: cancelled
+        '400':
+          description: Bad request
+        '401':
+          description: Unauthorized
+        '404':
+          description: Not found
+  /trips/{tripId}/cancel:
+    post:
+      summary: Cancelar un viaje
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: string
+  /trips/{tripId}/confirm-pickup:
+    post:
+      summary: Confirmar recogida (opcional)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: In progress
+  /trips/{tripId}/complete:
+    post:
+      summary: Marcar viaje como completado
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                finalMeter:
+                  type: number
+      responses:
+        '200':
+          description: Completed and fare charged
+  /trips/{tripId}/rate:
+    post:
+      summary: Calificar viaje
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: tripId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Rating accepted
+  /payments/intents:
+    post:
+      summary: Crear o capturar PaymentIntent (Stripe)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [action, orderId, amountCents, currency]
+                  properties:
+                    action:
+                      type: string
+                      enum: [create]
+                    orderId:
+                      type: string
+                    tripId:
+                      type: string
+                    amountCents:
+                      type: integer
+                    currency:
+                      type: string
+                - type: object
+                  required: [action, paymentIntentId]
+                  properties:
+                    action:
+                      type: string
+                      enum: [capture]
+                    paymentIntentId:
+                      type: string
+                    amountToCaptureCents:
+                      type: integer
+      responses:
+        '200':
+          description: Payment intent processed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentIntentResponse'
+  /payments/webhook:
+    post:
+      summary: Endpoint público para webhooks de pago (Stripe)
+      description: Validar firma de Stripe en el servidor antes de procesar.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: Bad request
+  /users/{userId}/trips:
+    get:
+      summary: Historial de viajes del usuario
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: limit
+          required: false
+          schema:
+            type: integer
+            default: 20
+        - in: query
+          name: page
+          required: false
+          schema:
+            type: integer
+            default: 1
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TripSummary'
+                  meta:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      page:
+                        type: integer
+                      limit:
+                        type: integer
+  /places/autocomplete:
+    get:
+      summary: Proxy opcional a Google Places Autocomplete
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: session
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Predictions
+  /places/details:
+    get:
+      summary: Proxy opcional a Google Places Details
+      parameters:
+        - in: query
+          name: place_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Place details
+
+# Note: Realtime (WebSocket) no está descrito por OpenAPI; documentarlo aparte.

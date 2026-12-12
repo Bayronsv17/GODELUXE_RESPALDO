@@ -1,0 +1,26 @@
+diff --git a/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheet/types.d.ts b/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheet/types.d.ts
+index 6b23056..967bcd7 100644
+--- a/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheet/types.d.ts
++++ b/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheet/types.d.ts
+@@ -315,7 +315,7 @@ export interface BottomSheetProps
+    * A scrollable node or normal view.
+    * @type React.ReactNode
+    */
+-  children: React.ReactNode;
++  children?: React.ReactNode;
+   //#endregion
+ 
+   //#region private
+diff --git a/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheetScrollable/types.d.ts b/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheetScrollable/types.d.ts
+index 6951560..53a51a9 100644
+--- a/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheetScrollable/types.d.ts
++++ b/node_modules/@gorhom/bottom-sheet/lib/typescript/components/bottomSheetScrollable/types.d.ts
+@@ -141,7 +141,7 @@ export type BottomSheetScrollViewProps = Omit<
+ > &
+   BottomSheetScrollableProps & {
+     ref?: Ref<BottomSheetScrollViewMethods>;
+-    children: ReactNode | ReactNode[];
++    children?: ReactNode | ReactNode[];
+   };
+ 
+ export interface BottomSheetScrollViewMethods {

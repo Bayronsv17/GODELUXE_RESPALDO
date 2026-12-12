@@ -1,0 +1,200 @@
+# AppSync GraphQL schema (SDL) for goDeluxe
+# Auth: Cognito User Pool (use @aws_cognito_user_pools in AppSync or configure Cognito Authorizer)
+
+scalar DateTime
+
+# Schema alineado con los modelos Amplify presentes en `amplify/data/resource.ts`
+# Modelos clave: User, Car, Order
+
+enum OrderStatus {
+  SCHEDULED
+  PENDING
+  ACCEPTED
+  ARRIVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+type User {
+  id: ID!
+  username: String!
+  email: String!
+  createdAt: String
+}
+
+type Car {
+  id: ID!
+  driverUsername: String!
+  latitude: Float!
+  longitude: Float!
+  heading: Float
+  isAvailable: Boolean!
+  type: String
+}
+
+type Provider {
+  id: ID!
+  username: String!
+  email: String
+  userId: ID!
+  vehicleModel: String
+  vehiclePlate: String
+  vehicleTier: String
+  earningsMultiplier: Float
+  profilePhotoUri: String
+}
+
+type Order {
+  id: ID!
+  userId: ID!
+  passengerUsername: String!
+  type: String
+  fareTotal: Float!
+  baseFare: Float!
+  multiplierApplied: Float!
+  distance: Float!
+  originAddress: String
+  destAddress: String
+  originLatitude: Float!
+  originLongitude: Float!
+  destLatitude: Float!
+  destLongitude: Float!
+  preferences: [String]
+  scheduledFor: DateTime
+  status: OrderStatus!
+  carId: String
+  providerRating: Int
+  providerComment: String
+  providerReviewedAt: String
+  passengerRating: Int
+  passengerComment: String
+  passengerReviewedAt: String
+  tipAmount: Float
+  paymentProvider: String
+  paymentIntentId: String
+  paymentStatus: String
+  currency: String
+  amountAuthorizedCents: Int
+  amountCapturedCents: Int
+  platformFeeAmountCents: Int
+  providerEarningsAmountCents: Int
+  transferId: String
+  payoutStatus: String
+  payoutId: String
+  refundAmountCents: Int
+  refundStatus: String
+  paymentCapturedAt: String
+}
+
+# Connections / pagination
+type OrderConnection {
+  items: [Order]
+  nextToken: String
+}
+
+# Queries — adaptadas a lo que usa la app
+type Query {
+  getOrder(id: ID!): Order
+  listRecentOrders(limit: Int = 20, nextToken: String): OrderConnection
+  listCars(limit: Int = 50): [Car]
+  nearbyCars(lat: Float!, lng: Float!, radiusMeters: Int = 2000): [Car]
+}
+
+# Inputs
+input CreateOrderInput {
+  userId: ID!
+  passengerUsername: String!
+  type: String
+  fareTotal: Float!
+  baseFare: Float!
+  multiplierApplied: Float!
+  distance: Float!
+  originAddress: String
+  destAddress: String
+  originLatitude: Float!
+  originLongitude: Float!
+  destLatitude: Float!
+  destLongitude: Float!
+  preferences: [String]
+  scheduledFor: DateTime
+  status: OrderStatus
+  carId: String
+}
+
+input UpdateOrderInput {
+  id: ID!
+  type: String
+  status: OrderStatus
+  fareTotal: Float
+  baseFare: Float
+  multiplierApplied: Float
+  distance: Float
+  originAddress: String
+  destAddress: String
+  originLatitude: Float
+  originLongitude: Float
+  destLatitude: Float
+  destLongitude: Float
+  passengerUsername: String
+  preferences: [String]
+  scheduledFor: DateTime
+  carId: String
+  providerRating: Int
+  providerComment: String
+  providerReviewedAt: String
+  passengerRating: Int
+  passengerComment: String
+  passengerReviewedAt: String
+  tipAmount: Float
+  paymentProvider: String
+  paymentIntentId: String
+  paymentStatus: String
+  currency: String
+  amountAuthorizedCents: Int
+  amountCapturedCents: Int
+  platformFeeAmountCents: Int
+  providerEarningsAmountCents: Int
+  transferId: String
+  payoutStatus: String
+  payoutId: String
+  refundAmountCents: Int
+  refundStatus: String
+  paymentCapturedAt: String
+}
+
+# Mutations — corresponden a las operaciones usadas por `amplifyDataService`
+type Mutation {
+  createOrder(input: CreateOrderInput!): Order
+  updateOrder(input: UpdateOrderInput!): Order
+  deleteOrder(id: ID!): Order
+  updateOrderStatus(orderId: ID!, status: OrderStatus!): Order
+  submitProviderFeedback(orderId: ID!, rating: Int!, comment: String): Order
+  registerPushToken(userId: ID!, token: String!, platform: String!): Boolean
+}
+
+# Subscriptions — el cliente usa observeQuery, pero dejamos suscripciones útiles
+subscription OnOrderUpdate($orderId: ID!) {
+  onOrderUpdate(orderId: $orderId) {
+    id
+    passengerUsername
+    status
+    carId
+  }
+}
+
+subscription OnCarUpdate {
+  onCarUpdate {
+    id
+    driverUsername
+    latitude
+    longitude
+    isAvailable
+    type
+  }
+}
+
+# Notas:
+# - Este esquema refleja los modelos definidos en `amplify/data/resource.ts`.
+# - Si usas Amplify Gen2, las operaciones CRUD se generan automáticamente para `User`, `Car`, y `Order`.
+# - Las resolvers custom (estimate, matching, pagos) pueden implementarse como Lambdas conectadas a AppSync.

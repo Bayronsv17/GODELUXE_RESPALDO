@@ -1,0 +1,11 @@
+{
+  "name": "goDeluxe",
+  "displayName": "goDeluxe",
+  "icon": "./src/assets/images/icono-gd.jpeg",
+  "android": {
+    "adaptiveIcon": {
+      "foregroundImage": "./src/assets/images/icono-gd.jpeg",
+      "backgroundColor": "#FFFFFF"
+    }
+  }
+}

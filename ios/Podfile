@@ -1,0 +1,72 @@
+# Resolve react_native_pods.rb with node to allow for hoisting
+require Pod::Executable.execute_command('node', ['-p',
+  'require.resolve(
+    "react-native/scripts/react_native_pods.rb",
+    {paths: [process.argv[1]]},
+  )', __dir__]).strip
+
+platform :ios, min_ios_version_supported
+prepare_react_native_project!
+
+linkage = ENV['USE_FRAMEWORKS']
+if linkage != nil
+  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
+  use_frameworks! :linkage => linkage.to_sym
+end
+
+target 'goDeluxe' do
+  config = use_native_modules!
+
+  pod 'react-native-maps', :path => '../node_modules/react-native-maps', :subspecs => ['Google']
+
+  use_react_native!(
+    :path => config[:reactNativePath],
+    # An absolute path to your application root.
+    :app_path => "#{Pod::Config.instance.installation_root}/.."
+  )
+
+  post_install do |installer|
+    react_native_post_install(
+      installer,
+      config[:reactNativePath],
+      :mac_catalyst_enabled => false,
+      # :ccache_enabled => true
+    )
+
+    # Fix fmt consteval bug with Apple Clang 21+ (Xcode 26+)
+    # base.h redefines FMT_USE_CONSTEVAL to 1 via __cpp_consteval before our flag takes effect.
+    # Patching the source is the only reliable fix.
+    fmt_base_h = File.join(installer.sandbox.pod_dir('fmt'), 'include/fmt/base.h')
+    if File.exist?(fmt_base_h)
+      content = File.read(fmt_base_h)
+      patched = content.gsub(
+        '#elif defined(__apple_build_version__) && __apple_build_version__ < 14000029L',
+        '#elif defined(__apple_build_version__)'
+      )
+      if patched != content
+        FileUtils.chmod('u+w', fmt_base_h)
+        File.write(fmt_base_h, patched)
+      end
+    end
+
+    # Inject Secrets.xcconfig into the main app target only (Pods-goDeluxe)
+    # Uses absolute path so it works regardless of xcconfig file depth.
+    secrets_path = File.expand_path("../Secrets.xcconfig", __FILE__)
+    secrets_include = "#include \"#{secrets_path}\""
+
+    installer.pods_project.targets.each do |target|
+      next unless target.name == "Pods-goDeluxe"
+      target.build_configurations.each do |build_config|
+        next unless build_config.base_configuration_reference
+        xcconfig_path = build_config.base_configuration_reference.real_path
+        xcconfig_content = File.read(xcconfig_path)
+        unless xcconfig_content.include?(secrets_include)
+          File.open(xcconfig_path, 'w') do |f|
+            f.puts secrets_include
+            f.puts xcconfig_content
+          end
+        end
+      end
+    end
+  end
+end

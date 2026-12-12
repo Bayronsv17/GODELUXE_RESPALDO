@@ -1,0 +1,1 @@
+export const ALLOWS_DELAYED_PAYMENT_METHODS = false;

@@ -1,0 +1,9 @@
+{
+  "name": "activate-scheduled-trips",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-eventbridge": "^3.907.0"
+  }
+}
